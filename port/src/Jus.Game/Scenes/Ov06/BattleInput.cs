@@ -49,9 +49,10 @@ public sealed class BattleInputController
     /// <summary>+0x58 / +0x59: the pointer position in pixels (fx32 → int, truncated), stored as bytes.</summary>
     public byte TouchX { get; private set; }
     public byte TouchY { get; private set; }
-    /// <summary>+0x5A: pointer device vfunc 0x128 bit 0 (inferred: touch pressed this frame).</summary>
+    /// <summary>+0x5B: pointer device (class jus_Class_0209c444) vfunc 0x130 = 0x02049388 bit 0: +0x80 &amp; ~+0x84, the
+    /// touch pressed this frame (vfunc 0x12C = 0x0204939C returns +0x84, the previous state).</summary>
     public bool TouchPress { get; private set; }
-    /// <summary>+0x5B: pointer device vfunc 0x130 bit 0 (inferred: touch held).</summary>
+    /// <summary>+0x5A: pointer device vfunc 0x128 = 0x020493A4 bit 0: +0x80, the touch held now.</summary>
     public bool TouchHeld { get; private set; }
     /// <summary>+0x5C (chara +0x78): swaps Left/Right after mapping. Set by status 0x1C's handler
     /// FUN_02159538, cleared when the slot-1 status ends (FUN_0215911C).</summary>

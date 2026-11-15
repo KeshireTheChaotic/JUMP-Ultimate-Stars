@@ -11,11 +11,16 @@ namespace Jus.Game.Engine;
 ///   ("Position", "Scale", "Alpha", "DrawPrio").
 /// - A child's world position is its parent's world position plus its own position times the parent's
 ///   world scale; scale multiplies down the tree; a hidden parent hides its children (vfunc 0xD8).
-///   Opacity is not inherited (inferred: the translated scenes only set it on leaves).
+///   Opacity is not inherited: widget vfunc 0xF8 = FUN_020239DC sets the alpha of the node's own drawables
+///   (vfunc 0xAC count / 0xC0 get; their colour at +0x14, vfunc 0x20) and does not touch child nodes.
 /// - "DrawPrio" (jus_Prop_DrawPrio, vtable 0x020989A8) ranges 1.0 (vfunc_02 = 0x1000) … 254.0 (vfunc_03 =
 ///   0xFE000) and is stored as a float depth (vfunc_09: value · 4096.0f). A higher value is further back:
-///   TopMenu's galaxy objects (0xE0) sit behind the menu sprites. Equal priorities draw in creation order,
-///   later in front (inferred).
+///   TopMenu's galaxy objects (0xE0) sit behind the menu sprites. Equal priorities: the display's draw list
+///   (screen +0x8C; insert FUN_0201CCA0, remove FUN_0201CDB4) is sorted by DrawPrio &gt;&gt; 4 (drawable +6) with
+///   one bucket head per integer priority, and a new node goes in front of the existing nodes of its priority
+///   (it becomes the bucket head). The function that walks the list for drawing was not found, so the
+///   resulting front/back order of equal priorities is unknown; the port keeps creation order, later in
+///   front.
 /// - <see cref="Layer"/> is the 2D plane the widget belongs to, so scenes can interleave hardware BG maps
 ///   (drawn by <see cref="TileBackground"/>) with widgets: <see cref="Stage.Draw(IScreen, int)"/> draws
 ///   one plane.
@@ -89,10 +94,25 @@ public class Widget
 
     public bool WorldVisible => Visible && !Destroyed && (Parent is null || Parent.WorldVisible);
 
-    /// <summary>One frame: update callback, controllers (in attach order), then the widget's own step.</summary>
+    /// <summary>The ALWidget state machine of this widget (flags, state motions, handlers, messages).</summary>
+    public AlWidgetState State { get; } = new();
+    /// <summary>The widget's motion player (+0x68): the sprite's ALMT set, or code-built motions
+    /// (<see cref="DynamicMotions"/>); null when the widget has none.</summary>
+    public virtual IAlMotion? Motion => DynamicMotions;
+    /// <summary>Code-built motions (FUN_02023940 makes the motion an ALMotionDynamic).</summary>
+    public DynamicMotionSet? DynamicMotions { get; set; }
+    /// <summary>A group widget (ALWidgetBase vtable 0x021D37B8): its SetState posts 0x10/0x20 to the children.</summary>
+    public bool IsGroup { get; set; }
+    /// <summary>Group +0x140: the delay step between the children's 0x80010000/1 messages (negative = reverse order).</summary>
+    public int ChildDelay { get; set; }
+
+    /// <summary>One frame, as the task FUN_020284C0 runs a widget: its queued messages whose delay is 0 are
+    /// handled first, then (queue not empty) every delay drops by 1; then the update callback, controllers,
+    /// the motion step and the update 0x021B54C4; then the children.</summary>
     internal void Tick()
     {
         if (Destroyed) return;
+        State.ProcessMessages(this);
         OnUpdate?.Invoke(this);
         for (int i = 0; i < _controllers.Count; i++)
         {
@@ -101,6 +121,8 @@ public class Widget
             if (c.Destroyed) { _controllers.RemoveAt(i); i--; }
         }
         Step();
+        if (DynamicMotions is not null) { DynamicMotions.Step(); DynamicMotions.Apply(this); }
+        State.AfterMotionStep(this);
         for (int i = 0; i < _children.Count; i++) _children[i].Tick();
         _children.RemoveAll(c => c.Destroyed);
     }
@@ -129,6 +151,10 @@ public sealed class SpriteWidget(DstxBank bank, AlmtMotionSet motions, int motio
     public int Cell => Actor.Cell;
     public bool AtEnd => Actor.AtEnd;
 
+    private SpriteMotionPlayer? _player;
+    public override IAlMotion? Motion => (IAlMotion?)DynamicMotions ?? (_player ??= new SpriteMotionPlayer(Actor));
+
+    /// <summary>The motion step (the update 0x021B54C4 follows in <see cref="Widget.Tick"/>).</summary>
     protected override void Step() => Actor.Update();
 
     public override void Draw(IScreen screen)
@@ -299,5 +325,336 @@ public sealed class Stage
         }
         Walk(Root);
         return hit;
+    }
+}
+
+
+/// <summary>A widget's motion player (+0x68) as the ALWidget state machine uses it.</summary>
+public interface IAlMotion
+{
+    /// <summary>FUN_021B3E98: the id of the motion currently bound.</summary>
+    int CurrentId { get; }
+    /// <summary>vfunc 0x68: the "ended" flag (+0x28).</summary>
+    bool Ended { get; }
+    /// <summary>vfunc 0xA8: the loop flag (+0x32 bit 1).</summary>
+    bool Looping { get; }
+    /// <summary>FUN_02023924(widget, id, 0): bind motion <paramref name="id"/>; false when there is none.</summary>
+    bool Bind(int id);
+    /// <summary>vfunc 0xB8(0) + vfunc 0x6C: time 0, ended flag cleared.</summary>
+    void Restart();
+    /// <summary>vfunc 0x6C: clear the ended flag (FUN_021B3E54 after a re-bind).</summary>
+    void ClearEnded();
+    /// <summary>FUN_021B7170's motion part: end it and set the time to the length.</summary>
+    void JumpToEnd();
+}
+
+/// <summary>A sprite widget's ALMT motions (<see cref="SpriteActor"/>) as an <see cref="IAlMotion"/>.</summary>
+public sealed class SpriteMotionPlayer(SpriteActor actor) : IAlMotion
+{
+    public int CurrentId => actor.MotionId;
+    public bool Ended => actor.Ended;
+    public bool Looping => actor.Looping;
+    public bool Bind(int id)
+    {
+        if (!actor.HasMotion(id)) return false;
+        actor.SetMotion(id);
+        return true;
+    }
+    public void Restart() => actor.SetMotion(actor.MotionId);
+    public void ClearEnded() { }                        // SetMotion already cleared it
+    public void JumpToEnd() => actor.JumpToEnd();
+}
+
+/// <summary>
+/// Code-built motions (ALMotionDynamic, ov12): FUN_02023940 turns a node's motion into one ('DYNA', ctor
+/// 0x021B21E0). Keys are added with FUN_02023C60 = 0x021B2794(motion, binding, frame, value): the key holds
+/// the property's value at the time of the call and the motion length (+0x30) grows to the largest key frame.
+/// FUN_02023C80 = ALMotionDynamic::SetMotionIPType 0x021B3438 sets the binding's interpolator ('LI' 0x494C);
+/// FUN_02023C70 sets the motion's id (+0x44 → +8); FUN_020239A0 = 0x021B2A90 starts the next motion.
+/// Time steps like any motion (FUN_0201BDEC): +1 per frame; a non-looping motion ends when the time passes
+/// its length and holds there. Only the "Position" binding is ported.
+/// </summary>
+public sealed class DynamicMotionSet : IAlMotion
+{
+    private sealed class Motion
+    {
+        public int Id;
+        public int Length;
+        public int Curve = LinearInterpolator.Linear;
+        public readonly List<(int Frame, int X, int Y)> Position = [];
+    }
+
+    private readonly List<Motion> _motions = [new()];
+    private Motion _building;
+    private Motion? _bound;
+    private int _frame;
+
+    public DynamicMotionSet() => _building = _motions[0];
+
+    /// <summary>FUN_02023C60 for "Position": a key at <paramref name="frame"/> with the widget's current position.</summary>
+    public void AddPositionKey(Widget w, int frame)
+    {
+        _building.Position.RemoveAll(k => k.Frame == frame);
+        _building.Position.Add((frame, w.X, w.Y));
+        _building.Position.Sort((a, b) => a.Frame.CompareTo(b.Frame));
+        if (_building.Length < frame) _building.Length = frame;
+    }
+    /// <summary>FUN_02023C80: the interpolator of the motion being built.</summary>
+    public void SetCurve(int curve) => _building.Curve = curve;
+    /// <summary>FUN_02023C70: the id of the motion being built.</summary>
+    public void SetId(int id) => _building.Id = id;
+    /// <summary>FUN_020239A0: start building the next motion.</summary>
+    public void NewMotion() { _building = new Motion(); _motions.Add(_building); }
+
+    public int CurrentId => _bound?.Id ?? -1;
+    public bool Ended { get; private set; }
+    public bool Looping => false;
+    public int Time => _frame;
+
+    public bool Bind(int id)
+    {
+        var m = _motions.FirstOrDefault(x => x.Id == id && x.Position.Count > 0);
+        if (m is null) return false;
+        _bound = m;
+        return true;
+    }
+    public void Restart() { _frame = 0; Ended = false; }
+    public void ClearEnded() => Ended = false;
+    public void JumpToEnd() { if (Ended) return; Ended = true; if (_bound is not null) _frame = _bound.Length; }
+
+    /// <summary>FUN_0201BDEC for a non-looping motion.</summary>
+    public void Step()
+    {
+        if (_bound is null || Ended) return;
+        if (++_frame > _bound.Length) { _frame = _bound.Length; Ended = true; }
+    }
+
+    /// <summary>The bound motion's value at the current time (interpolated between the surrounding keys, the
+    /// last key after them).</summary>
+    public void Apply(Widget w)
+    {
+        if (_bound is null || _bound.Position.Count == 0) return;
+        var keys = _bound.Position;
+        int i = keys.FindLastIndex(k => k.Frame <= _frame);
+        if (i < 0) i = 0;
+        if (i >= keys.Count - 1 || keys[i].Frame == _frame) { w.X = keys[i].X; w.Y = keys[i].Y; return; }
+        var (k0, x0, y0) = keys[i];
+        var (k1, x1, y1) = keys[i + 1];
+        w.X = LinearInterpolator.Vector(_bound.Curve, x0, x1, _frame, k0, k1);
+        w.Y = LinearInterpolator.Vector(_bound.Curve, y0, y1, _frame, k0, k1);
+    }
+}
+
+/// <summary>
+/// The ALWidget state machine (ov12, ALWidgetBase vtable 0x021D1124; groups 0x021D37B8). State flags at +0x90:
+/// 1 focused, 2 in an active group, 4 pressed, 8 disabled, 0x10 / 0x20 the group "show" / "hide" phases.
+/// - Motion table +0x78 (vfunc 0x124 = FUN_021B3EE4; lookup FUN_021B3F54 with the whole flag word, vfunc 0x128):
+///   FUN_021B3F78 = states 0/2/1, FUN_021B3FB0 = 3, FUN_021B3FC4 = 4..7, FUN_021B4034 = 0x10..0x13/0x18/0x1A,
+///   FUN_021B409C = 0x20..0x23/0x28/0x2A.
+/// - SetState = FUN_021B59A4 (vfunc 0x148), see <see cref="SetState"/>; groups add ALObjectImp::PostDelayMessage
+///   0x021B7B4C (vfunc 0x148 of 0x021D37B8).
+/// - ClearState = FUN_021B5F00 (vfunc 0x14C); groups 0x021B7E34 add: flag 1 cleared → ClearState(2) on each child.
+/// - Messages (FUN_02028644 / FUN_02028724 → FUN_0201B4D0, queue +0x38 sorted by delay, FIFO among equals): the
+///   widget task FUN_020284C0 first handles every message whose delay is 0 (vfunc 0x7C), then lowers all delays
+///   by 1 (FUN_0201B544) and runs the update. So a message posted before the widget's task runs in a frame is
+///   handled in that frame when its delay is 0, and d frames later otherwise. The child handler FUN_021B6470:
+///   0x80010000 → SetState(0x10) unless flag 4 is set, 0x80010001 → SetState(0x20).
+/// - Update 0x021B54C4 (slot 24): <see cref="AfterMotionStep"/>.
+/// Not ported: key/touch dispatch (scenes do it), the +0x88 message 0x80011000, the vfunc 0x130/0x154 side calls.
+/// </summary>
+public sealed class AlWidgetState
+{
+    private readonly Dictionary<int, int> _motions = [];
+    private readonly List<(int Flag, Action Handler)> _start = [], _end = [];
+    private readonly List<(int Msg, int Delay)> _queue = [];
+
+    /// <summary>+0x90.</summary>
+    public int Flags { get; private set; }
+    /// <summary>+0xB1: a press locks all widget input until FUN_021B65CC instead of for 2 frames.</summary>
+    public bool LockAllOnPress { get; set; }
+    /// <summary>+0xE4: called with every newly set flag (e.g. CommonWindow's FUN_021BBC5C).</summary>
+    public Action<int>? OnAnySet { get; set; }
+    /// <summary>+0xDC: the focus handler, run when flags 1 and 2 are both set (vfunc 0x13C = FUN_021B62A4).</summary>
+    public Action? OnFocus { get; set; }
+    /// <summary>Set by a press with <see cref="LockAllOnPress"/> (DAT_021D5160 = −1). One engine global; kept
+    /// per thread so parallel test runs of separate games don't share it.</summary>
+    public static bool InputLockAll { get => _lockAll; set => _lockAll = value; }
+    [ThreadStatic] private static bool _lockAll;
+
+    /// <summary>Messages still queued (for tests).</summary>
+    public int QueuedMessages => _queue.Count;
+
+    public void SetStateMotion(int state, int motion) => _motions[state] = motion;
+    /// <summary>FUN_021B3F78: states 0, 2, 1.</summary>
+    public void SetIdleMotion(int motion) { foreach (int s in new[] { 0, 2, 1 }) _motions[s] = motion; }
+    /// <summary>FUN_021B3FC4: states 7, 5, 6, 4.</summary>
+    public void SetPressedMotion(int motion) { foreach (int s in new[] { 7, 5, 6, 4 }) _motions[s] = motion; }
+    /// <summary>FUN_021B4034: states 0x10..0x13, 0x18, 0x1A.</summary>
+    public void SetTouchMotion(int motion) { foreach (int s in new[] { 0x10, 0x11, 0x12, 0x13, 0x18, 0x1A }) _motions[s] = motion; }
+    /// <summary>FUN_021B4034 in groups: the "show" (0x10) motion.</summary>
+    public void SetShowMotion(int motion) => SetTouchMotion(motion);
+    /// <summary>FUN_021B409C: states 0x20..0x23, 0x28, 0x2A (the "hide" motion).</summary>
+    public void SetHideMotion(int motion) { foreach (int s in new[] { 0x20, 0x21, 0x22, 0x23, 0x28, 0x2A }) _motions[s] = motion; }
+    /// <summary>FUN_021B65E8(widget, flag, handler): run when the flag is set.</summary>
+    public void OnStart(int flag, Action handler) => _start.Add((flag, handler));
+    /// <summary>FUN_021B6760(widget, flag, handler): run when the flag is cleared.</summary>
+    public void OnEnd(int flag, Action handler) => _end.Add((flag, handler));
+
+    private int? MotionFor(int flags) => _motions.TryGetValue(flags, out int m) ? m : null;
+
+    /// <summary>vfunc 0x17C: the group's focused child (setting flag 1 clears it on the previous one, so at most
+    /// one child has it).</summary>
+    private static Widget? FocusedChild(Widget? group) => group?.Children.FirstOrDefault(c => (c.State.Flags & 1) != 0);
+
+    /// <summary>FUN_021B59A4 (+ 0x021B7B4C for groups). False when the flag was already set. In order: the
+    /// conflicting flags are cleared (8 while focused: ClearState(1); 1: the group's other focused child loses 1;
+    /// 4 while 0x10: ClearState(0x10); 0x10 while 0x20: ClearState(0x20); 0x20 while 0x10: ClearState(0x10); 0x20
+    /// or 8 while 4: ClearState(4); 1 or 2 while 0x20: ClearState(0x20)); a press with +0xB1 locks input; the flag
+    /// is set; +0xE4 and the start list run; flags 1|2 complete → the focus handler. Then by flag:
+    /// 4: the state motion (if any, and different) is bound and restarted at time 0;
+    /// 0x10: the widget becomes visible (vfunc 0xD8(1)); with a state motion: bound when different, and if it
+    ///   loops and the widget has no children ClearState(0x10) at once; then restarted at time 0 (also when it was
+    ///   already bound). Without one: if the parent is focused with no other focused child, SetState(1); then with
+    ///   no children ClearState(0x10);
+    /// 0x20: with a state motion: bound when different, and if it loops and there are no children ClearState(0x10)
+    ///   (sic: the original clears 0x10 here, asm 0x021B5DB2); then restarted at time 0. Without one: nothing.
+    /// Groups then post 0x80010000 (flag 0x10) or 0x80010001 (0x20) to each child with delays 0, k, 2k… (k =
+    /// <see cref="Widget.ChildDelay"/>; children in reverse order with step −k when k &lt; 0), or for flag 1
+    /// SetState(2) on each child.</summary>
+    public bool SetState(Widget w, int flag)
+    {
+        if ((Flags | flag) == Flags) return false;
+        if ((flag & 8) != 0 && (Flags & 1) != 0) ClearState(w, 1);
+        if ((flag & 1) != 0 && FocusedChild(w.Parent) is { } other && other != w) other.State.ClearState(other, 1);
+        if ((flag & 4) != 0 && (Flags & 0x10) != 0) ClearState(w, 0x10);
+        if ((flag & 0x10) != 0 && (Flags & 0x20) != 0) ClearState(w, 0x20);
+        if ((flag & 0x20) != 0 && (Flags & 0x10) != 0) ClearState(w, 0x10);
+        if ((flag & 0x20) != 0 && (Flags & 4) != 0) ClearState(w, 4);
+        if ((flag & 8) != 0 && (Flags & 4) != 0) ClearState(w, 4);
+        if ((flag & 3) != 0 && (Flags & 0x20) != 0) ClearState(w, 0x20);
+        if ((flag & 4) != 0 && LockAllOnPress) InputLockAll = true;
+        Flags |= flag;
+        OnAnySet?.Invoke(flag);
+        foreach (var (f, h) in _start.ToArray()) if (f == flag) h();
+        if ((flag & 3) != 0 && (Flags & 3) == 3) OnFocus?.Invoke();
+        var motion = w.Motion;
+        int? id = MotionFor(Flags);
+        if (flag == 4)
+        {
+            if (id is int m && motion is not null && m != motion.CurrentId && motion.Bind(m)) motion.Restart();
+        }
+        else if (flag == 0x10)
+        {
+            w.Visible = true;
+            if (id is int m && motion is not null)
+            {
+                if (m != motion.CurrentId && motion.Bind(m) && motion.Looping && w.Children.Count == 0) ClearState(w, 0x10);
+                motion.Restart();
+            }
+            else
+            {
+                if (w.Parent is { } p && (p.State.Flags & 1) != 0 && FocusedChild(p) is var fc && (fc is null || fc == w)) SetState(w, 1);
+                if (w.Children.Count == 0) ClearState(w, 0x10);
+            }
+        }
+        else if (flag == 0x20)
+        {
+            if (id is int m && motion is not null)
+            {
+                if (m != motion.CurrentId && motion.Bind(m) && motion.Looping && w.Children.Count == 0) ClearState(w, 0x10);
+                motion.Restart();
+            }
+        }
+        if (w.IsGroup)                                                          // 0x021B7B4C
+        {
+            if ((flag & 0x30) != 0)
+            {
+                int msg = (flag & 0x10) != 0 ? unchecked((int)0x80010000) : unchecked((int)0x80010001);
+                var kids = w.Children.ToList();
+                if (w.ChildDelay < 0) kids.Reverse();
+                int delay = 0, step = Math.Abs(w.ChildDelay);
+                foreach (var c in kids) { c.State.Post(msg, delay); delay += step; }
+            }
+            else if ((flag & 1) != 0)
+                foreach (var c in w.Children.ToList()) c.State.SetState(c, 2);
+        }
+        return true;
+    }
+
+    /// <summary>FUN_021B5F00 (+ 0x021B7E34 for groups): clearing 1 or 2 while pressed clears 4 first; the flag is
+    /// removed and the end list runs; groups: flag 1 → ClearState(2) on each child.</summary>
+    public bool ClearState(Widget w, int flag)
+    {
+        if ((Flags & ~flag) == Flags) return false;
+        if ((flag & 3) != 0 && (Flags & 4) != 0) ClearState(w, 4);
+        Flags &= ~flag;
+        foreach (var (f, h) in _end.ToArray()) if (f == flag) h();
+        if (w.IsGroup && (flag & 1) != 0)
+            foreach (var c in w.Children.ToList()) c.State.ClearState(c, 2);
+        return true;
+    }
+
+    /// <summary>FUN_021B7170: end the motion (unless ended) at its length, then ClearState(4).</summary>
+    public void ForceEnd(Widget w)
+    {
+        w.Motion?.JumpToEnd();
+        ClearState(w, 4);
+    }
+
+    /// <summary>FUN_02028644 / FUN_02028724: queue a message (FUN_0201B4D0: sorted by delay, FIFO among equals).</summary>
+    public void Post(int msg, int delay)
+    {
+        int i = _queue.FindLastIndex(q => q.Delay <= delay) + 1;
+        _queue.Insert(i, (msg, delay));
+    }
+
+    internal void ProcessMessages(Widget w)
+    {
+        while (_queue.Count > 0 && _queue[0].Delay == 0)                       // FUN_020284C0
+        {
+            var (msg, _) = _queue[0];
+            _queue.RemoveAt(0);
+            Handle(w, msg);
+        }
+        for (int i = 0; i < _queue.Count; i++) _queue[i] = (_queue[i].Msg, _queue[i].Delay - 1);   // FUN_0201B544
+    }
+
+    /// <summary>FUN_021B6470's group messages.</summary>
+    private void Handle(Widget w, int msg)
+    {
+        if (msg == unchecked((int)0x80010000)) { if ((Flags & 4) == 0) SetState(w, 0x10); }
+        else if (msg == unchecked((int)0x80010001)) SetState(w, 0x20);
+    }
+
+    /// <summary>The update 0x021B54C4: FUN_021B3E54 re-binds the current state's motion when it differs (vfunc
+    /// 0x6C clears its ended flag); then flag 4: motion not looping and ended → ClearState(4); flag 0x10: the same
+    /// → ClearState(0x10), then if the parent is focused with no other focused child SetState(1), then if the
+    /// parent has 0x10, its own motion has ended (vfunc 0x68) and no child still has 0x10, the parent's
+    /// ClearState(0x10) (vfunc 0x14C = 0x021B7E34 for groups); flag 0x20: the same with 0x20, without the focus step.</summary>
+    internal void AfterMotionStep(Widget w)
+    {
+        var motion = w.Motion;
+        if (motion is not null && MotionFor(Flags) is int m && m != motion.CurrentId && motion.Bind(m)) motion.ClearEnded();
+        bool done = motion is not null && !motion.Looping && motion.Ended;
+        if ((Flags & 4) != 0 && done) ClearState(w, 4);
+        if ((Flags & 0x10) != 0 && done)
+        {
+            ClearState(w, 0x10);
+            if (w.Parent is { } p && (p.State.Flags & 1) != 0 && FocusedChild(p) is var fc && (fc is null || fc == w)) SetState(w, 1);
+            ParentClear(w, 0x10);
+        }
+        if ((Flags & 0x20) != 0 && done)
+        {
+            ClearState(w, 0x20);
+            ParentClear(w, 0x20);
+        }
+    }
+
+    private static void ParentClear(Widget w, int flag)
+    {
+        if (w.Parent is not { } p || (p.State.Flags & flag) == 0) return;
+        if (p.Motion is { Ended: false }) return;   // null = DMOT: ended (+0x28 = 1 from FUN_02012340 in the base ctor 0x0201B988) and looping
+        if (p.Children.Any(c => (c.State.Flags & flag) != 0)) return;
+        p.State.ClearState(p, flag);
     }
 }

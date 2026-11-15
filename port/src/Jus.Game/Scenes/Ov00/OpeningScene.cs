@@ -145,6 +145,12 @@ public sealed class OpeningScene : ISceneTask
         if (_skipEnabled && ((uint)input.Trigger & 0x8010) != 0 && (_game.Globals.Save.ProgressFlags & 1) != 0)
         {
             Leave();                                                               // FUN_0214dd90
+            // 0x0214DD90 also sets movie +0xE4 bit 3, +0xE5 = 0: the stream volume fade (table ov00 0x02160FD0,
+            // FUN_020733A8 = the driver's music volume, set from save +0x8DC by FUN_02071DAC / FUN_02071EA8)
+            byte[]? table = null;
+            try { table = _game.Tables?.ReadRange(0x02160FD0, 8); }
+            catch (KeyNotFoundException) { p0Log("movie fade table ov00 0x02160FD0 not exported (re-run jus extract)"); }
+            _movie.StartVolumeFade(table, _game.Globals.Save.Image.Data[0x8DC]);
             return;
         }
         switch (_phase)
@@ -272,6 +278,8 @@ public sealed class OpeningScene : ISceneTask
         }
         return false;
     }
+
+    private void p0Log(string m) => _game.Platform.Log(m);
 
     /// <summary>Movie end callback 0x0214DE18.</summary>
     private void OnMovieEnded()

@@ -11,7 +11,7 @@ public sealed class BattleDeckKoma(DeckNode node, int index)
 {
     /// <summary>+0x3C bits: 1 in play (set with 0x100 by FUN_02077E70/FUN_02078110), 2 switch locked,
     /// 0x10 / 0x20 the pending-switch handshake (FUN_02076510), 0x100 current, 0x1000 knocked out
-    /// (recovering), 0x2000 no recovery, 0x4000 no update (names inferred from their use).</summary>
+    /// (recovering), 0x2000 no recovery, 0x4000 no update (the names are ours, from their use).</summary>
     public const int FlagInPlay = 0x1, FlagLocked = 0x2, FlagPendingReady = 0x10, FlagPendingGo = 0x20,
         FlagCurrent = 0x100, FlagDown = 0x1000, FlagNoRecover = 0x2000, FlagFrozen = 0x4000;
 
@@ -314,6 +314,109 @@ public sealed class BattleDeck
         if (TakeLevels(1)) return true;
         Request(0xB);
         return false;
+    }
+
+    /// <summary>FUN_02077178(deck, koma, slots): partner links of a battle koma. For each page cell the koma covers and
+    /// each of the four neighbour offsets (0x02092E34, {s8 dx, s8 dy}), a koma on that cell (not this one) whose
+    /// record +2 (person) equals a still unmatched partner id of the character (chr_b +8 / +0xA / +0xC) fills that
+    /// partner slot. Returns how many slots were filled (0 for non-battle koma).</summary>
+    public int PartnerLinks(BattleDeckKoma koma, ReadOnlySpan<byte> chrBRecord, ReadOnlySpan<byte> offsets)
+    {
+        if (koma.Kind != 0) return 0;
+        Span<int> partner = [BitConverter.ToInt16(chrBRecord[8..]), BitConverter.ToInt16(chrBRecord[10..]), BitConverter.ToInt16(chrBRecord[12..])];
+        Span<bool> filled = stackalloc bool[3];
+        int n = 0;
+        for (int row = 0; row < ComicDeck.Rows; row++)
+            for (int col = 0; col < ComicDeck.Columns; col++)
+            {
+                if (_grid[row * ComicDeck.Columns + col] != koma) continue;              // a cell of this koma's shape
+                for (int d = 0; d < 4; d++)
+                {
+                    int x = col + (sbyte)offsets[d * 2], y = row + (sbyte)offsets[d * 2 + 1];
+                    if (At(x, y) is not { } other || other == koma) continue;
+                    for (int s = 0; s < 3; s++)
+                        if (!filled[s] && (short)other.Node.Koma.Person == partner[s]) { filled[s] = true; n++; }
+                }
+            }
+        return n;
+    }
+
+    /// <summary>The HP part of the deck creation FUN_020769CC: FUN_020772E4 sets each battle koma's max HP +0x16 and
+    /// HP +0x18 to (chr_b +0x10 + 4·(type − 3) + 8·links) &lt;&lt; 6, capped at 0x4000, where links =
+    /// <see cref="PartnerLinks"/> + 1 with the leader seal (+0xF bit 0x10); then FUN_02077768 applies the
+    /// character's HP abilities (0x0209F544 sub 3, FUN_02077974: +param·0x40, max 0x4000, see
+    /// <see cref="BattleCharaParams.HpAbilityAdds"/>).</summary>
+    public void InitBattleHp(BattleChrBTable chrB, Func<BattleDeckKoma, BattleCharaParams?> prm, ReadOnlySpan<byte> offsets)
+    {
+        foreach (var k in _nodes)
+        {
+            if (k.Kind != 0) continue;
+            var r = chrB.Record(k.Character);
+            int links = PartnerLinks(k, r, offsets);
+            if ((k.Node.Flags & 0x10) != 0) links++;
+            int hp = (int)((uint)(r[0x10 + (k.Node.Koma.ShapeGroup - 3) * 4] + links * 8) * 0x400000) >> 0x10;
+            if (hp > 0x4000) hp = 0x4000;
+            if (prm(k) is { } p)
+                foreach (int add in p.HpAbilityAdds) hp = Math.Min((int)(short)(hp + add * 0x40), 0x4000);
+            k.MaxHp = k.Hp = (short)hp;
+        }
+    }
+
+    /// <summary>FUN_02078660(deck, doSwitch, notCurrent): the first battle koma (+0x40 == 0) in list order that is not
+    /// down (+0x3C bit 0x1000). Without <paramref name="doSwitch"/> it only reports whether one exists. With it, a
+    /// koma other than the current one (or any, unless <paramref name="notCurrent"/>) becomes current: the old
+    /// current's +0x3C &amp;= 0xFFFFF000, the new one |= 0x101, then the callback (code 1, its index, 0).</summary>
+    public bool NextBattleKoma(bool doSwitch, bool notCurrent)
+    {
+        foreach (var k in _nodes)
+        {
+            if (k.Kind != 0 || (k.Flags & BattleDeckKoma.FlagDown) != 0) continue;
+            if (!doSwitch) return true;
+            if (notCurrent && k == Current) continue;
+            if (Current is { } c) c.Flags &= unchecked((int)0xFFFFF000);
+            k.Flags |= BattleDeckKoma.FlagInPlay | BattleDeckKoma.FlagCurrent;
+            Current = k;
+            Request(1, k, k.Index, 0);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>FUN_02078564(deck, noRecover): the current koma is down (+0x3C |= 0x1000, and 0x2000 when
+    /// <paramref name="noRecover"/>).</summary>
+    public void MarkCurrentDown(bool noRecover)
+    {
+        if (Current is not { } c) return;
+        c.Flags |= BattleDeckKoma.FlagDown;
+        if (noRecover) c.Flags |= BattleDeckKoma.FlagNoRecover;
+    }
+
+    /// <summary>FUN_0207858C: every koma is down (the player is out).</summary>
+    public void MarkAllDown()
+    {
+        foreach (var k in _nodes) k.Flags |= BattleDeckKoma.FlagDown;
+    }
+
+    /// <summary>FUN_020785B8(deck, divisor): in list order up to the first koma with +0x3C bit 0x2000, clear the down
+    /// bit and set battle koma HP to max·100 / <paramref name="divisor"/> (FUN_0200D12C, truncating; the KO wait
+    /// state passes 100 = full HP).</summary>
+    public void Refill(int divisor)
+    {
+        foreach (var k in _nodes)
+        {
+            if ((k.Flags & BattleDeckKoma.FlagNoRecover) != 0) return;
+            k.Flags &= ~BattleDeckKoma.FlagDown;
+            if (k.Kind == 0) k.Hp = (short)(k.MaxHp * 100 / divisor);
+        }
+    }
+
+    /// <summary>FUN_020784B8(deck, n): raise the current koma's max HP +0x16 by n, up to 0x4000; false when it is
+    /// already 0x4000 or more.</summary>
+    public bool RaiseMaxHp(int n)
+    {
+        if (Current is not { } c || c.MaxHp > 0x3FFF) return false;
+        c.MaxHp = Math.Min(c.MaxHp + n, 0x4000);
+        return true;
     }
 
     /// <summary>FUN_02078A70.</summary>

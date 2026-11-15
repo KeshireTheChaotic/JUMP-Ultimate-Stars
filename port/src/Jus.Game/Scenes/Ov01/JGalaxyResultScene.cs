@@ -21,13 +21,15 @@ namespace Jus.Game.Scenes.Ov01;
 /// cleanup 0x0214E1D8 runs after fade. Scene 19 exit
 /// 0x0206F300 handles the story chain; this scene leaves exit code 0.
 ///
-/// STAND-IN: the animated ResultMission, JGalaxyClearList pictures,
-/// ALWidget geometry at 0x0214DCB0 and message/dialog timing are not
-/// in port assets as usable widget records. A plain text and pad-A
-/// presentation replaces them; its button binding is INFERRED. The
-/// native callback 0x0214E380 may fire later in ResultMission's own
-/// timeline; the port applies its save effects after initial fade-in.
-/// The native game uses on-screen reward animations, not this label list.
+/// The next button (built in JGalaxyResult_Add: motions 0x510014/15/16, shortcut key 0x10 = A via
+/// FUN_021B77A8, callback 0x0214E328) starts disabled (vfunc 0x148(8)) and is enabled at the end of
+/// 0x0214E380 (vfunc 0x14C(8)), after the rewards.
+///
+/// Not translated (unknown here): the ResultMission animation (0x02167724) whose end fires 0x0214E380
+/// (0x02168328 calls work +0x40 when the motion of +0x2C has finished) — the port runs 0x0214E380 as soon
+/// as the fade-in is done; the CommonWindow messages it shows and waits for (FUN_021BAC28 / 0x021BAC78 with
+/// the points, the koma text and the deck name FUN_02070C84); the JGalaxyClearList pictures; touch.
+/// The screens show plain labels.
 /// </summary>
 public sealed class JGalaxyResultScene : ISceneTask
 {
@@ -56,7 +58,7 @@ public sealed class JGalaxyResultScene : ISceneTask
         _komaText = res.Read("bin/komatxt.bin");                       // 0x02075F60
         _font = AlftFont.Load(game.Platform.Assets, "font/jskfont.aft");
         game.Fade.Start(FadeKind.FromBlack, 1);
-        game.Platform.Log("JGalaxyResult: save rewards translated; ResultMission and ClearList widget art are stand-ins");
+        game.Platform.Log("JGalaxyResult: save rewards translated; ResultMission animation, messages and ClearList art are not translated");
     }
 
     public bool Finished { get; private set; }
@@ -104,7 +106,7 @@ public sealed class JGalaxyResultScene : ISceneTask
         var save = _game.Globals.Save;
         var raw = save.Image.Data;
         var stage = _game.Globals.Stage.Raw;
-        int count = Math.Clamp((int)(sbyte)stage[0x4B], 0, Math.Min(6, (int)_mission[0x0B]));
+        int count = (sbyte)stage[0x4B];                                // DAT_020AFF27
         int success = stage[0x4C];
         int flagsOffset = 0x3DCC + _missionId;
         bool playedRewardSound = false;
@@ -124,8 +126,9 @@ public sealed class JGalaxyResultScene : ISceneTask
                     AddScore(j, BinaryPrimitives.ReadUInt16LittleEndian(_mission.AsSpan(off + 4 + j * 2)));
                 _rewards.Add("Points awarded");
             }
-            else if (komaId >= 0 && komaId < 0x3A0)
+            else
             {
+                if (_game.Globals.Save.KomaOwned(komaId)) continue;     // save +0x8F4 bit set: next objective, no SE
                 AwardKoma(komaId);                                     // 0x02075F98
             }
             if (!playedRewardSound)
@@ -137,7 +140,7 @@ public sealed class JGalaxyResultScene : ISceneTask
 
         // 0x0214E59C..634: extra built-in deck reward on stage completion.
         int bonusDeck = (sbyte)_mission[0x0D];
-        if (stage[8] != 0 && bonusDeck >= 0 && bonusDeck < 4)
+        if (stage[8] != 0 && bonusDeck != -1)                            // DAT_020AFEE4, mission +0xD
         {
             int owned = 0x9EC + (bonusDeck >> 5) * 4;
             uint mask = 1u << (bonusDeck & 31);

@@ -9,8 +9,9 @@ namespace Jus.Game.Scenes.Ov02;
 ///
 /// Built by JGalaxyPlanet_Create 0x02151544 / FUN_0215202C:
 /// - one focusable widget per planet of the galaxy at its map position (planet +0x2C/+0x2E), with one
-///   child per stage at the offsets of table 0x0215C228 (by stage count; filled by the static initializer
-///   0x0215B688): 1 → (0,0); 2 → (−40,16),(40,16); 3 → (0,32),(−40,0),(40,0); 4 → the same plus (0,−32);
+///   child per stage at the offsets of table 0x0215C228 (by stage count). That table is .bss filled by the
+///   static initializer 0x0215B688 from its own immediates, so <see cref="StageOffsets"/> is a translation
+///   of that code: 1 → (0,0); 2 → (−40,16),(40,16); 3 → (0,32),(−40,0),(40,0); 4 → the same plus (0,−32);
 /// - each stage shows its world icon from bank 0x30000 + 0x10·i, i = stage +0x2D − 1 (codes 0x30–0x34 use
 ///   0x2F), found in the `*_planet.aar` archive whose ALAR group is that bank; motion +2 when the stage is
 ///   not cleared (FUN_0214DF2C), +1 in the zoomed planet view (FUN_02153B54) and +0 in the overview
@@ -18,7 +19,8 @@ namespace Jus.Game.Scenes.Ov02;
 /// - locked planets (FUN_0214DE0C) are disabled and their stage icons hidden;
 /// - draw priority by map y: lower on the map is in front (0x84 + rank, FUN_0215202C);
 /// - focus links: planet +0x3D up, +0x3F down, +0x3C left, +0x3E right (galaxy-local planet indices);
-///   stages use the link table 0x0215B024 (by stage count: {left, up, right, down}).
+///   stages use the link table 0x0215B024 (game data, <see cref="JGalaxyTables.StageLink"/>; only for planets
+///   with more than one stage).
 ///
 /// Layout per frame, FUN_021548F0: with the effective camera C = focus − node/zoom (the "Position" node
 /// tweens to 0 over 8 frames after each focus move, FUN_021543AC / FUN_021539D4), each planet p gets
@@ -27,43 +29,34 @@ namespace Jus.Game.Scenes.Ov02;
 /// C + (p − C)·t / 448 − focus, times zoom, and for planets below (dy &lt; 0) its stage icons fade to
 /// (0x1C0 + dy) / 448. Zoom = 0.6 in the overview, 1.0 in the planet view (+0x344).
 ///
-/// Input: d-pad moves the focus along the links (SE 0x7B/4 from the key bindings 0x4007B, inferred as the
-/// move sound); A on a planet (0x02153E8C: SE 0x7B/0) zooms into it (0x021535B0); A on a stage
-/// (0x02153EB0: SE 0x7B/2) selects it; B in the planet view (0x02153DE0: SE 0x7B/1) zooms out
-/// (0x0215327C); B in the overview (0x02153DA0: SE 0x78/1) asks to leave (dialog 0x7D, not translated:
-/// it leaves directly).
+/// Input: d-pad moves the focus along the links. The focus-move SE is the moved-from widget's key sound:
+/// the focus handler (ov12 0x021B74BC) calls 0x021B7714 with the key, which looks it up in the widget's
+/// key-SE list (0x021B76AC: per-widget list +0x118 set by 0x021B7454, else the global list set by 0x021B7260)
+/// and plays it through the scene callback 0x0214D524 (FUN_0207342C(se &amp; 0xFFFF, se &gt;&gt; 16)). Planet
+/// widgets carry 0x4007B for the d-pad (FUN_0215202C) → SE 0x7B/4; stage widgets only carry L/R, so the
+/// d-pad falls back to JGalaxy_Add's global 0x30078 → SE 0x78/3. A on a planet (0x02153E8C: SE 0x7B/0)
+/// zooms into it (0x021535B0); A on a stage (0x02153EB0: SE 0x7B/2) selects it; B in the planet view
+/// (0x02153DE0: SE 0x7B/1) zooms out (0x0215327C); B in the overview (0x02153DA0: SE 0x78/1) opens the
+/// leave dialog (task 0x02151B38, handled by <see cref="JGalaxyScene"/>).
 ///
 /// Background (JGalaxyBack_Create 0x021566E0, table 0x0215C570 by galaxy): BG2 (4bpp, priority 3) the
 /// star field, scrolling by a "Position" controller from (0, 0) to (256, −256) over 0x400 frames (flags
-/// 2, repeat inferred), with the palette animation &lt;name&gt;.bin; BG3 (8bpp 512×512, priority 2) the
-/// galaxy picture. The per-galaxy function 0x0215B074[g] is not translated.
+/// 2 = wrap; it repeats because jus_TagIPCT::vfunc_42 0x02013A50 returns flags bit 0 clear, and the IPCT
+/// update 0x0201383C then wraps the time), with the palette animation &lt;name&gt;.bin; BG3 (8bpp 512×512,
+/// priority 2) the galaxy picture. Map names: table 0x0215C570 (<see cref="JGalaxyTables.Backgrounds"/>).
+/// The per-galaxy function 0x0215B074[g] is not translated.
 /// Not translated: the header/frame sprites (ga_sel_obj 0x11000…, ba_m_obj00 0x12001 digits,
 /// FUN_0215384C), the name text widget (+0x20), the Y button, the zoom transition's scale tween.
 /// </summary>
 public sealed class JGalaxyPlanetView
 {
+    /// <summary>0x0215C228 as built by the static initializer 0x0215B688 (code immediates).</summary>
     private static readonly (int X, int Y)[][] StageOffsets =
     [
         [(0, 0)],
         [(-40, 16), (40, 16)],
         [(0, 32), (-40, 0), (40, 0)],
         [(0, 32), (-40, 0), (40, 0), (0, -32)],
-    ];
-
-    /// <summary>0x0215B024: stage focus links per stage count, {left, up, right, down} (−1 = none).</summary>
-    private static readonly sbyte[][][] StageLinks =
-    [
-        [[-1, -1, -1, -1]],
-        [[-1, -1, 1, -1], [0, -1, -1, -1]],
-        [[1, -1, 2, -1], [-1, -1, 2, 0], [1, -1, -1, 0]],
-        [[1, 3, 2, -1], [-1, 3, 2, 0], [1, 3, -1, 0], [1, -1, 2, 0]],
-    ];
-
-    private static readonly string?[][] Backgrounds =
-    [
-        ["jgalaxy/j_space00", "jgalaxy/earth01"], ["jgalaxy/j_space00", "jgalaxy/j_space01"],
-        ["jgalaxy/j_galaxy00", "jgalaxy/j_galaxy01"], ["jgalaxy/j_black00", "jgalaxy/j_black01"],
-        ["jgalaxy/j_planet00", null],
     ];
 
     private sealed class PlanetEntry
@@ -78,6 +71,7 @@ public sealed class JGalaxyPlanetView
     }
 
     private readonly JGalaxyRules _rules;
+    private readonly JGalaxyTables _tables;
     private readonly JusGame _game;
     private readonly List<PlanetEntry> _planets = [];
     private readonly TileBackground _bg2;
@@ -92,9 +86,16 @@ public sealed class JGalaxyPlanetView
     private int _nodeX, _nodeY, _nodeFromX, _nodeFromY, _nodeFrame = 8;
 
     public JGalaxyPlanetView(JusGame game, ResourceManager res, AlarArchive main, JGalaxyRules rules)
+        : this(game, res, main, rules, zoomed: false) { }
+
+    /// <summary>JGalaxyPlanet_Create 0x02151544: <paramref name="zoomed"/> = work +0x56 (mode 1, e.g. coming
+    /// back from the mission list 0x02150910) starts in the planet view (0x021535B0) with the stage focus on
+    /// the cursor stage (+0x53); otherwise the overview (0x0215327C / 0x02154680).</summary>
+    public JGalaxyPlanetView(JusGame game, ResourceManager res, AlarArchive main, JGalaxyRules rules, bool zoomed)
     {
         _game = game;
         _rules = rules;
+        _tables = rules.Tables ?? throw new InvalidOperationException("JGalaxyPlanetView needs JGalaxyRules with JGalaxyTables");
         var d = rules.Data;
         int galaxy = rules.Galaxy;
         // archives by ALAR group (stage icon banks 0x30000 + 0x10·i)
@@ -129,14 +130,20 @@ public sealed class JGalaxyPlanetView
         int rank = 0;
         foreach (var e in _planets.OrderByDescending(e => e.MapY)) e.Prio = 0x84 + rank++;
         // background
-        var names = Backgrounds[Math.Min(galaxy, Backgrounds.Length - 1)];
-        var dig2 = DsigImage.Load(res, names[0] + ".dig");
-        _bg2 = new TileBackground(dig2, AltmMap.Load(res, names[0] + ".atm"));
-        _bgAnims = PaletteAnimation.Load(dig2, res.Read(names[0] + ".bin"));
-        if (names[1] is { } n1) _bg3 = new TileBackground(DsigImage.Load(res, n1 + ".dig"), AltmMap.Load(res, n1 + ".atm"));
+        var (bg2Name, bg3Name) = _tables.Backgrounds[galaxy];                   // 0x0215C570[galaxy]
+        var dig2 = DsigImage.Load(res, bg2Name + ".dig");
+        _bg2 = new TileBackground(dig2, AltmMap.Load(res, bg2Name + ".atm"));
+        _bgAnims = PaletteAnimation.Load(dig2, res.Read(bg2Name + ".bin"));
+        if (bg3Name is { } n1) _bg3 = new TileBackground(DsigImage.Load(res, n1 + ".dig"), AltmMap.Load(res, n1 + ".atm"));
         // initial focus: the cursor planet (FUN_02153808 on +0xD7)
         Focus = Math.Max(0, _planets.FindIndex(e => e.Planet == rules.Planet));
         StageFocus = 0;
+        if (zoomed && _planets[Focus].Unlocked)
+        {
+            Zoomed = true;                                                    // 0x021535B0
+            StageFocus = Math.Max(0, _planets[Focus].Stages.FindIndex(x => x.Stage == rules.Stage));   // +0x53
+            foreach (var st in _planets[Focus].Stages) st.Icon.SetMotion(IconMotion(st, zoomed: true));
+        }
         Layout();
     }
 
@@ -182,12 +189,13 @@ public sealed class JGalaxyPlanetView
         else
         {
             var stages = _planets[Focus].Stages;
-            var links = StageLinks[stages.Count - 1][StageFocus];
-            int next = t.HasFlag(PadButtons.Left) ? links[0] : t.HasFlag(PadButtons.Up) ? links[1]
-                : t.HasFlag(PadButtons.Right) ? links[2] : t.HasFlag(PadButtons.Down) ? links[3] : -1;
+            int n = stages.Count;
+            int dir = t.HasFlag(PadButtons.Left) ? 0 : t.HasFlag(PadButtons.Up) ? 1
+                : t.HasFlag(PadButtons.Right) ? 2 : t.HasFlag(PadButtons.Down) ? 3 : -1;
+            int next = dir >= 0 && n > 1 ? _tables.StageLink(n, StageFocus, dir) : -1;   // 0x0215B024
             if (next >= 0)
             {
-                sound.PlayEffect(0x7B, 4);
+                sound.PlayEffect(0x78, 3);                        // global key SE 0x30078 (JGalaxy_Add)
                 StageFocus = next;                                // 0x02154098
             }
             else if (t.HasFlag(PadButtons.A))

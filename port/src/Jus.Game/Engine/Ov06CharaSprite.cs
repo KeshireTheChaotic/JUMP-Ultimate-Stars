@@ -5,9 +5,11 @@ namespace Jus.Game.Engine;
 /// <summary>A battle character's 'SP01' sprite node: a DSTX bank (type 0x83, texture by resource id, e.g.
 /// the FFL4 frames of chr/&lt;name&gt;c.aar) with an ALMT motion picking the cell. Like
 /// <see cref="SpriteActor"/>, plus the whole-cell horizontal flip the battle needs: the facing set through
-/// FUN_02083950 → FUN_0207506C → sprite vfunc 0x5C. The flip mirrors the cell around the node origin
-/// (inferred: a mirrored node scale, as the AL engine's sprite nodes do). Motions advance one frame per
-/// display frame (rate 60) and loop when the ALMT loop flag is set (wrap point as in SpriteActor, inferred).</summary>
+/// FUN_02083950 → FUN_0207506C → drawable vfunc 0x5C = FUN_02032E80 (+0x48 = flag). The OBJ writer
+/// jus_TagSPD2::vfunc_07 0x0203F5C8 (unscaled path) places a part at x = node x − ((w/2 + part x)·(2·flip − 1)
+/// + w/2), i.e. node x − part x − w when flipped, and sets OBJ h-flip = flag ^ part bit 4 (v-flip = +0x49 ^
+/// bit 5; not used here). Motions advance with the AL time step (<see cref="SpriteMotionClock"/>,
+/// FUN_0201BDEC).</summary>
 public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int motionId)
 {
     private SpriteMotion _motion = motions.Get(motionId);
@@ -26,11 +28,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         _frame = 0;
     }
 
-    public void Update()
-    {
-        if (_frame < _motion.Length) _frame++;
-        else if (_motion.Loop && _motion.Length > 0) _frame = 1;
-    }
+    public void Update() => _frame = SpriteMotionClock.Step(_motion, _frame);
 
     /// <summary>Draw the current cell with its origin at screen (x, y). Earlier parts have the higher OBJ
     /// priority, so they are drawn last.</summary>

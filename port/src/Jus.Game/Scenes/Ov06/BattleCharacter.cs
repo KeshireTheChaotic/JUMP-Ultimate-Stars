@@ -22,8 +22,10 @@ public interface IBattleCharaBody
     int Motion { get; }
     /// <summary>FUN_02155620(object +0x18): note track +0x90 bit 0x10000000 (the motion's end note).</summary>
     bool NoteTrackMotionEnded { get; }
-    /// <summary>FUN_0215D4FC(CharaData) == false, i.e. node vfunc 0x68 ≠ 0 (inferred: the node's motion has
-    /// finished playing).</summary>
+    /// <summary>FUN_0215D4FC(CharaData) == false, i.e. the motion object's (node +0x68, class jus_Class_0209cac0, whose
+    /// vfunc_53 is the motion binder 0x0201F11C) vfunc 0x68 = 0x020127B0 ≠ 0: its stop flag +0x28 (cleared by vfunc
+    /// 0x6C 0x02012354, set by vfunc 0x70 0x02012340). Where the engine sets it at a motion's end is not read; the
+    /// scene reports the end of a non-looping motion.</summary>
     bool NodeMotionFinished { get; }
     /// <summary>The CharaData entry's colour (CommonHSV, entry +4) effect: FUN_0215D6A0(code) sets +0x5C/+0x5D/+0x5E;
     /// FUN_0215D6C0 = +0x5C ≠ 0; the clear writes +0x5C = 0, +0x54 = −1.</summary>
@@ -56,8 +58,10 @@ public interface IBattleCharaHooks
     void BeforeStates(BattleCharacter c);
     /// <summary>FUN_02157494 flags bit 0x10 → deck current entry (+0x56C) +0x3C bit 1, else cleared.</summary>
     void SetEntryLock(BattleCharacter c, bool locked);
-    /// <summary>FUN_0215D2E4 with +0x1E6 == 3: CharaData (+0x174 entry → +0xC → node +0x68) vfunc 0xFC instead
-    /// of FUN_02157450.</summary>
+    /// <summary>FUN_0215D2E4 with +0x1E6 == 3 (set by the guard release, 0x0215EAEC): CharaData (+0x174 entry → +0xC →
+    /// node +0x68) vfunc 0xFC = 0x0201C06C instead of FUN_02157450: from the current "Marker" key index (vfunc 0x108)
+    /// it searches forward (vfunc 0x104 = key value, vfunc 0x10C = key count) for a key whose value &amp; 0xFFF0 is
+    /// 0xFF80 and jumps the motion there (vfunc 0xF4 = 0x0201C01C). The motion number stays.</summary>
     void LandingMotion3(BattleCharacter c);
 }
 
@@ -90,7 +94,7 @@ public sealed class BattleCharaNoHooks : IBattleCharaHooks
 ///
 /// Naming: state 2 was called "jump" in the first notes; it is started by the +0x1D4 detector, which fires on
 /// a second press of the facing direction within 12 frames after letting go (FUN_0215A824), and it runs
-/// without gravity in the air until the motion's end note: a dash (name inferred). Jumping is state 4 (A).
+/// without gravity in the air until the motion's end note: a dash (the name is ours). Jumping is state 4 (A).
 /// Not here: the stats counters at chara +0x1A4 (results), the status slots +0x7C/+0x94 (only their ids
 /// <see cref="Status0"/>/<see cref="Status1"/> are read), attacks and the other states (hooks).
 /// </summary>
@@ -112,7 +116,7 @@ public sealed class BattleCharacter
     /// <summary>chara +0x1C.</summary>
     public BattleInputController Input { get; }
     public IBattleCharaBody Body => _body;
-    public BattleCharaParams Params { get; }
+    public BattleCharaParams Params { get; private set; }
 
     /// <summary>chara +0x6C.</summary>
     public uint Bits => Input.Bits;
@@ -170,13 +174,20 @@ public sealed class BattleCharacter
     /// motion 0), FUN_0215DA64 (+0x1D4). (FUN_0215DDEC, the +0x1D8 detector, belongs to the drop-through hook.)</summary>
     private void Setup()
     {
+        ApplyParams(Params);
+        Land();
+        ResetDashDetector();
+    }
+
+    /// <summary>FUN_02157114 on a koma switch (FUN_02157328): the new character's ability bits, speeds and +0xD8.</summary>
+    public void ApplyParams(BattleCharaParams prm)
+    {
+        Params = prm;
         AbilityBits = Params.AbilityBits0;
         AbilityBits2 = Params.AbilityBits1;
         WalkSpeed = Params.WalkSpeed;
         JumpSpeed = Params.JumpSpeed;
         MaxAirActions = Params.MaxAirActions;
-        Land();
-        ResetDashDetector();
     }
 
     /// <summary>FUN_02156DDC, the per-frame task (the parts of this area): the controller, the counters, the
@@ -220,7 +231,7 @@ public sealed class BattleCharacter
         {
             case 1: SetMotion(7); break;
             case 2: SetMotion(8); break;
-            case 3: _hooks.LandingMotion3(this); break;                                  // the CharaData node's vfunc 0xFC (not read)
+            case 3: _hooks.LandingMotion3(this); break;                                  // the motion object's vfunc 0xFC (0x0201C06C)
             default: SetMotion(0); break;
         }
         if (LandingFrames == 0) Request(StateStand, _stand, _standExit, 0);
@@ -419,7 +430,7 @@ public sealed class BattleCharacter
         if (!CheckMove(CurrentWalkSpeed())) Land();
     }
 
-    /// <summary>State 2 (dash, name inferred), FUN_0215D91C. Its velocity comes from the motion's notes.</summary>
+    /// <summary>State 2 (dash; the name is ours), FUN_0215D91C. Its velocity comes from the motion's notes.</summary>
     private void Dash(BattleCharacter _)
     {
         if (Slot.FirstFrame())

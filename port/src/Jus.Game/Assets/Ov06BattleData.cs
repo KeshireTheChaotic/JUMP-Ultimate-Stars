@@ -46,8 +46,9 @@ public sealed class Ov06KomaTable
         return koma.Series << 14 | (ids.IndexOf(character) + 1) << 8;
     }
 
-    /// <summary>The type offsets of 0x0209249C are {0,0,0,1,2,3,4,5}: type t ≥ 3 → t − 2 (inferred
-    /// closed form of that 8-byte table; types below 3 are not battle characters).</summary>
+    /// <summary>The variant sprite offset FUN_02074728 reads from the 8-byte arm9 table 0x0209249C[type] ({0,0,0,1,2,3,4,5}
+    /// in the ROM): t ≥ 3 → t − 2, else 0. This form equals the table at every index 0..7 (checked against the ROM by
+    /// BattleStandInTests); indices ≥ 8 lie outside the table and do not occur (CharaData types are 0..7).</summary>
     public static int TypeOffset(int type) => type >= 3 ? type - 2 : 0;
 }
 
@@ -162,7 +163,7 @@ public sealed class Ov06StageInfo
 /// data). A row is a list of runs {u8 op, u8 n, (op &amp; 0x3F) + 1 u16 entries}: the entries are repeated
 /// until n map entries are written; op bit 0x40 adds +1 per repetition, 0xC0 −1 (only used with one entry).
 /// All 14,104 rows of the stage maps add up to their map width (checked 2026-11-10); the ±1 direction of
-/// 0xC0 is inferred.</summary>
+/// 0xC0 is not verified: the engine's decoder for format 7 is not located yet (open item).</summary>
 public static class Ov06PackedMap
 {
     /// <summary>The map as an <see cref="AltmMap"/> (plain maps are passed through).</summary>

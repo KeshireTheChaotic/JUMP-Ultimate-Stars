@@ -48,6 +48,12 @@ public static class JusTablesExport
             var img = rom.ReadOverlay(info);
             return Enumerable.Range(0, n).Select(i => (int)BinaryPrimitives.ReadInt16LittleEndian(img.AsSpan((int)(a - info.RamAddress) + 2 * i))).ToArray();
         }
+        byte[] OvRaw(int ov, uint a, int n)
+        {
+            var info = rom.Arm9Overlays[ov];
+            return rom.ReadOverlay(info).AsSpan((int)(a - info.RamAddress), n).ToArray();
+        }
+        static string Hex(ReadOnlySpan<byte> b) => Convert.ToHexString(b);
         string OvStr(int ov, uint a)
         {
             var info = rom.Arm9Overlays[ov];
@@ -86,6 +92,81 @@ public static class JusTablesExport
             {
                 ["walkSpeed"] = OvS16(6, 0x02171108u, 8),
                 ["jumpSpeed"] = OvS16(6, 0x02171118u, 8),
+            },
+            // battle hit/attack tables as raw byte ranges by address (BattleHitTables.FromArm9 / BattleAttackTable /
+            // BattleHitReaction read them): main crit masks, element kinds, affinity, reaction scale, hit effects;
+            // ov06 attack table, reaction motions, heavier reaction, stun by state
+            ["battleHit"] = new Dictionary<string, string>
+            {
+                ["02092E58"] = Hex(a9.AsSpan((int)(0x02092E58u - load), 16)),
+                // FUN_02077178 (koma partner links): 4 neighbour offsets {s8 dx, s8 dy}
+                ["02092E34"] = Hex(a9.AsSpan((int)(0x02092E34u - load), 8)),
+                // FUN_0207D440 collision works: type flags 0x0209FB84/FBBC/FBF4 (14 × u32 each), built-in records
+                // 0x0209FC2C (14 × 0x14), per-bit flags 0x0209FD44/DC4/E44 (32 × u32 each)
+                ["0209FB84"] = Hex(a9.AsSpan((int)(0x0209FB84u - load), 0x340)),
+                ["02092E68"] = Hex(a9.AsSpan((int)(0x02092E68u - load), 16)),
+                ["0209FEF4"] = Hex(a9.AsSpan((int)(0x0209FEF4u - load), 0x40)),
+                ["0209FB64"] = Hex(a9.AsSpan((int)(0x0209FB64u - load), 20)),
+                ["0209FEE4"] = Hex(a9.AsSpan((int)(0x0209FEE4u - load), 16)),
+                ["021712B8"] = Hex(OvRaw(6, 0x021712B8u, 18 * 12)),
+                ["021713E8"] = Hex(OvRaw(6, 0x021713E8u, 32 * 4)),
+                ["02171478"] = Hex(OvRaw(6, 0x02171478u, 16)),
+                ["02171488"] = Hex(OvRaw(6, 0x02171488u, 32)),
+                ["02160FD0"] = Hex(OvRaw(0, 0x02160FD0u, 8)),      // ov00 movie stream fade volumes (task 0x021524C4)
+            },
+            // battle HUD (ov06): window sprites 0x02171070 (5 × {u32 motion, s16 x, s16}), marker edges 0x0217163C
+            // (11 × {u32 motion base, s16 dx, s16 dy}), missing-player deck colours 0x02171040 (6 × u16)
+            ["battleHud"] = new Dictionary<string, object>
+            {
+                ["windowSprites"] = OvBytes(6, 0x02171070u, 40),
+                ["markerEdges"] = OvBytes(6, 0x0217163Cu, 0x58),
+                ["deckPalette"] = OvBytes(6, 0x02171040u, 12),
+            },
+            // battle rules (ov06): rule select 0x02170D9C (22 × {rule, row} by 0x020AFEA0), rows 0x02170D88 (10 × {pause
+            // kind, window kind}), CPU levels 0x02170DC8, pause menus 0x02170DCC (7 × 0x20), demo rows 0x0217104C
+            // (3 × {char* archive, s32 resource, s16 cell, s16 se})
+            ["battleRules"] = new Dictionary<string, object>
+            {
+                ["ruleSelect"] = OvBytes(6, 0x02170D9Cu, 44),
+                ["rows"] = OvBytes(6, 0x02170D88u, 20),
+                ["cpuLevels"] = OvBytes(6, 0x02170DC8u, 4),
+                ["pauseMenus"] = OvBytes(6, 0x02170DCCu, 7 * 0x20),
+                ["demo"] = Enumerable.Range(0, 3).Select(i =>
+                {
+                    uint row = 0x0217104Cu + (uint)i * 12;
+                    var raw = OvRaw(6, row, 12);
+                    return new Dictionary<string, object>
+                    {
+                        ["archive"] = OvStr(6, BinaryPrimitives.ReadUInt32LittleEndian(raw)),
+                        ["resource"] = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(4)),
+                        ["cell"] = (int)BinaryPrimitives.ReadInt16LittleEndian(raw.AsSpan(8)),
+                        ["se"] = (int)BinaryPrimitives.ReadInt16LittleEndian(raw.AsSpan(10)),
+                    };
+                }).ToArray(),
+            },
+            // battle moving-floor speeds by index (arm9 0x02092EA8, 4 × s16; BattleMapMoveFloorCreate)
+            ["battleMoveFloorSpeeds"] = Enumerable.Range(0, 4).Select(i => (int)S16(0x02092EA8u + (uint)i * 2)).ToArray(),
+            // J Quiz (ov04): question counts by top-menu item 0x021603E4 (3 × u32, FUN_0214F518 / FUN_0214F554),
+            // story-mode categories 0x02160520 (10 × s16, JQuizJGalaxyMode_Add 0x0215A128)
+            ["jquiz"] = new Dictionary<string, string>
+            {
+                ["021603E4"] = Hex(OvRaw(4, 0x021603E4u, 12)),
+                ["02160520"] = Hex(OvRaw(4, 0x02160520u, 20)),
+            },
+            // J Galaxy (ov01/ov02): BGM per galaxy ov02 0x0215AFE0 (FUN_0214D394) and its ov01 copy 0x02169CE0
+            // (JGalaxyStageInfo_Add); stage focus links ov02 0x0215B024 (5 × 4 × {left, up, right, down}, indexed by
+            // stage count, FUN_0215202C); backgrounds ov02 0x0215C570 (5 × {char* BG2, char* BG3}, JGalaxyBack_Create)
+            ["jgalaxy"] = new Dictionary<string, object>
+            {
+                ["music"] = OvBytes(2, 0x0215AFE0u, 5),
+                ["stageInfoMusic"] = OvBytes(1, 0x02169CE0u, 5),
+                ["stageLinks"] = OvRaw(2, 0x0215B024u, 0x50).Select(b => (int)(sbyte)b).ToArray(),
+                ["backgrounds"] = Enumerable.Range(0, 5).Select(i =>
+                {
+                    var raw = OvRaw(2, 0x0215C570u + (uint)i * 8, 8);
+                    uint a = BinaryPrimitives.ReadUInt32LittleEndian(raw), b = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(4));
+                    return new[] { a == 0 ? null : OvStr(2, a), b == 0 ? null : OvStr(2, b) };
+                }).ToArray(),
             },
             ["strings"] = new Dictionary<string, string>
             {

@@ -28,7 +28,7 @@ public interface IJArenaJob
 ///
 /// Translated here (the host): AddJob's set-up (music, the "flag 0x40" bit), the first-frame job start
 /// FUN_0214CFF8, the job switch / exit code FUN_0214D28C, and the teardown (music stop). Job 0 is translated
-/// in <see cref="JArenaTopMenu"/>; every other job is a labelled stand-in (<see cref="JArenaStandInJob"/>).
+/// in <see cref="JArenaTopMenu"/>; every other job is not translated (<see cref="JArenaStandInJob"/> only labels it).
 /// Not translated: FUN_0214D1DC (per-group unique-index table for the ranking jobs, from FUN_02072244),
 /// the job-5..8 sound call FUN_0207367C(8), the SE hook table registered with 0x021B7260 is applied by the
 /// jobs themselves (see <see cref="JArenaTopMenu"/>).
@@ -176,26 +176,22 @@ public sealed class JArenaScene : ISceneTask
     }
 }
 
-/// <summary>Stand-in for a J Arena job that is not translated yet (everything but job 0). It shows the job
-/// id and finishes on A or B through the real job switch, so the flow can be walked. NOT original
-/// behaviour.</summary>
+/// <summary>A J Arena job that is not translated yet (everything but job 0): it shows the job id and
+/// does nothing else. Its exits are not known without translating the job, so none is invented — the
+/// scene stays on this job. (The class keeps its old name for compatibility.)</summary>
 public sealed class JArenaStandInJob(JArenaScene host, int job) : IJArenaJob
 {
+    private bool _logged;
+
     public int Id => job;
 
     public void Update()
     {
         var p = host.Game.Platform;
+        if (!_logged) { p.Log($"J Arena job 0x{job:X2} not translated"); _logged = true; }
         p.TopScreen.Brightness = p.BottomScreen.Brightness = 0;
         p.TopScreen.Clear(0xFF000000);
         p.BottomScreen.Clear(0xFF101030);
         p.BottomScreen.DrawText(8, 8, $"J ARENA job 0x{job:X2} (not translated)");
-        p.BottomScreen.DrawText(8, 24, job == 1 ? "A/B: back to the J Arena menu" : "A/B: leave the scene");
-        var trg = p.Input.Trigger;
-        if ((trg & (PadButtons.A | PadButtons.B)) == 0) return;
-        // job 1 (JARankMenu) is reached from job 0 inside scene 21: go back to it; the jobs of scenes
-        // 23/24/26/27 leave with next job 0x20, whose exit-code bytes route those scenes' exits to Next/Back
-        if (job == 1) host.EndJob(job, 0, -1);
-        else host.EndJob(job, 0x20, 0);
     }
 }

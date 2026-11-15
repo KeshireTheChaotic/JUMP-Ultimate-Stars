@@ -27,9 +27,14 @@ public abstract class OptionSubScreen
 
     public bool Closing => _closing;
 
-    /// <summary>One frame of the panel's input (only while it is unlocked).</summary>
+    private readonly PadRepeat _repeat = new();
+    /// <summary>This frame's message-0x80000002 keys: trigger | repeat (FUN_02029234, <see cref="PadRepeat"/>).</summary>
+    protected uint PadTR { get; private set; }
+
+    /// <summary>One frame of the panel's input (only while it is unlocked); the pad repeat is sampled every frame.</summary>
     public void Update(InputState input)
     {
+        PadTR = (uint)input.Trigger | _repeat.Update((uint)input.Held);
         if (!Locked && !_closing) HandleInput(input);
     }
 
@@ -76,14 +81,21 @@ public abstract class OptionSubScreen
 ///   close. B (FUN_0215A0AC): SE 0x78/1, message 0x1B with the window's character; close.
 /// - Closed (FUN_02159E9C → FUN_02158820): undo the darkening, wait for the countdown, Option +0xA0 =
 ///   +0x1D.
-/// Stand-ins: the scroll bar (0x021AF358 / FUN_02159AA4 / FUN_02159D0C: sprites 0xB10000/2/4) is not
-/// drawn; the list scrolls to keep the focused row visible and up/down stop at the ends (inferred). The
-/// names of the random and close entries come from strings in the overlays (ov12 0x021D4084, ov00
-/// 0x02161674) that are not in the data files; they are left empty.
+/// The list is the ov12 list box jus_Class_021d12d8 (ctor 0x021AE114) set up in OptionInfoChara_Create:
+/// size 0x88×0x70, rows 0x10, +0x13C scroll margin 1, +0x140 wrap 1, +0x141 page keys 1, +0x180 page 7.
+/// - Up/Down (FUN_021AE8DC, key trigger message 0x80000002 while focused): index ∓1, wrapping to the other
+///   end because +0x140 is set; each move goes through FUN_021B7714 (Option's key-sound hook, SE 0x78/3).
+/// - Right/Left (+0x141, vfunc 0x1A4 = FUN_021AEDA4(±1)): a page of 7 (see <see cref="Page"/>).
+/// - Set index (vfunc 0x198 = FUN_021AE228) scrolls by whole rows to keep a margin of one row
+///   (see <see cref="Scroll"/>); set top (vfunc 0x1A0 = 0x021AEBD4) clamps to 0..count − page.
+/// Not translated (unknown): the scroll bar (0x021AF358 / FUN_02159AA4 / FUN_02159D0C: sprites
+/// 0xB10000/2/4) is not drawn. The names of the random and close entries come from the exported JUS
+/// tables (ov12 0x021D4084, ov00 0x02161674).
 /// </summary>
 public sealed class InfoCharaScreen : OptionSubScreen
 {
-    private const int ListX = 0x48, ListY = 0x28, Rows = 7;
+    private const int ListX = 0x48, ListY = 0x28, Rows = 7;     // +0x180 page = 7 (0x70 / 0x10)
+    private const int RowH = 0x10, Height = 0x70, Margin = 1;    // +0x17C, +0xCE, +0x13C
     private readonly List<int> _entries = [];           // +0x20
     private readonly List<Widget> _rows = [];
     private readonly SpriteWidget _cursor;
@@ -125,13 +137,66 @@ public sealed class InfoCharaScreen : OptionSubScreen
         int sel = _entries.IndexOf(_chosen);
         _focus = sel < 0 ? 0 : sel;
         option.Info.Show(_message);
+        Scroll();                                                    // vfunc 0x198 (FUN_021AE228)
         Layout();
+    }
+
+    /// <summary>The scroll loops of FUN_021AE228 in whole rows (+0x18C = <see cref="_top"/> · row height ·
+    /// 0x1000): scroll down while the margin row below the index is at or past the box's height
+    /// (FUN_021ACE7C) and the list is not at its end (unsigned compare, as in the original); then scroll up
+    /// while the margin row above the index is above the box and the top is not 0.</summary>
+    private void Scroll()
+    {
+        int n = _rows.Count;
+        while (RowH * (_focus + Margin) - _top * RowH >= Height)
+        {
+            if ((uint)(RowH * n - Height) < (uint)(RowH + _top * RowH)) break;
+            _top++;
+        }
+        while (RowH * (_focus - Margin) - _top * RowH < 0 && _top * RowH - RowH >= 0) _top--;
+    }
+
+    /// <summary>vfunc 0x1A0 = 0x021AEBD4(top, 0): top &lt; 0 or count &lt; page → 0, above count − page → count − page.</summary>
+    private void SetTop(int top)
+    {
+        int n = _rows.Count;
+        _top = top < 0 || n < Rows ? 0 : Math.Min(top, n - Rows);
+    }
+
+    /// <summary>FUN_021AEDA4(dir): move a page (7) with wrap (+0x140); true when the index changed.</summary>
+    private bool Page(int dir)
+    {
+        int n = _rows.Count, i1, i3;
+        if (dir < 1)
+        {
+            i1 = _focus - Rows;
+            i3 = _top - Rows;
+            if (i1 < 0)
+            {
+                if (_focus == 0) { i1 = n - 1; i3 = n - Rows; }
+                else { i1 = 0; i3 = 0; }
+            }
+        }
+        else
+        {
+            i1 = _focus + Rows;
+            i3 = _top + Rows;
+            if (n < i1)
+            {
+                if (_focus == n - 1) { i1 = 0; i3 = 0; }
+                else { i3 = n - Rows; i1 = n - 1; }
+            }
+        }
+        i1 = Math.Min(i1, n - 1) < 0 ? 0 : Math.Min(i1, n - 1);
+        i3 = Math.Min(i3, n - Rows) < 0 ? 0 : Math.Min(i3, n - Rows);
+        if (i1 == _focus) return false;
+        SetTop(i3);
+        Focus(i1);
+        return true;
     }
 
     private void Layout()
     {
-        if (_focus < _top) _top = _focus;
-        if (_focus >= _top + Rows) _top = _focus - Rows + 1;
         for (int i = 0; i < _rows.Count; i++)
         {
             _rows[i].SetPixelPosition(ListX, ListY + (i - _top) * 0x10);
@@ -146,7 +211,14 @@ public sealed class InfoCharaScreen : OptionSubScreen
         if (input.TouchTrigger)
         {
             for (int i = 0; i < _rows.Count; i++)
-                if (_rows[i].Visible && _rows[i].Contains(input.TouchX, input.TouchY)) { Focus(i); Press(); return; }
+                if (_rows[i].Visible && _rows[i].Contains(input.TouchX, input.TouchY))
+                {
+                    // 0x021B6FE4 with the widget defaults (+0xAA 0, +0xAB 1, +0xA5 0): the focused row is pressed,
+                    // another row is only focused (FUN_021B7714(0x10000) → SE 0x78/3)
+                    if (i == _focus) Press();
+                    else { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(i); }
+                    return;
+                }
         }
         if ((trg & 0x20) != 0)                                           // FUN_0215A0AC
         {
@@ -155,15 +227,22 @@ public sealed class InfoCharaScreen : OptionSubScreen
             Close();
             return;
         }
-        if ((trg & 0x1) != 0 && _focus > 0) { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(_focus - 1); }
-        else if ((trg & 0x2) != 0 && _focus < _rows.Count - 1) { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(_focus + 1); }
-        else if ((trg & 0x10) != 0) Press();
+        // FUN_021AE8DC (message 0x80000002 = trigger | repeat): Down (2) before Up (1), then Right (4) / Left (8) pages
+        int n = _rows.Count;
+        uint tr = PadTR;
+        if ((tr & 0x2) != 0) { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(_focus < n - 1 ? _focus + 1 : 0); }
+        if ((tr & 0x1) != 0) { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(_focus < 1 ? n - 1 : _focus - 1); }
+        if ((tr & 0x4) != 0 && Page(1)) Game.Platform.Sound.PlayEffect(0x78, 3);
+        if ((tr & 0x8) != 0 && Page(-1)) Game.Platform.Sound.PlayEffect(0x78, 3);
+        if ((tr & 0xF) != 0) return;
+        if ((trg & 0x10) != 0) Press();
     }
 
     /// <summary>FUN_02159F18.</summary>
     private void Focus(int i)
     {
         _focus = i;
+        Scroll();
         Layout();
         if (i == _entries.Count) Request(_windowChara, 0x26);
         else if (_entries[i] == -1) Request(_windowChara, 0x25);
@@ -224,8 +303,11 @@ public sealed class InfoCharaScreen : OptionSubScreen
 /// everything darkened (FUN_0215ABDC(0x37, −8)); yes twice sets Option +0xA4 = 2 / 1 / 3 / 4 / 5 and
 /// leaves Option (FUN_021586AC). The last row (0x0215AF8C, SE 0x78/0) and B (FUN_0215B008, SE 0x78/1)
 /// close the panel; closed (FUN_0215AC08 → FUN_021587B8): undo the darkening, message 0x1C.
-/// Stand-in: CommonWindow (ov12, bin/commwin.bin) is not ported; the confirmation is drawn as a plain
-/// box with the host's debug text (A = yes, B = no). Up/down skip disabled rows (inferred).
+/// Up/down follow the rows' links (FUN_02158158 / FUN_02158194 in OptionSaveDelete_Create: row 0 ↔ row 5
+/// wrap) and skip disabled rows: FUN_021B74BC follows the link (FUN_021B6388) while the target has state
+/// flag 8, up to 0x65 times.
+/// The confirmation is <see cref="CommonWindowYesNo"/> (messages 0x79 and 0x7A are type 1: the cursor
+/// starts on button 1 = no).
 /// </summary>
 public sealed class SaveDeleteScreen : OptionSubScreen
 {
@@ -287,27 +369,17 @@ public sealed class SaveDeleteScreen : OptionSubScreen
     protected override void HandleInput(InputState input)
     {
         uint trg = (uint)input.Trigger;
-        if (_confirm != 0)
-        {
-            if ((trg & 0x10) != 0)                                       // yes
-            {
-                if (_confirm == 0x79) { _confirm = 0x7A; return; }
-                _confirm = 0;
-                Option.ExitCode = Codes[_focus];                         // +0xA4
-                Option.Leave();
-                Locked = true;
-            }
-            else if ((trg & 0x20) != 0)                                  // no
-            {
-                _confirm = 0;
-                Option.DimSprites = false;                               // FUN_0215ABDC(0x36, −8)
-            }
-            return;
-        }
+        if (_confirm != 0) return;                                       // panel locked by FUN_0215AABC (0x021B65D8)
         if (input.TouchTrigger)
         {
             for (int i = 0; i < 6; i++)
-                if (_enabled[i] && _rows[i].Contains(input.TouchX, input.TouchY)) { if (i != _focus) Focus(i); Press(); return; }
+                if (_enabled[i] && _rows[i].Contains(input.TouchX, input.TouchY))
+                {
+                    // 0x021B6FE4, widget defaults: focused row → press, other row → focus with SE 0x78/3
+                    if (i == _focus) Press();
+                    else { Game.Platform.Sound.PlayEffect(0x78, 3); Focus(i); }
+                    return;
+                }
         }
         if ((trg & 0x20) != 0)                                           // FUN_0215B008
         {
@@ -324,11 +396,42 @@ public sealed class SaveDeleteScreen : OptionSubScreen
     {
         Game.Platform.Sound.PlayEffect(0x78, 0);
         if (_focus == 5) { Close(); return; }                            // 0x0215AF8C
-        _confirm = 0x79;                                                 // FUN_0215AABC
+        _confirm = 0x79;                                                 // FUN_0215AABC: lock the panel, darken,
         Option.DimSprites = true;                                        // FUN_0215ABDC(0x37, −8)
+        _window.Show(0x79);                                              // 0x021BAC28(w, 0x79, 0…)
     }
 
-    protected override void Step() => _glow.Update();
+    /// <summary>The confirmation window, created by OptionSaveDelete_Create (0x021BA49C(0, 3, 1)).</summary>
+    private CommonWindowYesNo? _windowField;
+    private CommonWindowYesNo _window => _windowField ??= new CommonWindowYesNo(Game);
+    public CommonWindowYesNo Window => _window;
+
+    /// <summary>The glow, then FUN_0215AABC's wait loop: each frame until FUN_021BAD2C reports the end; yes
+    /// (FUN_021BACFC: button 0) on 0x79 asks 0x7A; yes on both → +0xA4 = code and leave Option (FUN_021586AC);
+    /// otherwise unlock and refocus the panel (0x021B65E0, 0x021B6214) and undo the darkening
+    /// (FUN_0215ABDC(0x36, −8)).</summary>
+    protected override void Step()
+    {
+        _glow.Update();
+        if (_confirm == 0) return;
+        _window.Update(Game.Platform.Input);
+        if (!_window.Ended) return;
+        if (_window.Yes && _confirm == 0x79)
+        {
+            _confirm = 0x7A;
+            _window.Show(0x7A);
+            return;
+        }
+        bool yes = _window.Yes;
+        _confirm = 0;
+        if (yes)
+        {
+            Option.ExitCode = Codes[_focus];                             // +0xA4
+            Option.Leave();
+            Locked = true;
+        }
+        else Option.DimSprites = false;
+    }
 
     protected override void Closed() => Option.CloseSub();
 
@@ -336,11 +439,149 @@ public sealed class SaveDeleteScreen : OptionSubScreen
     {
         base.Draw(screen);
         if (_confirm == 0) return;
-        // stand-in for CommonWindow (not ported)
+        _window.Draw(screen);
+    }
+}
+
+/// <summary>
+/// The yes/no use of CommonWindow (CommonWindow.cpp, ov12; ctor 0x021BA49C, show 0x021BAC28, window task
+/// FUN_021BAD90 → 0x021BB6DC → 0x021BB7F4 → 0x021BBB48 → 0x021BBCCC → 0x021BBD28). bin/commwin.bin has a
+/// 0x24-byte record per message: +0 rows, +1 columns, +2 u16 type (1 = two buttons, 2 = three).
+/// - Show (0x021BAC28 + FUN_021BAD90, first task frame): widget input locked (FUN_021B65BC); the cursor is 2
+///   for type 2 and 1 otherwise, and that button is focused (FUN_021B6214; no sound while locked). Type 1
+///   disables button 2 (FUN_021BBE54(w, 0): vfunc 0x148(8)) and places the buttons at x 0x38 + 0x50·i,
+///   y = window y + (height &gt;&gt; 3)·8 − 0x20, window y = 0x60 − height/2, height = rows·16 + 16 (+0x18 for
+///   types 1/2, +8 for types 3, 4, 6–9; FUN_021BAD90); a button's touch box is (0, 0)–(0x40, 0x18)
+///   (FUN_021B85EC).
+/// - Open slide 0x021BB7F4: 8 frames (+0x9D 1..8), then input unlocked (FUN_021B65CC).
+/// - Buttons (ctor): links Right i → i+1 and Left i+1 → i (vfunc 0x160), +0xB1 = 1, handler +0xE4 =
+///   FUN_021BBC5C: focus (flag 1) → SE 0x78/3 unless input is locked; press (flag 4) → +0xA6 = 1, +0xA0 = the
+///   button index, FUN_021B7170, SE 0x78/0. Keys reach the focused button through FUN_021B74BC (message
+///   0x80000000 = trigger, +0xA5 = 0): Left/Right follow the link past disabled buttons with the key sound
+///   (FUN_021B7714: Option's hook FUN_021582C0 plays SE 0x78/3 for keys 4/8), A (default key mask 0x10,
+///   ctor 0x021B4C04) presses. B is not bound to anything. Touch (0x021B6FE4, defaults +0xAA 0, +0xAB 1): the
+///   focused button is pressed, another one is focused (FUN_021B7714(0x10000): SE 0x78/3 through the hook).
+/// - 0x021BBB48 waits for +0xA6, then 0x021BBCCC (one frame) and the close slide 0x021BBD28 (8 frames), which
+///   sets +0xA7 (FUN_021BAD2C = ended) and unlocks input. Yes = +0xA0 == 0 (FUN_021BACFC).
+/// Not translated: the window's drawing (frame tiles, text, cursor sprites); the port draws a plain box
+/// with the message number and the button indices.
+/// </summary>
+public sealed class CommonWindowYesNo(JusGame game)
+{
+    private enum Step { Idle, Setup, Layout, Open, Wait, CloseStart, Close, Done }
+
+    private readonly byte[] _records = game.Platform.Assets.Read("bin/commwin.bin");
+    private Step _step = Step.Idle;
+    private int _n, _type, _rows;
+    private bool _locked, _pressed;                     // FUN_021B65BC/CC; +0xA6
+    private readonly bool[] _disabled = new bool[3];
+
+    public int Message { get; private set; }
+    /// <summary>The focused button.</summary>
+    public int Cursor { get; private set; }
+    /// <summary>+0xA0: the pressed button (−1 before an answer).</summary>
+    public int Answer { get; private set; } = -1;
+    /// <summary>FUN_021BAD2C: the window has closed after an answer.</summary>
+    public bool Ended => _step == Step.Done;
+    public bool Yes => Answer == 0;
+    /// <summary>Open and taking input.</summary>
+    public bool Waiting => _step == Step.Wait && !_locked;
+
+    public void Show(int message)
+    {
+        Message = message;
+        _rows = _records[message * 0x24];
+        _type = BitConverter.ToUInt16(_records, message * 0x24 + 2);
+        _step = Step.Setup;
+        _n = 0;
+        _pressed = false;
+        Answer = -1;
+    }
+
+    private int Height => _rows * 16 + 16 + (_type is 1 or 2 ? 0x18 : 0) + (_type is 3 or 4 or 6 or 7 or 8 or 9 ? 8 : 0);
+    private int ButtonY => 0x60 - Height / 2 + (Height >> 3) * 8 - 0x20;
+
+    public void Update(InputState input)
+    {
+        if (Waiting) HandleInput(input);
+        switch (_step)
+        {
+            case Step.Setup:                                            // FUN_021BAD90
+                _locked = true;
+                Cursor = _type == 2 ? 2 : 1;
+                _disabled[0] = _disabled[1] = false;
+                _disabled[2] = _type != 2;                              // FUN_021BBE54
+                _step = Step.Layout;
+                break;
+            case Step.Layout:                                           // 0x021BB6DC
+                _step = Step.Open;
+                break;
+            case Step.Open:                                             // 0x021BB7F4
+                if (++_n >= 8) { _n = 0; _locked = false; _step = Step.Wait; }
+                break;
+            case Step.Wait:                                             // 0x021BBB48
+                if (_pressed) _step = Step.CloseStart;
+                break;
+            case Step.CloseStart:                                       // 0x021BBCCC
+                _step = Step.Close;
+                break;
+            case Step.Close:                                            // 0x021BBD28
+                if (++_n >= 8) { _n = 0; _locked = false; _step = Step.Done; }
+                break;
+        }
+    }
+
+    private void HandleInput(InputState input)
+    {
+        var snd = game.Platform.Sound;
+        if (input.TouchTrigger)
+        {
+            int y0 = ButtonY;
+            for (int i = 0; i < 3; i++)
+            {
+                int x0 = 0x38 + 0x50 * i;
+                if (_disabled[i] || input.TouchX < x0 || input.TouchX > x0 + 0x40 || input.TouchY < y0 || input.TouchY > y0 + 0x18) continue;
+                if (i == Cursor) { Press(); return; }
+                snd.PlayEffect(0x78, 3);                                // FUN_021B7714(0x10000)
+                Focus(i);
+                return;
+            }
+        }
+        uint trg = (uint)input.Trigger;
+        if ((trg & 0x10) != 0) { Press(); return; }
+        int dir = (trg & 0x4) != 0 ? 1 : (trg & 0x8) != 0 ? -1 : 0;
+        if (dir == 0) return;
+        int t = Cursor + dir;
+        while (t is >= 0 and < 3 && _disabled[t]) t += dir;              // FUN_021B74BC skips disabled targets
+        if (t is < 0 or > 2) return;
+        snd.PlayEffect(0x78, 3);                                        // FUN_021B7714 (hook, key 4/8)
+        Focus(t);
+    }
+
+    private void Focus(int i)
+    {
+        Cursor = i;
+        if (!_locked) game.Platform.Sound.PlayEffect(0x78, 3);          // FUN_021BBC5C, flag 1
+    }
+
+    private void Press()
+    {
+        _locked = true;                                                 // +0xB1 = 1: DAT_021D5160 = −1
+        _pressed = true;                                                // +0xA6
+        Answer = Cursor;                                                // +0xA0
+        game.Platform.Sound.PlayEffect(0x78, 0);                        // FUN_021BBC5C, flag 4
+    }
+
+    public void Draw(IScreen screen)
+    {
+        if (_step is Step.Idle or Step.Done) return;
         var px = screen.Pixels;
-        for (int y = 64; y < 128; y++)
-            for (int x = 24; x < 232; x++) px[y * IScreen.Width + x] = 0xFF202838;
-        screen.DrawText(32, 72, $"CommonWindow message 0x{_confirm:X2}");
-        screen.DrawText(32, 100, "A: yes   B: no");
+        int top = 0x60 - Height / 2;
+        for (int y = Math.Max(0, top); y < Math.Min(IScreen.Height, top + Height); y++)
+            for (int x = 16; x < 240; x++) px[y * IScreen.Width + x] = 0xFF202838;
+        screen.DrawText(24, top + 8, $"CommonWindow 0x{Message:X2}");
+        for (int i = 0; i < 3; i++)
+            if (!_disabled[i])
+                screen.DrawText(0x38 + 0x50 * i + 8, ButtonY + 8, i == Cursor ? $"[{i}]" : $" {i} ");
     }
 }

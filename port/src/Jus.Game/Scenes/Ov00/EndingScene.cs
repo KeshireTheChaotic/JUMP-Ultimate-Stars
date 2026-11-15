@@ -14,7 +14,10 @@ namespace Jus.Game.Scenes.Ov00;
 /// - Task 0x0214E9A8: when the fade is done, start the current part; parts 0 and 1 then get the skip
 ///   task 0x0214EA34, part 2 none.
 /// - Skip 0x0214EA34: only with progress flag 8 (ending seen, set by the scene's exit 0x0206F3A8): the
-///   pad trigger exactly Start (0x8000), or a touch (FUN_020208EC(0) vfunc 0x130, inferred) → go to part 2.
+///   pad trigger exactly Start (0x8000), or a new touch → go to part 2. FUN_020208EC(0) is pointer device
+///   0x020A1EBC[0] (jus_Class_0209c444); its vfunc 0x130 = 0x02049388 returns +0x80 &amp; ~+0x84, the touch
+///   bits now and not in the previous sample (FUN_02020B34 copies +0x80 to +0x84 before sampling with
+///   vfunc 0x124 = FUN_020489B8), i.e. the touch trigger.
 /// - FUN_0214EC4C(next) (also called by a part when it ends): unless a change is already under way
 ///   (+0x18), fade to black (3, 1) and switch with task 0x0214EAC0: end the current part, create the
 ///   next, fade in again (2, 1); after part 2 (next = 3) stop the music (FUN_020735e4) and finish.
@@ -25,11 +28,12 @@ namespace Jus.Game.Scenes.Ov00;
 /// and visible only while −256 &lt; y &lt; 192; the part ends when no strip is visible any more (root task
 /// 0x0215FE4C, which runs before the strips each frame).
 ///
-/// Stand-ins: parts 0 (EndingPiece, ~55 KB of decompiled code: series pieces, sakuhin_chr, illust_00..13)
-/// and 1 (EndingStaffRoll: ending/StaffRoll.bin pages of up to 7 lines on both screens, 180-frame pages,
-/// staff_back00.. backgrounds moved with the 'D2' interpolator, which is not read yet) are not
-/// translated: they show their name and end with A (or the skip). FUN_02041F7C(DAT_020a0f64, 1/0)
-/// around the scene is not identified.
+/// Not translated (unknown): parts 0 (EndingPiece, ~55 KB of decompiled code: series pieces, sakuhin_chr,
+/// illust_00..13) and 1 (EndingStaffRoll: ending/StaffRoll.bin pages of up to 7 lines on both screens,
+/// 180-frame pages, staff_back00.. backgrounds moved with the 'D2' interpolator, which is not read yet).
+/// They show their name and only end through the skip task (the earlier "A ends the part" stand-in was
+/// not original behaviour and is removed), so without progress flag 8 they do not end.
+/// FUN_02041F7C(DAT_020a0f64, 1/0) around the scene is not identified.
 /// </summary>
 public sealed class EndingScene : ISceneTask
 {
@@ -78,7 +82,6 @@ public sealed class EndingScene : ISceneTask
                     Request(2);                                              // 0x0214EA34
                     _changing = true;
                 }
-                else if (Part < 2 && (input.Trigger & PadButtons.A) != 0) Request(Part + 1);   // stand-in end of parts 0/1
                 else if (Part == 2 && _copyright!.Update()) Request(3);
                 break;
             case Step.FadeOut:
@@ -111,7 +114,7 @@ public sealed class EndingScene : ISceneTask
     private void Create(int part)
     {
         if (part == 2) _copyright = new CopyrightPart(_res);                 // ALNodeImp::Create 0x0215F6E4
-        else _game.Platform.Log($"Ending: part {part} ({(part == 0 ? "EndingPiece" : "EndingStaffRoll")}) is not translated (stand-in)");
+        else _game.Platform.Log($"Ending: part {part} ({(part == 0 ? "EndingPiece" : "EndingStaffRoll")}) is not translated (it ends only through the skip)");
     }
 
     private void Draw()
@@ -126,7 +129,7 @@ public sealed class EndingScene : ISceneTask
         top.Clear(0xFF000000);
         bottom.Clear(0xFF000000);
         top.DrawText(8, 8, Part == 0 ? "EndingPiece (not translated)" : "EndingStaffRoll (not translated)");
-        bottom.DrawText(8, 8, "A: next part (stand-in)");
+        bottom.DrawText(8, 8, "not translated");
     }
 
     /// <summary>EndingCopyright (EndingCopyright.cpp; work 0x24: +0 root, +4 hyouki_bg, +8 hyouki_galaxy,

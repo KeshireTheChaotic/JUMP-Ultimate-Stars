@@ -1,5 +1,88 @@
 # Battle (overlay 6): function map
 
+**Status 2026-11-11:** `BattleScene` wires the translated parts together.
+- Wired: character input + movement states (BattleCharacter), move objects (gravity 0x29), stage collision, the
+  note track (movement notes, body boxes), camera, moving floors, rules/flow/pause and the HUD window,
+  markers and touch deck.
+- Verified on all 36 stages: the local character stands on the floor at start, walks, and jumps
+  (74 px peak on bg_es) back to stand. The battle ends on time or through the pause menu.
+- Attacks, hits and damage wired (2026-11-11): `BattleFighterLink` (one per character) implements the
+  character hooks and the attack/damage hooks; `BattleColWorks` reads a motion's CollisionType/Enable/Rect 0–1
+  tracks into hit boxes (built-in records 0x0209FC2C + flag tables 0x0209FB84/FBBC/FBF4 below type 0x100, else
+  `chr/col/<name>.bin` from `chr/ChrBin.aar`; per-bit tables 0x0209FD44/DC4/E44); the scene runs
+  BeginFrame → pairs → Classify → Resolve → Sum after the stage contact. Damage comes off the current koma's HP
+  (FUN_020783B8 → FUN_02078488, clamped 0..max). Verified (test): B next to the opponent starts attack state 9
+  with motion base+0x1E, the box turns on at frame 12 (keyed Enable1 12–15), one hit takes 384 HP
+  (6656 → 6272), the opponent goes to damage state 8 and back to stand.
+  Inferred / stand-ins: the broad phase (all hurt × attack boxes of other objects); "one hit per victim per
+  motion" (the scene ORs the victim's +0x14 low byte into the attack box +0x20 and keeps it for the motion);
+  koma HP initialised from the battle params when the deck has none; obj +0x38 = 0; help type 3.
+  Not wired: hit-stop, guard/clash effects, grip/wall/drop-through hooks.
+- KO, koma switch and respawn wired (2026-11-11, `BattleFighterLink.Ko.cs`):
+  - 0x18 down 0x0215C704 (from FUN_0215C690): FUN_0215CE28 bookkeeping → `BattleFlow.PlayerKo`, koma down
+    (FUN_02078564), elimination FUN_0215CCD4 → 0x1B (FUN_0215CD2C / 0x0215CD84: all koma down, D-pad cycles the
+    camera FUN_02152028), then the down counter FUN_0215C824 (+0x1E8: lie down 0xC, airborne 0x10 / 0x5A, get-up
+    0xF at 0x2D with no body contact, done at 0x55; in a pit 0x5B…0x7C → respawn).
+  - 0x18 wait 0x0215CA44: FUN_02078660(deck, 1, 0) switches to the next koma that is not down → 0x19; when none is
+    left: score −(n+1) and FUN_020785B8(deck, 100) refills the deck (sudden death: the current koma gets up).
+  - 0x19 switch-in 0x0215CC54 / 0x0215CCB0: down timer +0x110, motion 0x17, stand or fall; on exit body contact
+    back and 0x28 invincible frames.
+  - 0x17 pit 0x0215C488 (rules active) / 0x0215C5D4, exit 0x0215C664: HP 0, KO (fell), 0x21 frames, respawn at
+    the start point (FUN_02157024: chara +0x1C4/+0x1C8/+0x1EA = the stage start position/facing) → 0x18 wait.
+  - Deck callback FUN_021574CC code 1 → FUN_02157328: the fighter's sprite/motions/notes/collision records/params
+    become the new koma's, keeping position, facing and motion number (≤ 0x17); SE 0x7A/0x36. Touch switching on
+    the deck now changes the character too.
+  - Collision object +0x3C bits FUN_0207CE7C/CEC8: 0x10000000 (attacks pass through; the scene drops such hurt
+    boxes before pairing, inferred) and 0x20000000 (no body contact; set, but body pushing is not modelled).
+  - Verified (tests): a 1-HP koma hit → 0x18 (motion 0xC) → 0x19 with the next koma's character → stand
+    (`AKoSwitchesToTheNextKomaAndTheCharacterGetsUp`); a fall into a pit cell → 0x17 → respawn at the start →
+    0x18 → 0x19 → stand, the koma lost (`FallingIntoAPitRespawnsAtTheStartPoint`).
+  - KO credit (FUN_0215CE28, corrected 2026-11-11): attackers are the players whose bit is in chara +0x106
+    (set from col +0x150 & 0xFF by FUN_0215A978, cleared by FUN_0215D53C on stand/landing): 1 << i = their
+    character, 0x10 << i = their support koma; +0x108 (status damage) stays 0 because status slots are not ported.
+    Bonus 1 when the attacker's current battle-koma index (CharaData entry +0x19, FUN_0215F3E0) is 0.
+  - Koma HP (corrected 2026-11-11): `BattleDeck.InitBattleHp` = FUN_020772E4 ((chr_b HP byte + 8·links) << 6, cap
+    0x4000; links = FUN_02077178 partner matches via the neighbour offsets 0x02092E34, +1 with the leader seal)
+    then the FUN_02077768 HP abilities. The deck's current koma is FUN_02077E70's (leader-sealed slots are placed
+    first by FUN_020769CC).
+  - Not translated: effects / drop effects / KO popups, result statistics, the camera-player bit, FUN_02161888,
+    the code-2 refusal checks. Elimination (0x1B) is not covered by a test.
+- Hit-stop and guard (2026-11-11, BattleHitStop.cs / BattleGuard.cs, by a subagent): hit-stop is only started by
+  command note 8 (FUN_02157A44 → FUN_0214E22C; 2 notes in the ROM, both 120 frames) and status 0x13; the main
+  loop's FUN_02083810 freeze and FUN_02156F48 frozen task are wired. Guard: FUN_0215E9A0 start, state 3 0x0215EAEC,
+  exit 0x0215EED8, FUN_0207FBD0 dispatch, FUN_020808C0, FUN_02081B20 / FUN_02081D68, clashes FUN_02080C70 /
+  FUN_02080E5C. The +0x48 list is FUN_02081DDC's (direct damage / grabs, not translated), not a guard list.
+- Collision engine translated (2026-11-11, `BattleColEngine.cs`), replacing the stand-in pair search, the
+  "one hit per motion" mask and the KO hurt-box filter:
+  - Props (BattleProp.cpp, Battle_CharaPropInit 0x0207AA7C): 7 slots of CollisionType / CollisionEnable /
+    CollisionRect (0x0207A2F4 / 0x0207A424 / 0x0207A5A4, init FUN_02079DFC); slots of one type share a work, one
+    rect each (add FUN_0207A098, remove FUN_02079F08, rect FUN_02079E40 with the node flip); the work table is
+    set to type 0xFFFF by Battle_CharaPropChrInit 0x0207A744.
+  - Motion binder (0x0201F11C): constant tracks once per motion start, keyed tracks every frame (Type/Enable step
+    evaluator FUN_0201E1E4 because their prop +4 is 0; Rect FUN_0207A658, set only on change); unlisted props keep
+    their value.
+  - Engine (task 0x9D000, FUN_0207B3EC): FUN_0207B414 node boxes (rect union + the object origin unless +0x18 bit
+    0x40) into 4×4 256-px buckets; FUN_0207B7F0 pairs with (A +0x14 & B +0x10) = 0 and inclusive overlap → rect
+    contacts (2) and node contacts (6) from a 0xC0 pool; FUN_0207BAC8 keeps renewed contacts with bit 1
+    (continuing) and frees the rest. Node +0x10 / +0x14 = record +0x14 / +0x1C (FUN_0207D440).
+  - Hit pass (task 0x9E000, FUN_0207F480): record +0x20 / +0x22 cleared each frame (+0x24 kept), the contacts of
+    each object go to `Dispatch` (FUN_0207FBD0, which only classifies contacts without bit 1, so a hit lands
+    when contact begins), the hit point uses the pair's rects (FUN_02080D28).
+  - FUN_0207CE7C / FUN_0207CEC8 (`Fighter.Col3C`) update the hurt records' +0x1C and their nodes' +0x14, so a
+    KO'd character's hurt boxes are skipped by the engine's mask test.
+  - The body box (+0x70 / +0x74) is the body node's box (FUN_0207D440 / FUN_0207B414).
+  - Open: the frame order of the tasks. Priorities found: chara 0x85000, engine 0x9D000, hit pass 0x9E000, move
+    step FUN_02082E10 0xA1000, FUN_0207FB60 0xA5000, FUN_0208317C 0xA6000; the AL scheduler's run order
+    (FUN_02012964 → FUN_02027EDC / FUN_02027E7C) is not read, so the port keeps chara → sprite → move → stage →
+    engine → hits. Also not translated: node deletion (FUN_0207B1C0, not requested by the prop path), work-table
+    eviction, the other category lists and passes of FUN_0207F480, object +0x38 (0; source not read), help type 3.
+
+- Translated but not wired yet: layer animation drawing.
+- Not translated: shots, items, gimmicks, note types 0/2/3/4 actions, the CPU (ov10).
+- Per-area notes from the subagents (attacks, HUD, rules, camera/stage objects, input/params/states) are in their
+  files' doc comments. Key corrections: input bit 4 = Left and 8 = Right; state 2 = dash and state 4 = jump;
+  the main loop only switches modes on hit-stop.
+
 Scenes 11, 12 and 44 all create `Battle::Battle_Add` (ov06 0x0214CD20). The battle core (collision,
 movement, objects, map BG, props, deck) is in arm9_main; ov06 holds the scene layer. ov12 (AL engine) is
 swapped out in most battles (`jus_Overlay_SelectEngine` loads the stub ov13 when 0x020AFEA0 ≠ 3);

@@ -86,9 +86,12 @@ public sealed class KomaText
 }
 
 /// <summary>Messages of the ov12 CommonWindow, <c>bin/commwin.bin</c> (CommonWindow_Create 0x021BA49C loads it;
-/// FUN_021bac28(window, id, …) shows record id). Records are 0x24 bytes: +0 line count, +1 (unknown),
-/// +2 window kind (inferred: 1 = two buttons, 2 = three buttons as in FUN_021bb6dc's switch on +0x9C, 3 = no
-/// buttons), then 8 u32 string offsets, each relative to its own position.</summary>
+/// FUN_021bac28(window, id, …) shows record id). Records are 0x24 bytes, read by FUN_021bad90:
+/// +0 line count (window +0x9E), +1 width in 12-px characters (window +0x9F; the window is
+/// max(+1, 0x12 for kinds 1/2 else 8)·0xC + 0x10 px wide, rounded up to 8), +2 u16 window kind (stored as
+/// a byte at window +0x9C): 1 = two buttons and 2 = three buttons (FUN_021bb6dc → FUN_021bbe54(w, 0/1)),
+/// 5/6 = no input (FUN_021bb7f4 → FUN_021bb9bc), others = a message closed with A/touch (FUN_021bba0c,
+/// FUN_021bbaec). Then 8 u32 string offsets, each relative to its own position.</summary>
 public sealed class CommWinMessages
 {
     public const int RecordSize = 0x24;
@@ -97,7 +100,10 @@ public sealed class CommWinMessages
     public static CommWinMessages Load(IAssetSource assets) => new(assets.Read("bin/commwin.bin"));
 
     public int LineCount(int id) => _data[id * RecordSize];
-    public int Kind(int id) => _data[id * RecordSize + 2];
+    /// <summary>+1, signed byte as FUN_021bad90 reads it.</summary>
+    public int Width(int id) => (sbyte)_data[id * RecordSize + 1];
+    /// <summary>+2 u16, truncated to the signed byte at window +0x9C.</summary>
+    public int Kind(int id) => (sbyte)_data[id * RecordSize + 2];
 
     public byte[] Line(int id, int line)
     {

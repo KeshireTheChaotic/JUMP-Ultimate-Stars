@@ -20,10 +20,12 @@ namespace Jus.Game.Engine;
 ///   (SetFontPaletteIndex, +0x174 / the tile map at +0x194).
 /// - Clear (vfunc_28): cursor to (0, 0), bitmap cleared.
 ///
-/// Drawing: colour 0 is empty. In the engine's default mode (+0x172 = 0) a copied glyph's colour 0 is
-/// written as colour 1; no glyph in the ROM's fonts uses colour 1 itself, so 1 is treated as empty too
-/// (inferred: the palettes' entry 1 is a strong red or blue that would otherwise box every glyph; to check
-/// in melonDS).
+/// Drawing: colour 0 is empty. In the engine's default mode (+0x172 = 0, vfunc_41 0x021C9758 switches it)
+/// Put (0x021C8B18) writes a glyph's colour 0 as colour 1, and the palette upload FUN_021C8510 replaces
+/// entry 1 of each 16-colour palette with the colour at +0x170 (set by FUN_021CA838 / FUN_021CA854; no
+/// ALTextDS constructor sets it). No glyph in the ROM's fonts uses colour 1 itself. How that background
+/// colour shows on screen is not read (unknown: no caller of FUN_021CA838/854 was traced and the BG/blend
+/// setup of the text layer is not read); the port draws colour 1 as empty (to check in melonDS).
 /// </summary>
 public sealed class TextCanvas
 {

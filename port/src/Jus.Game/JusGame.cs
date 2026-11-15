@@ -88,7 +88,7 @@ public sealed class JusGame
         // overlay 6, battle (subagent translation, merged 2026-11-10; a shell: stage, characters idle, camera, exit codes on
         // stand-in keys). Stage table 0x02092D08 from the exported JUS tables.
         Register(SceneId.Battle11, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, 5), StageTable));
-        Register(SceneId.Battle12, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, Scenes.Ov06.BattleSetup.KindForScene12(d.D)), StageTable));
+        Register(SceneId.Battle12, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.Scene12(this, d.D), StageTable));
         Register(SceneId.Battle44, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, 6), StageTable));
         // overlay 4, J Quiz (subagent translation, merged 2026-11-10; partial, see TODO.md)
         Register(SceneId.JQuiz31, d => new Scenes.Ov04.JQuizScene(this, SceneId.JQuiz31));
@@ -97,6 +97,9 @@ public sealed class JusGame
     }
 
     public IPlatform Platform { get; }
+    /// <summary>The game's random generator (MT19937 FUN_02030F24/02031070 at *(0x020A0DA8)+4), seeded with the OS tick
+    /// at boot (FUN_0206DF9C); here from the clock.</summary>
+    public Scenes.Ov06.Mt19937 BattleRandom { get; } = new((uint)Environment.TickCount);
     /// <summary>The JUS game tables (null when the data predates them).</summary>
     public Assets.JusTables? Tables { get; }
     private Assets.IOv06StageTable? StageTable => Tables is null ? null : new Assets.Ov06JusTablesStageTable(Tables);
@@ -155,6 +158,7 @@ public sealed class JusGame
         Platform.Sound.StopAll();
         foreach (var s in new[] { Platform.TopScreen, Platform.BottomScreen }) s.Clear(0xFF000000);
         Globals.Reboot();
+        Engine.AlWidgetState.InputLockAll = false;        // .bss cleared by the reboot (DAT_021D5160)
         _music = -1;
         Fade = new Engine.ScreenFade(Platform);
         Director.Restart();
@@ -235,24 +239,75 @@ public sealed class PlaceholderScene(JusGame game, SceneId id) : ISceneTask
     }
 }
 
-/// <summary>Stands in for AutoSaveLoad::AutoSave_Add (overlay 1) until it is translated: writes
-/// the save and clears the save-requested flag, which lets the director create the next scene.</summary>
-public sealed class AutoSaveTask(JusGame game, int arg) : ISceneTask
+/// <summary>AutoSaveLoad::AutoSave_Add 0x02075A84 (main module, AutoSaveLoad.cpp; work 0x1C, +0x18 = arg == 1):
+/// soft reset off (FUN_0206dcdc(0)), a CommonWindow (0x021BA49C(1, 1, 1)) with message 0x10 in wait mode
+/// (0x021BAD88(w, 1)), Secret_Create, fade from black (2, 1).
+/// - Task 0x02075BC0, once the fade is done: Record::RecordSave, close the window (0x021BACE0, waited for
+///   synchronously), soft reset on. Save failed: message 0x11, 20 frames, FUN_0206dd40 (stop sound, end
+///   communication, halt). Otherwise, arg ≠ 1: fade to black (3, 1) → task 0x02075D64; arg = 1: message
+///   0x7B, task 0x02075D00 (SE 0x78/0xB after 8 frames; when the window reports its end, fade to black).
+/// - Task 0x02075D64, once the fade is done: destroy Secret and the window, end the task.
+/// Not translated (unknown): RecordSave (the port only flushes the backup storage, so the failure path never
+/// runs), CommonWindow (drawn as text; its end condition is not read, so the arg = 1 path continues right
+/// after the SE) and Secret.</summary>
+public sealed class AutoSaveTask : ISceneTask
 {
-    private int _frames;
+    private enum Step { FadeIn, Message, FadeOut }
+
+    private readonly JusGame _game;
+    private readonly bool _boot;             // +0x18
+    private Step _step = Step.FadeIn;
+    private int _counter;                    // +0x14
+    private int _message = 0x10;
+
+    public AutoSaveTask(JusGame game, int arg)
+    {
+        _game = game;
+        _boot = arg == 1;
+        game.Globals.SoftResetEnabled = false;                   // FUN_0206dcdc(0)
+        game.Fade.Start(Engine.FadeKind.FromBlack, 1);           // FUN_02073ebc(2, 1)
+    }
+
     public bool Finished { get; private set; }
 
     public void Update()
     {
         if (Finished) return;
-        if (_frames++ == 0)
+        bool fadeDone = _game.Fade.Step();
+        switch (_step)
         {
-            game.Platform.Save.Flush();
-            game.Globals.Save.AutoSaveRequested = false;
-            game.Globals.Save.Dirty.Clear();
+            case Step.FadeIn:                                    // 0x02075BC0
+                if (!fadeDone) break;
+                _game.Platform.Save.Flush();                     // Record::RecordSave (not translated)
+                _game.Globals.Save.AutoSaveRequested = false;
+                _game.Globals.Save.Dirty.Clear();
+                _game.Globals.SoftResetEnabled = true;           // FUN_0206dcdc(1)
+                if (!_boot)
+                {
+                    _game.Fade.Start(Engine.FadeKind.ToBlack, 1);
+                    _step = Step.FadeOut;
+                }
+                else
+                {
+                    _counter = 8;
+                    _message = 0x7B;
+                    _step = Step.Message;
+                }
+                break;
+            case Step.Message:                                   // 0x02075D00
+                if (_counter != 0 && --_counter == 0)
+                {
+                    _game.Platform.Sound.PlayEffect(0x78, 0xB);
+                    _game.Fade.Start(Engine.FadeKind.ToBlack, 1);    // window end: unknown (see summary)
+                    _step = Step.FadeOut;
+                }
+                break;
+            case Step.FadeOut:                                   // 0x02075D64
+                if (fadeDone) Finished = true;
+                break;
         }
-        game.Platform.BottomScreen.Clear(0xFF000000);
-        game.Platform.BottomScreen.DrawText(8, 88, $"Saving... (arg {arg})");
-        if (_frames >= 30) Finished = true;
+        var bottom = _game.Platform.BottomScreen;
+        bottom.Clear(0xFF000000);
+        bottom.DrawText(8, 88, $"CommonWindow message 0x{_message:X2}");
     }
 }

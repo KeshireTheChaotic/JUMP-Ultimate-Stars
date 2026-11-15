@@ -26,11 +26,11 @@ namespace Jus.Game.Scenes.Ov00;
 /// - Character change FUN_021BD590 hides the window, reloads the portrait and the message file and
 ///   slides the window in again, then shows the current message again.
 ///
-/// Not ported: the series-code table at arm9 0x0209E840 that maps a character index &gt; 0 to its file
-/// stem (e.g. "es"); until it is available characters other than 0 ("jump"/"jp", the literal paths in
-/// FUN_021BDA94 / FUN_021BDBD8) fall back to character 0 (stand-in, logged). The random pick uses the
-/// engine RNG FUN_02031070 in the original; here <see cref="Random"/> (stand-in). The "%" substitution
-/// (+0x8E/+0xA0, FUN_02074080) is not ported (Option never uses it).
+/// The series-code table arm9 0x0209E840 maps a character index &gt; 0 to its file stem (e.g. "es"); it comes
+/// from the exported JUS tables (<see cref="SeriesCode"/>, set by <see cref="JusGame"/>); character 0 uses the
+/// literal paths "jump"/"jp" of FUN_021BDA94 / FUN_021BDBD8. Character -1 picks a random owned helper with
+/// the engine RNG: FUN_02031070(*(0x020A0DA8)+4) % count (FUN_0200d338) = <see cref="JusGame.BattleRandom"/>.
+/// The "%" substitution (+0x8E/+0xA0, FUN_02074080) is not ported (Option never uses it).
 /// </summary>
 public sealed class CommonInfo
 {
@@ -47,7 +47,6 @@ public sealed class CommonInfo
     private readonly bool[] _lineVisible = new bool[3];
     private byte[] _messages = [];
     private readonly byte[] _names;
-    private readonly Random _random = new();
 
     private int _iconId, _iconShown = -1;          // +0x40, +0x44 (piVar1[0x11] = -1)
     private int _message = -1, _messageShown = -1; // +0x48, +0x4C
@@ -104,8 +103,8 @@ public sealed class CommonInfo
     public void SetIcon(int icon) => _iconId = icon;
 
     /// <summary>FUN_021BD710(info, character): the character's name from bin/infoname.bin (entry
-    /// i·4, relative to itself). -1 returns the string at ov12 0x021D4084, which is not in the data
-    /// files (stand-in: empty).</summary>
+    /// i·4, relative to itself). -1 returns the string at ov12 0x021D4084 (exported JUS tables,
+    /// <see cref="RandomName"/>).</summary>
     public byte[] Name(int character)
     {
         if (character < 0) return ShiftJis.Encode(RandomName);       // ov12 0x021D4084 (exported JUS tables)
@@ -149,12 +148,13 @@ public sealed class CommonInfo
             for (int i = 0; i < 0x2A; i++)
                 if ((BinaryPrimitives.ReadUInt32LittleEndian(_game.Globals.Save.Image.Data.AsSpan(0x8EC + (i >> 5) * 4)) & (1u << (i & 31))) != 0)
                     owned.Add(i);
-            Character = owned.Count == 0 ? 0 : owned[_random.Next(owned.Count)];
+            // FUN_02031070(*(0x020A0DA8)+4), then FUN_0200d338 (unsigned divide; the remainder indexes the list)
+            Character = owned.Count == 0 ? 0 : owned[(int)(_game.BattleRandom.Next() % (uint)owned.Count)];
         }
         string? code = SeriesCode(Character);
         if (code is null)
         {
-            _game.Platform.Log($"CommonInfo: series code of character {Character} not ported (arm9 0x0209E840); showing character 0");
+            _game.Platform.Log($"CommonInfo: series code of character {Character} missing (JUS tables not exported, arm9 0x0209E840); showing character 0");
             code = "";
         }
         string chr = code.Length == 0 ? "jp" : code, bin = code.Length == 0 ? "jump" : code;
@@ -170,7 +170,7 @@ public sealed class CommonInfo
     }
 
     /// <summary>The file stem of a character's portrait/messages: arm9 table 0x0209E840 (index 0 is
-    /// special-cased by the callers). Not in the data files; only character 0 resolves.</summary>
+    /// special-cased by the callers), from the exported JUS tables; without them only character 0 resolves.</summary>
     public static Func<int, string?> SeriesCode { get; set; } = c => c == 0 ? "" : null;
 
     /// <summary>The "random" entry's name (ov12 0x021D4084) and Option's "close" entry (ov00 0x02161674), from the
@@ -246,9 +246,12 @@ public sealed class CommonInfo
         _counter++;
     }
 
-    /// <summary>Draw the window on <paramref name="screen"/>: BG2, BG1 (+ the portrait as its child),
-    /// the sprites, then the text lines (layer order from the BG priorities 3/2/1/0 set in
-    /// CommonInfo_Create; the sprites' place between them is inferred).</summary>
+    /// <summary>Draw the window on <paramref name="screen"/> in DS layer order. BG priorities (layer vfunc
+    /// 0x10 in CommonInfo_Create / FUN_021BDBD8): bg 3, win 2, portrait 1, text 0. The sprites are OBJs
+    /// whose priority is DrawPrio / 64 (FUN_021BBDE0 → drawable vfunc 0x10 = FUN_02014DC4 stores
+    /// DrawPrio &gt;&gt; 4 at +6; the OBJ writer FUN_0203F5C8 puts (+6 &lt;&lt; 4) &gt;&gt; 18 into attribute 2):
+    /// icon DrawPrio 32 → 0, mess 96 → 1. An OBJ is in front of BGs of the same or a lower priority, so
+    /// the order back to front is bg, win, portrait, mess, text, icon.</summary>
     public void Draw(IScreen screen)
     {
         _bg.ScrollX = -(_counter >> 2);                                    // position (n>>2, −(n>>2))
@@ -256,17 +259,17 @@ public sealed class CommonInfo
         _bg.Draw(screen);
         int wy = _winY >> 12;
         _win.DrawAt(screen, 0, wy);
+        _portrait?.DrawAt(screen, 0, wy);
+        _mess.X = 8;
+        _mess.Y = _messY >> 12;
+        _mess.Draw(screen);
+        for (int i = 0; i < 3; i++)
+            if (_lineVisible[i]) _lines[i].Draw(screen, 0x10, 0x80 + i * 16);
         if (_icon is not null)
         {
             _icon.X = _iconX >> 12;
             _icon.Y = 0x18000 >> 12;
             _icon.Draw(screen);
         }
-        _mess.X = 8;
-        _mess.Y = _messY >> 12;
-        _mess.Draw(screen);
-        _portrait?.DrawAt(screen, 0, wy);
-        for (int i = 0; i < 3; i++)
-            if (_lineVisible[i]) _lines[i].Draw(screen, 0x10, 0x80 + i * 16);
     }
 }

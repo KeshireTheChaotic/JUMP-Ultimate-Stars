@@ -63,6 +63,9 @@ public sealed class BattleCharaParams
     public int Entry13 { get; }
     /// <summary>Deck entry +0x16 (= +0x18 at start): HP, chr_b HP byte &lt;&lt; 6 plus ability type 2 sub 3.</summary>
     public int Hp { get; }
+    /// <summary>The params of the HP abilities (0x0209F544 sub 3, FUN_02077974) in chr_b order; the deck applies
+    /// them after the partner-link HP (FUN_020772E4 runs before FUN_02077768).</summary>
+    public IReadOnlyList<int> HpAbilityAdds { get; }
     /// <summary>Deck entry +0x49 / +0x14 / +0x15 / +0x2E / +0x30.</summary>
     public int Entry49 { get; }
     public int Entry14 { get; }
@@ -107,6 +110,7 @@ public sealed class BattleCharaParams
         // FUN_02077768 (battle koma part): five ids from chr_b +3
         var list = new List<int>();
         int e4a = 0, e4b = 0, e4c = 0;
+        var hpAdds = new List<int>();
         for (int k = 0; k < 5; k++)
         {
             int id = r[3 + k];
@@ -119,7 +123,7 @@ public sealed class BattleCharaParams
             {
                 switch (sub)                                                 // 0x0209F544[sub]
                 {
-                    case 3: hp = Math.Min((int)(short)(hp + param * 0x40), 0x4000); break;   // FUN_02077974
+                    case 3: hp = Math.Min((int)(short)(hp + param * 0x40), 0x4000); hpAdds.Add(param); break;   // FUN_02077974
                     case 5: e4a = (byte)param; break;                         // FUN_02077944
                     case 6: e4b = (byte)param; break;                         // FUN_02077954
                     case 7: e4c = (byte)param; break;                         // FUN_02077964
@@ -128,6 +132,7 @@ public sealed class BattleCharaParams
             }
         }
         Hp = hp;
+        HpAbilityAdds = hpAdds;
         Entry4A = e4a; Entry4B = e4b; Entry4C = e4c;
         Abilities = list;
 

@@ -60,7 +60,7 @@ public interface IBattleRuleWorld
     /// <summary>Battle work +0x13C (tutorial) → +0x3C ≠ 0 (rule 0xC check FUN_021506EC).</summary>
     bool TutorialFinished { get; }
     /// <summary>Rule 8 (training) FUN_02150E74: <c>*(0x0214BE10)</c> +0x184 + 0x188 + 0x190 + 0x194 for
-    /// <paramref name="which"/> 0, +0x18C for 1 (the damage dealt this frame, inferred).</summary>
+    /// <paramref name="which"/> 0, +0x18C for 1 (what the collision manager accumulates there is not read; the host supplies it).</summary>
     int TrainingDamage(int which);
     /// <summary>Rule 8: FUN_020783CC(deck, 0x80) and FUN_020781E4(deck, 0x200).</summary>
     void RefillDeck(int player);

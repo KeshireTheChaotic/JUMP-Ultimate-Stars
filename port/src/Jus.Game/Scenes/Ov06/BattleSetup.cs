@@ -13,14 +13,13 @@ namespace Jus.Game.Scenes.Ov06;
 /// uses 0x020AFF4C + i*0x5C, FUN_02070D14). Those copies are filled before the battle by FUN_020708E4
 /// (source 0: save deck 0x020B0DBC + n*0x5C; 2: 0x020B2E8C + n*0x5C; 1/6/7/8: <c>deck/Deck.aar</c>
 /// "deck/&lt;group&gt;/NNN.bin", group from the arm9 string table 0x0209E590) — called from the create
-/// wrappers (FUN_02070758 etc.). The port does not mirror 0x020B0134 yet.</item>
+/// wrappers (see <see cref="Scene12"/>; the copies are kept in <see cref="BattleDeckCopies"/>).</item>
 /// </list></summary>
 public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int Stage, int Rule, IReadOnlyList<byte[]?> Decks)
 {
     /// <summary>jus_Scene12_Create (0x0206ECE0): a retry (director +0x16 set by exit code 4) clears the flag
-    /// and passes 9 (kind 1), 7 (kind 6) or 8 (others); otherwise director +0x80. The deck setup calls of the
-    /// wrapper (FUN_0207069C for kinds 0/2/3, FUN_02070714 for 6, FUN_02070758 for 4/5/others) are not
-    /// translated: they fill the battle deck copies (see <see cref="Decks"/>).</summary>
+    /// and passes 9 (kind 1), 7 (kind 6) or 8 (others); otherwise director +0x80. The deck fills of the wrapper are
+    /// in <see cref="Scene12"/>.</summary>
     public static int KindForScene12(DirectorWork d)
     {
         int kind = d.BattleKind;
@@ -32,25 +31,129 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
         return kind;
     }
 
-    /// <summary>The setup from the global blocks. STAND-IN for the decks: 0x020B0134 is not mirrored in
-    /// <see cref="GameGlobals"/>, so player i uses save deck i (save +0xB04 + i*0x5C) when it holds a koma,
-    /// else save deck 0. A player count of 0 (block never filled) is taken as 2.</summary>
+    /// <summary>jus_Scene12_Create 0x0206ECE0 in full: the deck copies the create wrapper fills (a retry and kind 1 fill
+    /// none; kinds 0/2/3 0x0207069C; kind 6 0x02070714; 4/5/others FUN_02070758), then the setup Battle_Add reads.</summary>
+    public static BattleSetup Scene12(JusGame game, DirectorWork d)
+    {
+        bool retry = d.Unk16 != 0;
+        int kind = KindForScene12(d);
+        if (!retry)
+        {
+            switch (kind)
+            {
+                case 1: break;                                                    // 0x0206ED70 directly
+                case 0: case 2: case 3: Fill069C(game); break;
+                case 6: Fill0714(game); break;
+                default: Fill0758(game); break;
+            }
+        }
+        return FromGlobals(game, kind);
+    }
+
+    /// <summary>The setup from the global blocks as Battle_Add reads it: count +0, local +8, stage +0xC, rule +0x10 of
+    /// 0x020AFE90 (kind 5: 2, 0, 0xD), decks from the battle copies 0x020B0134 + i·0x5C (<see cref="BattleDeckCopies"/>;
+    /// a copy the port has not filled is null). Kind 5's decks (0x020AFF4C + i·0x5C, FUN_02070D14) are not mirrored
+    /// (their filler is not translated), so they are null. The count is limited to 0..4 only to keep the arrays in range.</summary>
     public static BattleSetup FromGlobals(JusGame game, int kind)
     {
         var b = game.Globals.Battle;
         int count = b.I32(0), local = b.I32(8), stage = b.I32(0xC);
         if (kind == 5) { count = 2; local = 0; stage = 0xD; }       // Battle_Add case 5 (+0x158 = 2, +0x15C = 0, +0x160 = 0xD)
-        if (count <= 0 || count > 4) count = 2;
-        var save = game.Globals.Save.Image.Data;
-        byte[]? SaveDeck(int n)
+        if (count is < 0 or > 4)
         {
-            int o = 0xB04 + n * Ov06Deck.Size;                       // 0x020B0DBC - 0x020B02B8
-            if (o + Ov06Deck.Size > save.Length) return null;
-            var d = save.AsSpan(o, Ov06Deck.Size).ToArray();
-            return BitConverter.ToInt16(d, 0) is >= 0 ? d : null;
+            game.Platform.Log($"Battle: player count {count} in 0x020AFE90 is out of range");
+            count = Math.Clamp(count, 0, 4);
         }
+        var copies = BattleDeckCopies.Of(game.Globals);
         var decks = new byte[]?[count];
-        for (int i = 0; i < count; i++) decks[i] = SaveDeck(i) ?? SaveDeck(0);
-        return new BattleSetup(kind, count, Math.Clamp(local, 0, count - 1), stage, b.I32(0x10), decks);
+        for (int i = 0; i < count; i++)
+        {
+            decks[i] = kind == 5 ? null : copies[i];
+            if (decks[i] is null) game.Platform.Log($"Battle: player {i} has no deck copy (filled by code not translated)");
+        }
+        return new BattleSetup(kind, count, local, stage, b.I32(0x10), decks);
     }
+
+    /// <summary>0x0207069C (not a function in the export; read from the arm9 bytes): 0x020AFEBA (+0x2A) = 0; the local
+    /// player's copy (+8) from (s8 +0x20, u8 +0x24); then players count − (s8 +0x33) .. count − 1: +0x32 |= 1 &lt;&lt; i and
+    /// FUN_020708E4(i, s8 +0x20 + i, u8 +0x24 + i).</summary>
+    public static void Fill069C(JusGame game)
+    {
+        var r = game.Globals.Battle.Raw;
+        r[0x2A] = 0;
+        FillCopy(game, game.Globals.Battle.I32(8), (sbyte)r[0x20], r[0x24]);
+        int count = game.Globals.Battle.I32(0);
+        for (int i = count - (sbyte)r[0x33]; i < count; i++)
+        {
+            r[0x32] |= (byte)(1 << i);
+            FillCopy(game, i, (sbyte)r[0x20 + i], r[0x24 + i]);
+        }
+    }
+
+    /// <summary>0x02070714 (read from the arm9 bytes): +0x2A = 0 and +0x32 |= 1 &lt;&lt; i for players count − (s8 +0x33) ..
+    /// count − 1; no deck copies (wireless).</summary>
+    public static void Fill0714(JusGame game)
+    {
+        var r = game.Globals.Battle.Raw;
+        r[0x2A] = 0;
+        int count = game.Globals.Battle.I32(0);
+        for (int i = count - (sbyte)r[0x33]; i < count; i++) r[0x32] |= (byte)(1 << i);
+    }
+
+    /// <summary>FUN_02070758: count = (s8 +0x33, 0 → 1) + 1 into +0, local +8 = 0; player 0 from (s8 +0x20, u8 +0x24),
+    /// players 1.. with +0x32 |= 1 &lt;&lt; i from (s8 +0x20 + i, u8 +0x24 + i), each through FUN_020708E4.</summary>
+    public static void Fill0758(JusGame game)
+    {
+        var b = game.Globals.Battle;
+        var r = b.Raw;
+        int cpu = (sbyte)r[0x33];
+        if (cpu == 0) cpu = 1;
+        BitConverter.TryWriteBytes(r.AsSpan(0), cpu + 1);
+        BitConverter.TryWriteBytes(r.AsSpan(8), 0);
+        FillCopy(game, 0, (sbyte)r[0x20], r[0x24]);
+        for (int i = 1; i < cpu + 1; i++)
+        {
+            r[0x32] |= (byte)(1 << i);
+            FillCopy(game, i, (sbyte)r[0x20 + i], r[0x24 + i]);
+        }
+    }
+
+    /// <summary>FUN_020708E4(player, source, index) for the 0x5C-byte deck copy 0x020B0134 + player·0x5C: source 0 = save
+    /// deck FUN_02071F10 (save +0xB04 + index·0x5C); 2 = FUN_02072070 (save +0x2BD4 + index·0x5C); 1 and 3/4/5/7/8 =
+    /// FUN_02070A28 (<c>deck/Deck.aar</c>: "deck/" + folder 0x0209E590[source] + "/000.bin" with the index's three
+    /// decimal digits written at string offsets 10..12, 0x5C bytes; source 1 first copies the save deck, which this
+    /// overwrites). Not translated: source 6 (copies into 0x020AFFA8, not the battle copy), the 0x4C-byte companion
+    /// records 0x020B0004 + player·0x4C (FUN_02071F08 / FUN_02072050 / FUN_02070B5C).</summary>
+    public static void FillCopy(JusGame game, int player, int source, int index)
+    {
+        if (player is < 0 or > 3) return;
+        var copies = BattleDeckCopies.Of(game.Globals);
+        var save = game.Globals.Save.Image.Data;
+        byte[]? Save(int o) => o >= 0 && o + Ov06Deck.Size <= save.Length ? save.AsSpan(o, Ov06Deck.Size).ToArray() : null;
+        switch (source)
+        {
+            case 0: copies[player] = Save(0xB04 + index * Ov06Deck.Size); return;          // 0x020B0DBC − 0x020B02B8
+            case 2: copies[player] = Save(0x2BD4 + index * Ov06Deck.Size); return;         // 0x020B2E8C − 0x020B02B8
+            case 6: game.Platform.Log("Battle: deck source 6 (0x020AFFA8) is not translated"); return;
+        }
+        if (source is < 0 or > 8) return;                                                  // the switch's default: nothing
+        if (game.Tables is not { } t) { game.Platform.Log("Battle: JUS tables missing, no deck folder for source " + source); return; }
+        var path = ("deck/" + t.DeckFolders[source] + "/000.bin").ToCharArray();
+        path[12] = (char)('0' + index % 10);                                               // FUN_0200D12C remainders, digits from the right
+        path[11] = (char)('0' + index / 10 % 10);
+        path[10] = (char)('0' + index / 100 % 10);
+        var res = new ResourceManager(game.Platform.Assets);
+        res.Mount("deck/Deck.aar");
+        try { copies[player] = res.Read(new string(path)).AsSpan(0, Ov06Deck.Size).ToArray(); }
+        catch (FileNotFoundException) { game.Platform.Log($"Battle: {new string(path)} not found"); }
+    }
+}
+
+/// <summary>The battle deck copies 0x020B0134 + i·0x5C (4 × 0x5C bytes of main .bss) kept with the game's globals until
+/// <see cref="GameGlobals"/> mirrors them; null = not filled by translated code.</summary>
+public static class BattleDeckCopies
+{
+    // keyed on the battle setup block, which GameGlobals.Reboot replaces (a reboot clears .bss)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BattleSetupWork, byte[]?[]> Table = new();
+    public static byte[]?[] Of(GameGlobals globals) => Table.GetValue(globals.Battle, _ => new byte[]?[4]);
 }

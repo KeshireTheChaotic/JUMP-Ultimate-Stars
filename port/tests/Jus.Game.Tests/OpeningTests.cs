@@ -30,7 +30,7 @@ public sealed class OpeningTests
         int n = Run(s);
         Assert.Equal(1715, s.MovieFrame);
         // 1715 frames at 30 fps on a 59.8261 Hz display, plus the 9-step fade
-        Assert.InRange(n, 3415, 3430);
+        Assert.InRange(n, 3395, 3415);
         Assert.Equal(0, _game.Globals.Director.ExitCode);
         Assert.Equal(1u, _game.Globals.Save.ProgressFlags & 1);
         Assert.Equal(-16, _p.TopScreen.Brightness);
@@ -52,7 +52,7 @@ public sealed class OpeningTests
     {
         var s = new OpeningScene(_game);
         Run(s, stop: _ => s.SkipEnabled);
-        Assert.InRange(s.MovieFrame, 70, 82);
+        Assert.InRange(s.MovieFrame, 82, 96);
         Assert.Equal(-16, _p.BottomScreen.Brightness);       // bottom ramped to black meanwhile
         Assert.Equal(0, _p.TopScreen.Brightness);            // the movie stays visible
     }

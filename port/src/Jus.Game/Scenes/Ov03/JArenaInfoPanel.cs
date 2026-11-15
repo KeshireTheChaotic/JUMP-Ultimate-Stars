@@ -18,18 +18,20 @@ namespace Jus.Game.Scenes.Ov03;
 /// - OBJ: info/mess.aar 0x701000 at (8, 12) (visible), info/icon.aar 0x700000 + icon (hidden until shown).
 /// - Update 0x021BD800: window y += 15, mess y −= 12 per frame; once the window is below 0: window y = 0,
 ///   mess y = 6, then 0x021BD8B8.
-/// - Update 0x021BD8B8: a new icon (+0x40 ≠ +0x44) starts at (−128, 24) and slides right 21 px per frame
-///   until x &gt; 10 (0x021BDA2C, then x = 10); a new message (+0x48 ≠ +0x4C): first frame clears the three
+/// - Update 0x021BD8B8: (a new icon (+0x40 ≠ +0x44) starts at (−128, 24) and slides right 21 px per frame
+///   until x &gt; 10, 0x021BDA2C — not drawn, see below); a new message (+0x48 ≠ +0x4C): first frame clears the three
 ///   lines, then one line per frame (+0x58 = 0..2).
 /// - Messages, FUN_021BDA94: bin/info/&lt;name&gt;.bin (in bin/InfoDeck.aar). Message m = three u32 at m·0xC;
 ///   line k is at m·0xC + 4k + that u32 (self-relative), a C string.
 /// - SetMessage = FUN_021BD730(panel, id, 0).
 ///
-/// Stand-ins / not translated:
-/// - Character names: index 0 is "jump" (messages) / "jp" (portrait) — literals in ov12 (0x021D40A0 /
-///   0x021D40D0). Other indices go through the name table 0x0209E840 (42 series abbreviations in arm9.bin),
-///   which is not available as a data file; they and −1 (random owned character, FUN_02031070 RNG over the
-///   0x020B0BA4 bits) fall back to index 0 and are logged.
+/// Not translated / unverified:
+/// - Character names come from the exported series codes (table 0x0209E840, JUS tables); index 0 is
+///   "jump" / "jp" (ov12 literals 0x021D40A0 / 0x021D40D0). Character −1 (a random owned character,
+///   FUN_02031070 over the 0x020B0BA4 bits) is not translated: it is logged and index 0 is used.
+/// - The icon slide (0x021BD8B8 / node update 0x021BDA2C): the frame its node update starts on is not
+///   traced, so the icon is not drawn. The bg scroll is not applied: FUN_0204781C sets the scroll from the
+///   camera DAT_020A0EE0 and its fields +0x74/+0x78; how the widget position enters is not resolved.
 /// - The title strip FUN_02029C68(map, 0x021D019A/0x021D0140 + 0x1E·title, 0xD1/0xE1, 0xF): a tile row copied
 ///   into the bg/win maps from an ov12 table — not ported.
 /// - info/icon 0x700000 (+0xE, hidden), the '％' substitution (FUN_02074080), the text palette (vfunc 0xA4 = 1
@@ -50,14 +52,10 @@ public sealed class JArenaInfoPanel
     private bool _settled;          // update 0x021BD8B8 reached
     private int _scroll;            // +0x60
     private int _winY = -120 << 12, _messY = 12 << 12;
-    private int _iconX = -128 << 12;
-    private bool _iconVisible;
-    private bool _iconSliding;
 
     public int Character { get; }
     /// <summary>+0x40 requested icon, +0x44 shown icon.</summary>
     public int Icon { get; set; }
-    private int _shownIcon = -1;
     /// <summary>+0x48 requested message, +0x4C shown message, +0x58 line counter.</summary>
     public int Message { get; private set; } = -1;
     private int _shownMessage = -1, _line = -1;
@@ -145,24 +143,8 @@ public sealed class JArenaInfoPanel
         else
         {
             // 0x021BD8B8
-            if (_shownIcon != Icon)
-            {
-                _shownIcon = Icon;
-                _iconX = -0x80000;                                    // (−128, 24)
-                _icon.SetMotion(0x700000 + Icon);
-                _iconVisible = true;
-                _iconSliding = true;
-            }
-            else if (_iconSliding)
-            {
-                // the icon node's own update 0x021BDA2C, from the frame after it was shown (inferred order)
-                _iconX += 0x15000;
-                if (_iconX > 0xA000)
-                {
-                    _iconX = 0xA000;
-                    _iconSliding = false;
-                }
-            }
+            // a new icon (+0x40 != +0x44) starts at (−128, 24) and its node update 0x021BDA2C slides it; the
+            // frame that update starts on is not traced, so the icon is not translated (not drawn)
             if (_shownMessage != Message)
             {
                 if (_line == -1)
@@ -183,15 +165,14 @@ public sealed class JArenaInfoPanel
         }
         _scroll++;                                                     // 0x021BDA04
         _mess.Update();
-        if (_iconVisible) _icon.Update();
     }
 
     public void Draw(IScreen screen)
     {
         int n = _scroll >> 2;
-        // position (n, −n) moves the layer right and up: BG offset = −position (inferred)
-        _bg.ScrollX = -n;
-        _bg.ScrollY = n;
+        // 0x021BDA04 moves the BG widget to (n/4, −n/4); the position → scroll register path (FUN_0204781C)
+        // is not resolved, so the layer is drawn unscrolled (not translated)
+        _ = n;
         _bg.Draw(screen);
         _win.DrawAt(screen, 0, _winY >> 12);
         _chr?.DrawAt(screen, 0, 0);
@@ -199,10 +180,5 @@ public sealed class JArenaInfoPanel
             if (_lineVisible[i]) _lines[i].Draw(screen, 16, 0x80 + 16 * i);
         _mess.X = 8; _mess.Y = _messY >> 12;
         _mess.Draw(screen);
-        if (_iconVisible)
-        {
-            _icon.X = _iconX >> 12; _icon.Y = 24;
-            _icon.Draw(screen);
-        }
     }
 }

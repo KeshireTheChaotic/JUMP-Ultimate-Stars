@@ -104,6 +104,12 @@ public sealed class TopMenuScene : ISceneTask
         _back = _stage.Add(new SpriteWidget(new DstxBank(res.Read(0x510000, (byte)'@')), new AlmtMotionSet(res.Read(0x510000, (byte)'A')), 0x510000)
             { Layer = MenuPlane, TouchBox = (-48, -16, 0, 0) });
         _back.SetPixelPosition(BackX, BackY);
+        // TopMenu_Add: states 4..7 → 0x510001 (FUN_021B3FC4), 0x10.. → 0x510000 (FUN_021B4034), +0xB1 = 1,
+        // key B (FUN_021B77A8), flag-4-cleared handler 0x02155C00 (FUN_021B6760)
+        _back.State.SetPressedMotion(0x510001);
+        _back.State.SetTouchMotion(0x510000);
+        _back.State.LockAllOnPress = true;
+        _back.State.OnEnd(4, BackDone);
         _cursor = Math.Clamp(cursor, 0, 7);
         StartPulse();
         p.Log("TopMenu: character display (and its top_jp button) and the Secret/JGalaxy check are not translated yet");
@@ -143,6 +149,7 @@ public sealed class TopMenuScene : ISceneTask
 
     private void HandleInput()
     {
+        if (AlWidgetState.InputLockAll) return;                       // FUN_021B712C: DAT_021D5160 = −1 blocks widget input
         var input = _game.Platform.Input;
         uint trg = (uint)input.Trigger;
         var it = Items[_cursor];
@@ -168,10 +175,15 @@ public sealed class TopMenuScene : ISceneTask
         else if ((trg & 0x20) != 0) Back();               // B (widget 0x510000, key 0x20)
     }
 
-    /// <summary>0x02155C00: the back widget (touch or B): press motion, SE 0x78/1, result 8, leave.</summary>
-    private void Back()
+    /// <summary>The back widget pressed (touch or B): vfunc 0x15C = FUN_021B6244 → SetState(4) (FUN_021B59A4)
+    /// starts 0x510001 and, with +0xB1 set, locks widget input (DAT_021D5160 = −1). The widget update
+    /// 0x021B54C4 clears flag 4 once that motion has ended, which runs 0x02155C00 (<see cref="BackDone"/>).</summary>
+    private void Back() => _back.State.SetState(_back, 4);
+
+    /// <summary>0x02155C00: unlock widget input (FUN_021B65CC), SE 0x78/1, result 8, leave (FUN_02155BB8).</summary>
+    private void BackDone()
     {
-        _back.SetMotion(0x510001);                        // the widget's second motion (func_0x021b3fc4), inferred as "pressed"
+        AlWidgetState.InputLockAll = false;
         _game.Platform.Sound.PlayEffect(0x78, 1);
         _cursor = 8;
         Leave();

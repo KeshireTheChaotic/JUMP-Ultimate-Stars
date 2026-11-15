@@ -38,10 +38,13 @@ public readonly record struct BattleAttackData(
 {
     public const int Size = 0x12;
 
+    /// <summary>+6: the guard lag a blocked hit adds (FUN_02081B20 → victim +0x170 → chara +0x11A).</summary>
+    public byte GuardLag { get; init; }
+
     public static BattleAttackData Parse(ReadOnlySpan<byte> b) => new(
         b[0], b[1], b[2], (sbyte)b[3], (sbyte)b[4], (sbyte)b[5], (sbyte)b[7],
         BinaryPrimitives.ReadUInt32LittleEndian(b[8..]), (sbyte)b[0xC], (sbyte)b[0xD], (sbyte)b[0xE], (sbyte)b[0xF],
-        b[0x10], b[0x11]);
+        b[0x10], b[0x11]) { GuardLag = b[6] };
 }
 
 /// <summary>The arm9 tables the hit code reads (JUS data; loaded from the JUS tables export, never literals).</summary>
@@ -81,6 +84,8 @@ public sealed class BattleHitObject
     public readonly int[] GaugeSlots = new int[0x11];    // +0xEC
     public int Damage;                          // +0x134: Σ +0xA4 (FUN_020821C4)
     public int Gauge;                           // +0x138: Σ +0xEC
+    public int GuardDamage13C;                  // +0x13C: damage of the hits blocked this frame (FUN_02081B20; guard state adds &gt;&gt; 6 to chara +0x102)
+    public byte GuardLag170;                    // +0x170: the last blocked attack's data +6 (FUN_02081B20)
     public int Gained140, Gained144;            // +0x140 / +0x144: taken from victims (data flags 0x8000 / 0x10000)
     public short KnockX, KnockY;                // +0x148 / +0x14A
     public short EffectX, EffectY;              // +0x14C / +0x14E
@@ -120,6 +125,7 @@ public sealed class BattleHitObject
         Array.Clear(DamageSlots);
         Array.Clear(GaugeSlots);
         Damage = Gauge = Gained140 = Gained144 = 0;
+        GuardDamage13C = 0; GuardLag170 = 0;                                   // inside the +0xA4…+0x173 clear
         KnockX = KnockY = EffectX = EffectY = 0;
         Received150 = Received154 = Dealt158 = Dealt15C = OwnerDealt160 = OwnerDealt164 = 0;
         DownSlot168 = DownSlot16A = Reaction = 0;
@@ -133,6 +139,14 @@ public sealed class BattleHitObject
             Byte9E = 0;
         }
     }
+
+    /// <summary>The end of FUN_0207F480, after all passes: +0x40 &amp;= ~0xC000 (the guard-crushed 0x4000 and the
+    /// parry window 0x8000 the guard state sets for this pass) and +0x44 &amp;= ~4 (auto-guard armed).</summary>
+    public void EndFrame()
+    {
+        Flags40 &= 0xFFFF3FFF;
+        Flags44 &= 0xFFFFFFFB;
+    }
 }
 
 /// <summary>A collision parameter (BattleColPrm, Battle_ColPrmManCreate main 0x0207C4C0): one box of an object
@@ -145,13 +159,21 @@ public sealed class BattleHitBox
     public uint Flags14, Flags18, Flags1C;      // +0x14 / +0x18 / +0x1C
     public ushort Mask20, Mask22, Mask24;       // +0x20 / +0x22 / +0x24: per-frame hit masks (already hit by …)
     public byte Flags2A;                        // +0x2A
+    /// <summary>+8: the engine node (work) this record belongs to (BattleColEngine.cs).</summary>
+    public BattleColNode? Node;
 
     public const uint HurtBox = 0x20000000;
 }
 
 /// <summary>A contact pair (the collision node's contact list, object +0x60 → +0x10): +8 box A, +0xC box B,
 /// +0x10 flags, +0x11/+0x12 box indices.</summary>
-public sealed record BattleHitPair(BattleHitBox A, BattleHitBox B, byte Flags = 0);
+public sealed record BattleHitPair(BattleHitBox A, BattleHitBox B, byte Flags = 0, byte RectA = 0, byte RectB = 0)
+{
+    /// <summary>The pair's rect of node A / B (node +0x3C + index·8, as FUN_02080F14 passes them), or the record's
+    /// <see cref="BattleHitBox.Box"/> when the record has no node.</summary>
+    public BattleBox BoxA => A.Node is { } n && RectA < n.Rects.Length ? n.Rects[RectA] : A.Box;
+    public BattleBox BoxB => B.Node is { } n && RectB < n.Rects.Length ? n.Rects[RectB] : B.Box;
+}
 
 /// <summary>Hooks for what the hit code triggers outside its own data.</summary>
 public interface IBattleHitEvents
@@ -170,13 +192,16 @@ public interface IBattleHitEvents
 /// (body-vs-attack classification into the damage list +0x30 / clash list +0x68 / guard list +0x48), FUN_02080F14
 /// (the damage list: filters, guard-box choice, application), FUN_020821C4 (sums).
 ///
-/// STAND-IN: the broad phase. The contact pairs come from the engine's collision nodes (object +0x60 → +0x10),
-/// which are not translated; <see cref="FindPairs"/> builds them with a plain box-overlap test (inferred).
+/// The contact pairs come from the collision engine (BattleColEngine.cs: FUN_0207B414 / FUN_0207B7F0 / FUN_0207BAC8)
+/// through <see cref="Dispatch"/> (FUN_0207FBD0).
 /// Not translated: the manager's per-team statistics matrix (+0x154, 0x30 per pair of teams), FUN_02081AB0
 /// (grab, attack flags 0x3000000), the joint lists (FUN_02082984), the other passes of FUN_02080C28.
 /// </summary>
-public sealed class BattleHitResolver(BattleHitTables tables, IBattleRandom random, IBattleHitEvents? events = null)
+public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRandom random, IBattleHitEvents? events = null)
 {
+    // for the other part of this class (BattleGuard.cs: contact dispatch, guard and clash passes)
+    private IBattleRandom Rng => random;
+    private IBattleHitEvents? Events => events;
     /// <summary>Manager +0x14D bit 0: use the second affinity table (0x0209FF14).</summary>
     public bool AltAffinity { get; set; }
 
@@ -261,37 +286,22 @@ public sealed class BattleHitResolver(BattleHitTables tables, IBattleRandom rand
         return (x, y);
     }
 
-    /// <summary>STAND-IN broad phase (the engine's collision nodes are not translated): every hurt box against every
-    /// attack box of another object whose boxes overlap (edges touching do not count; inferred).</summary>
-    public static List<BattleHitPair> FindPairs(IEnumerable<BattleHitBox> boxes)
-    {
-        var all = boxes.ToList();
-        var pairs = new List<BattleHitPair>();
-        foreach (var h in all)
-        {
-            if ((h.Flags14 & BattleHitBox.HurtBox) == 0) continue;
-            foreach (var a in all)
-            {
-                if (ReferenceEquals(a.Owner, h.Owner) || (a.Flags14 & BattleHitBox.HurtBox) != 0) continue;
-                if (Overlap(h, a)) pairs.Add(new BattleHitPair(h, a));
-            }
-        }
-        return pairs;
-    }
-
-    private static bool Overlap(BattleHitBox p, BattleHitBox q)
-    {
-        int px = p.Owner.PixelX + p.Box.X, py = p.Owner.PixelY + p.Box.Y;
-        int qx = q.Owner.PixelX + q.Box.X, qy = q.Owner.PixelY + q.Box.Y;
-        return Math.Abs(px - qx) < p.Box.HalfWidth + q.Box.HalfWidth && Math.Abs(py - qy) < p.Box.HalfHeight + q.Box.HalfHeight;
-    }
-
-    /// <summary>The lists FUN_020809C8 fills (manager +0x30 damage, +0x68 clash, +0x48 guard).</summary>
+    /// <summary>The pair lists of the collision manager that FUN_0207FBD0 / FUN_020808C0 / FUN_020809C8 fill.</summary>
     public sealed class Lists
     {
-        public List<BattleHitPair> Damage { get; } = [];   // +0x30
-        public List<BattleHitPair> Clash { get; } = [];    // +0x68 (pass FUN_02080E5C: effect 0x21000D + SE 0x7A/0x2A)
-        public List<BattleHitPair> Guard { get; } = [];    // +0x48
+        public List<BattleHitPair> Damage { get; } = [];   // +0x30 (FUN_02080F14)
+        public List<BattleHitPair> Clash { get; } = [];    // +0x68 (FUN_02080E5C: effect 0x21000D + SE 0x7A/0x2A)
+        /// <summary>+0x48: a hurt box touched by a box with +0x14 bit 0x100 (FUN_02081DDC: direct damage from data +4/+5,
+        /// grabs). CORRECTION 2026-11-11: this was called the guard list; the guard lists are <see cref="Guarded"/> and
+        /// <see cref="GuardBreak"/>. FUN_02081DDC is not translated.</summary>
+        public List<BattleHitPair> Guard { get; } = [];
+        /// <summary>+0x38: an attack blocked by a guard box (FUN_020808C0 → FUN_02081B20). A = guard box, B = attack.</summary>
+        public List<BattleHitPair> Guarded { get; } = [];
+        /// <summary>+0x40: a guard box hit while crushed (owner +0x40 bit 0x4000) or by a guard-breaking attack (+0x14
+        /// bit 0x4000000) (FUN_020808C0 → FUN_02081D68). A = guard box, B = attack.</summary>
+        public List<BattleHitPair> GuardBreak { get; } = [];
+        /// <summary>+0x60: two attack boxes of the same category (FUN_0207FBD0 → FUN_02080C70: effect 0x21000E + SE 0x7A/0x2A).</summary>
+        public List<BattleHitPair> Trade { get; } = [];
     }
 
     /// <summary>FUN_020809C8(manager, obj, pair): A = pair +8, B = pair +0xC. Called by FUN_0207FBD0 for pairs of
@@ -356,11 +366,11 @@ public sealed class BattleHitResolver(BattleHitTables tables, IBattleRandom rand
             damage.RemoveAll(p => ReferenceEquals(p.A, hurt) && (p.B.Flags14 & (1u << keep)) == 0);
             hurt.Mask20 = (ushort)((hurt.Mask20 & 0xFF00) | (1 << keep));
         }
-        foreach (var p in damage) Apply(p.A, p.B, p.Flags);
+        foreach (var p in damage) Apply(p.A, p.B, p.Flags, p.BoxA, p.BoxB);
     }
 
     /// <summary>The application part of FUN_02080F14 (LAB_020811A8) for one pair.</summary>
-    public void Apply(BattleHitBox hurt, BattleHitBox attack, byte pairFlags = 0)
+    public void Apply(BattleHitBox hurt, BattleHitBox attack, byte pairFlags = 0, BattleBox? hurtBox = null, BattleBox? attackBox = null)
     {
         var vic = hurt.Owner;
         var att = attack.Owner;
@@ -389,7 +399,7 @@ public sealed class BattleHitResolver(BattleHitTables tables, IBattleRandom rand
             if (vic.Value176 * 0x100 < gauge) { att.Gained144 += vic.Value176 * 0x100; vic.Value176 = 0; }
             else { att.Gained144 += gauge; vic.Value176 = (short)(vic.Value176 - (gauge >> 8)); }
         }
-        var (hx, hy) = HitPoint(hurt.Box, vic.PixelX, vic.PixelY, attack.Box, att.PixelX, att.PixelY);
+        var (hx, hy) = HitPoint(hurtBox ?? hurt.Box, vic.PixelX, vic.PixelY, attackBox ?? attack.Box, att.PixelX, att.PixelY);   // FUN_02080D28 on the pair's rects
         vic.Received150 |= fb & 0x3FFFFFF;
         vic.Received154 |= attack.Flags18;
         att.Dealt158 |= fa & 0xFFFFFF;
@@ -416,7 +426,7 @@ public sealed class BattleHitResolver(BattleHitTables tables, IBattleRandom rand
             }
             else if (vic.DownPositive == 0 || d.Down < vic.DownPositive) { vic.DownPositive = d.Down; vic.DownSlot168 = (ushort)(fb & 0xFF); }
         }
-        if ((vic.Flags40 & 0x4000) != 0)                                           // guarding (inferred): guard hit
+        if ((vic.Flags40 & 0x4000) != 0)                                           // guard crushed (FUN_0215EAEC: +0x102 reached +0x104)
         {
             vic.Flags40 |= 0x10000;
             vic.Stun = (byte)(vic.Stun + 0x3C);

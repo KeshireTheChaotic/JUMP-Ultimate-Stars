@@ -6,12 +6,19 @@ namespace Jus.Game.Scenes.Ov02;
 /// The J Galaxy rules that do not depend on the scene's widgets (JGalaxy.cpp / JGalaxyMap.cpp, ov02):
 /// unlock checks, the cursor (galaxy / planet / stage / mission), the music per galaxy and the exit code.
 /// </summary>
-public sealed class JGalaxyRules(JGalaxyData data, SaveWork save)
+public sealed class JGalaxyRules(JGalaxyData data, SaveWork save, JGalaxyTables? tables = null)
 {
-    /// <summary>0x0215AFE0: BGM per galaxy (FUN_0214D394 plays it with FUN_0207361C).</summary>
-    public static readonly byte[] GalaxyMusic = [8, 8, 9, 10, 11];
+    /// <summary>Kept for source compatibility only: the BGM table 0x0215AFE0 is game data and is no longer in
+    /// the source (it is empty). Use <see cref="Music"/> (rules built with <see cref="JGalaxyTables"/>) or
+    /// <see cref="JGalaxyTables.Music"/>.</summary>
+    [Obsolete("The BGM per galaxy comes from JusTables (ov02 0x0215AFE0): use JGalaxyRules.Music(galaxy) or JGalaxyTables.Music.")]
+    public static byte[] GalaxyMusic { get; } = [];
 
     public JGalaxyData Data => data;
+    public JGalaxyTables? Tables => tables;
+
+    /// <summary>0x0215AFE0[galaxy]: the BGM of a galaxy (FUN_0214D394).</summary>
+    public int Music(int galaxy) => (tables ?? throw new InvalidOperationException("JGalaxyRules built without JGalaxyTables")).Music[galaxy];
 
     /// <summary>FUN_0214DF2C: a stage counts as cleared when it is a warp (+0x2F ≠ −1) or every one of its
     /// missions is cleared (save +0x3DCC bit 0).</summary>

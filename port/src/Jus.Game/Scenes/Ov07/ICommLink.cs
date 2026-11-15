@@ -45,6 +45,19 @@ public interface ICommLink
     /// 0x021A315C / 0x021A32FC / 0x021A3248): true = connected (page 0xE), false = page 1.</summary>
     bool RetryAfterError();
 
+    /// <summary>func_0x021A3228(win, 0xFF, 0) from CommuMenuWiFiError (0x021650BC): ov10 takes the
+    /// CommonWindow and shows the pending error itself (ov10's WFC state machine).</summary>
+    void ShowErrorWindow();
+
+    /// <summary>func_0x021A315C: a WFC connection exists.</summary>
+    bool Connected { get; }
+
+    /// <summary>func_0x021A32FC: the connection step has finished.</summary>
+    bool ConnectionFinished { get; }
+
+    /// <summary>func_0x021A3248: clear ov10's state word (its window pointer).</summary>
+    void ClearConnectionState();
+
     /// <summary>What a DS-wireless / download / Wi-Fi page finds (leader selection, member entry, watch,
     /// passing, friend match …): the real pages scan with WM/MP or DWC. Null = nobody.</summary>
     string? FindPartner(int page);
@@ -72,12 +85,22 @@ public sealed class NoCommLink : ICommLink
         return WfcConnectResult.Error;
     }
 
-    /// <summary>The error has been shown; nothing to retry with (clearing the pending flag is inferred).</summary>
+    /// <summary>Kept for callers of the older interface: <see cref="Connected"/> after the error was
+    /// reported (always false here).</summary>
     public bool RetryAfterError()
     {
-        WiFiErrorPending = false;
-        return false;
+        ShowErrorWindow();
+        return Connected;
     }
+
+    /// <summary>The ov10 WFC state machine that shows the error and resets ov10 state +0xD is not
+    /// translated (no WFC service in this port). This native link reports the error as handled by
+    /// clearing its pending flag, so CommuMenu's page switch does not reopen page 0x18 forever.</summary>
+    public void ShowErrorWindow() => WiFiErrorPending = false;
+
+    public bool Connected => false;
+    public bool ConnectionFinished => false;
+    public void ClearConnectionState() { }
 
     public string? FindPartner(int page) => null;
 }

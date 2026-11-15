@@ -24,7 +24,10 @@ public sealed class Mt19937
     private bool _seeded;        // +0x9C8
     private int _next;           // +0x9CC (index into the state)
 
-    public Mt19937() { }
+    /// <summary>An unseeded generator for tests: +0x9C4 = 1 and +0x9C8 = 0, so the first draw runs FUN_02030F68, which
+    /// seeds with 0x1571 when +0x9C8 is clear. The game never draws unseeded: FUN_0206DF9C seeds the global generator
+    /// (0x020A0DA8 +4) with OS_GetTick() at boot (FUN_02030F24); the generator's constructor is not read.</summary>
+    public Mt19937() => _left = 1;
 
     public Mt19937(uint seed) => Seed(seed);
 

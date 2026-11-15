@@ -58,11 +58,12 @@ public sealed class BattleNoteTrack
 
     /// <summary>
     /// The body box of a motion at a frame from its "CollisionRect0" track (target 0): {s16 left, top, right,
-    /// bottom} in px, converted to the {x, y, half-width, half-height} box the stage contact uses. The
-    /// conversion is inferred from the data shape (e.g. {−12, −54, 10, 0} = a 22×54 px body with its feet at 0);
-    /// the property setter is not read yet. Null when the motion has no such track.
+    /// bottom} in px, converted to the {x, y, half-width, half-height} box the stage contact uses as FUN_02079E40 does:
+    /// x = (left + right) / 2 negated when the node is flipped (+0x48), y = (top + bottom) / 2 negated when node +0x49
+    /// is set, half sizes (right − left) / 2 and (bottom − top) / 2 (C division). Null when the motion has no such
+    /// track.
     /// </summary>
-    public static BattleBox? BodyBox(AlmtMotionSet set, int motionId, int frame)
+    public static BattleBox? BodyBox(AlmtMotionSet set, int motionId, int frame, bool flipX = false, bool flipY = false)
     {
         int prop = set.PropertyIndex("CollisionRect0");
         if (prop < 0) return null;
@@ -86,7 +87,8 @@ public sealed class BattleNoteTrack
             }
             short l = BinaryPrimitives.ReadInt16LittleEndian(d.AsSpan(at)), top = BinaryPrimitives.ReadInt16LittleEndian(d.AsSpan(at + 2));
             short r = BinaryPrimitives.ReadInt16LittleEndian(d.AsSpan(at + 4)), b = BinaryPrimitives.ReadInt16LittleEndian(d.AsSpan(at + 6));
-            return new BattleBox((short)((l + r) / 2), (short)((top + b) / 2), (short)((r - l) / 2), (short)((b - top) / 2));
+            int cx = (l + r) / 2, cy = (top + b) / 2;
+            return new BattleBox((short)(flipX ? -cx : cx), (short)(flipY ? -cy : cy), (short)((r - l) / 2), (short)((b - top) / 2));
         }
         return null;
     }

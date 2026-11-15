@@ -42,9 +42,8 @@ public interface IOptionSoundSettings
 /// FUN_02071AD4 (+0x8DE helper), each requesting an autosave; fade to black (3, 1); cleanup 0x02157EDC:
 /// exit code = +0xA4 (0 normally; 1–5 from Erase data), music faded out (FUN_020735e4).
 ///
-/// Inferred (ALWidget focus manager, ov12): touching a row focuses it and presses it; touching a button
-/// presses it; while a row is focused its Left/Right bindings press the buttons; the arrow buttons'
-/// +0xA5 flag (probably hold-to-repeat) is not ported.
+/// ALWidget input (ov12): see <see cref="HandleInput"/> (pad messages from FUN_02028F98 with the repeat of
+/// <see cref="PadRepeat"/>, touch events from 0x021B6E38, FUN_021B74BC / FUN_021B6470 / 0x021B6FE4).
 /// </summary>
 public sealed class OptionScene : ISceneTask
 {
@@ -102,6 +101,10 @@ public sealed class OptionScene : ISceneTask
     private int _dimLevel, _dimCounter, _dimTarget;        // blend fades 8/9 (0x02073F64, FUN_02073BE8/C10)
     private Action? _afterDim;
     private OptionSubScreen? _sub;
+    private readonly PadRepeat _padRepeat = new(), _touchRepeat = new(1);
+    private uint _padTR;                                   // 0x80000002 keys this frame (trigger | repeat)
+    private bool _touchTR;                                 // touch event 0x20000 (trigger | repeat)
+    private int _frame, _lockUntil;                        // DAT_02093C24, DAT_021D5160 (2-frame press lock)
 
     private readonly bool _mono0;                          // +0x98, +0x99, +0x9A, +0x9B: the values on entry
     private readonly int _bgm0, _se0, _chara0;
@@ -131,8 +134,10 @@ public sealed class OptionScene : ISceneTask
         _res.Mount("option/del_info_obj.aar");
         _res.Mount("Common/button.aar");
         _res.Mount("option/info_obj.aar");
-        // values on entry: progress flag 0x100000, the sound driver's volumes (read here from the save's
-        // +0x8DC/+0x8DD, which the boot path FUN_02071e90 applies to the driver: inferred), +0x8DE
+        // values on entry: progress flag 0x100000, the sound driver's volumes (FUN_020733A8 / FUN_020733F4 read
+        // 0x0214BD4C/D, set only by FUN_0207336C / FUN_020733B8; the boot path FUN_0206DF9C → FUN_02071DAC
+        // applies save +0x8DC/+0x8DD through FUN_02071EA8/ED8, so they equal the save bytes; the lid-close mute
+        // in the main loop FUN_0206DDB4 restores them from the save too), +0x8DE
         _mono0 = Mono = (save.ProgressFlags & 0x100000) != 0;
         _bgm0 = MusicLevel = Level(save.Image.Data[0x8DC]);
         _se0 = EffectLevel = Level(save.Image.Data[0x8DD]);
@@ -172,6 +177,12 @@ public sealed class OptionScene : ISceneTask
         _back = _stage.Add(new SpriteWidget(new DstxBank(_res.Read(0x510000, (byte)'@')), new AlmtMotionSet(_res.Read(0x510000, (byte)'A')), 0x510000)
             { DrawPrio = 0x60000, TouchBox = Box[0] });
         _back.SetPixelPosition(Pos[6].X, Pos[6].Y);
+        // Option_Add: states 4..7 → 0x510001 (FUN_021B3FC4), 0/1/2 → 0x510000 (FUN_021B3F78), 3 → 0x510000
+        // (FUN_021B3FB0); key B (FUN_021B77A8); flag-4-cleared handler FUN_02158E38 (FUN_021B6760); +0xB1 = 0
+        _back.State.SetPressedMotion(0x510001);
+        _back.State.SetIdleMotion(0x510000);
+        _back.State.SetStateMotion(3, 0x510000);
+        _back.State.OnEnd(4, BackDone);
         for (int i = 0; i < 11; i++)                                         // ALWidgetImp::Create
         {
             var it = Items[i];
@@ -204,6 +215,9 @@ public sealed class OptionScene : ISceneTask
     public void Update()
     {
         if (Finished) return;
+        var inp = _game.Platform.Input;
+        _padTR = (uint)inp.Trigger | _padRepeat.Update((uint)inp.Held);   // FUN_02029234
+        _touchTR = inp.TouchTrigger | (_touchRepeat.Update(inp.Touching ? 1u : 0u) != 0);  // 0x021B6F68
         var fadeDone = _game.Fade.Step();
         switch (_phase)
         {
@@ -236,32 +250,82 @@ public sealed class OptionScene : ISceneTask
         _cursorGlow.Update();
         Info.Update();
         Draw();
+        _frame++;                                                            // DAT_02093C24 (FUN_02034500)
     }
 
     // ---------------------------------------------------------------- input
 
+    /// <summary>FUN_021B712C: widget input is blocked while DAT_02093C24 &lt; DAT_021D5160.</summary>
+    private bool InputLocked => _frame < _lockUntil;
+
+    /// <summary>SetState(4) with +0xB1 = 0 (FUN_021B59A4): DAT_021D5160 = DAT_02093C24 + 2 unless already later.</summary>
+    private void PressLock()
+    {
+        if (_lockUntil <= _frame) _lockUntil = _frame + 2;
+    }
+
+    /// <summary>Widget defaults (ALWidgetBaseImp ctor 0x021B4C04): +0xA5 0, +0xAA 0, +0xAB 1, +0xAC 1, key mask
+    /// +0xB8 = 0x10 (A). Option_Add sets +0xAA = 1, +0xAB = 0 on the back widget and the buttons, +0xA5 = 1 on
+    /// the volume arrows (items 7–10).
+    /// - Pad, message 0x80000000 (trigger), on the focused row (FUN_021B74BC): A (mask 0x10) presses it; Up/Down
+    ///   follow the row links (FUN_02158158/94, wrapping) with the key sound (FUN_021B7714 → hook FUN_021582C0,
+    ///   0x30078 = SE 0x78/3).
+    /// - Pad, message 0x80000002 (trigger | repeat), FUN_021B6470 on widgets with a key list (FUN_021B77A8): the
+    ///   back widget (B) and the bound buttons (Left 8 / Right 4) are pressed (+0xAA set).
+    /// - Touch (vfunc 0x134 = 0x021B6FE4) on the widget under the stylus: event 0x20000 (trigger | repeat) if
+    ///   +0xA5 else 0x10000 (trigger). With +0xAA set, or on the focused row (flags 1 and 2), it is pressed
+    ///   (FUN_021B7714(0x20000): no sound registered; rows have +0xAB, which focuses first); otherwise the row is
+    ///   only focused, with the key sound for 0x10000 (SE 0x78/3).
+    /// A press is vfunc 0x15C = FUN_021B6244 → SetState(4): the handler runs from the start list, and the
+    /// 2-frame lock applies (<see cref="PressLock"/>).</summary>
     private void HandleInput()
     {
+        if (InputLocked) return;
         var input = _game.Platform.Input;
         uint trg = (uint)input.Trigger;
-        if (input.TouchTrigger)
+        // touch
+        if (input.Touching && (input.TouchTrigger || _touchTR))
         {
-            if (_back.Contains(input.TouchX, input.TouchY)) { Back(); return; }
-            // the buttons (draw priority 0xA8) are in front of the rows (0xA9)
-            for (int i = 10; i >= 0; i--)
-                if (_items[i].Contains(input.TouchX, input.TouchY))
+            int hit = -2;
+            if (_back.Contains(input.TouchX, input.TouchY)) hit = -1;
+            else
+                for (int i = 10; i >= 0 && hit == -2; i--)                   // buttons (0xA8) in front of rows (0xA9)
+                    if (_items[i].Contains(input.TouchX, input.TouchY)) hit = i;
+            if (hit != -2)
+            {
+                bool a5 = hit is >= 7 and <= 10;
+                bool fire = a5 ? _touchTR : input.TouchTrigger;
+                if (fire)
                 {
-                    if (i < 5) { if (i != _focus) SetFocus(i, sound: true); Press(i); }
-                    else Press(i);
+                    if (hit == -1) { Back(); return; }
+                    if (hit >= 5) { PressButton(hit); return; }
+                    if (hit == _focus) { PressRow(hit); return; }
+                    SetFocus(hit, sound: true);                              // FUN_021B7714(0x10000) + SetState(1)
                     return;
                 }
+            }
         }
-        if ((trg & 0x20) != 0) { Back(); return; }                           // back widget bound to B
+        // 0x80000000 on the focused row (FUN_021B74BC)
+        if ((trg & 0x10) != 0) { PressRow(_focus); return; }
         if ((trg & 0x1) != 0) { SetFocus((_focus + 4) % 5, sound: true); return; }
         if ((trg & 0x2) != 0) { SetFocus((_focus + 1) % 5, sound: true); return; }
+        // 0x80000002 on the key-bound widgets (FUN_021B6470)
+        if ((_padTR & 0x20) != 0) { Back(); return; }
         for (int i = 5; i < 11; i++)
-            if (_keyOf[i] is int k && (trg & (uint)k) != 0) { Press(i); return; }
-        if ((trg & 0x10) != 0) Press(_focus);
+            if (_keyOf[i] is int k && (_padTR & (uint)k) != 0) { PressButton(i); return; }
+    }
+
+    private void PressRow(int row)
+    {
+        PressLock();                          // rows 3/4 have start-list handlers (0x02158D60 / 0x02158DCC)
+        Press(row);
+    }
+
+    /// <summary>A button's press: SetState(4) runs its handler, which ends with FUN_021B7170 (flag 4 cleared).</summary>
+    private void PressButton(int item)
+    {
+        PressLock();
+        Press(item);
     }
 
     /// <summary>0x021B6214(row, 1): focus a row and run its focus handler (+0xDC).</summary>
@@ -320,17 +384,24 @@ public sealed class OptionScene : ISceneTask
         }
     }
 
-    /// <summary>The handlers' 0x021B6214(row, 1): back to the row (its focus handler runs only when the
-    /// focus changes: inferred).</summary>
+    /// <summary>The handlers' 0x021B6214(row, 1) = SetState(1) (FUN_021B59A4), which returns at once when the
+    /// flag is already set, so the row's focus handler (+0xDC, run through vfunc 0x13C = FUN_021B62A4) runs
+    /// only when the focus changes.</summary>
     private void SetFocusSilent(int row)
     {
         if (_focus != row) SetFocus(row, sound: false);
     }
 
-    /// <summary>FUN_02158E38: SE 0x78/1, then FUN_021586AC.</summary>
+    /// <summary>The back widget pressed: SetState(4) (FUN_021B59A4) starts 0x510001; the widget update 0x021B54C4
+    /// clears flag 4 when it has ended, which runs FUN_02158E38 (<see cref="BackDone"/>).</summary>
     private void Back()
     {
-        _back.SetMotion(0x510001);                                           // 0x021B3FC4: pressed motion
+        if (_back.State.SetState(_back, 4)) PressLock();
+    }
+
+    /// <summary>FUN_02158E38: SE 0x78/1, then FUN_021586AC.</summary>
+    private void BackDone()
+    {
         _game.Platform.Sound.PlayEffect(0x78, 1);
         Leave();
     }

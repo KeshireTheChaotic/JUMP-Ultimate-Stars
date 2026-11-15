@@ -24,21 +24,42 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public int? FixedCell { get; set; }
     public int Cell => FixedCell ?? _motion.ValueAt(_frame);
     public bool AtEnd => _frame >= _motion.Length;
+    /// <summary>The motion's "ended" flag (+0x28: vfunc 0x68 reads it, vfunc 0x70 sets it, vfunc 0x6C clears
+    /// it). FUN_0201BDEC sets it when a non-looping motion's time passes its length; a looping motion never
+    /// ends.</summary>
+    public bool Ended { get; private set; }
+    /// <summary>vfunc 0xA8 = 0x0204B00C: the loop flag (+0x32 bit 1).</summary>
+    public bool Looping => _motion.Loop;
 
-    /// <summary>FUN_02023894(widget, id, 0) + play.</summary>
+    /// <summary>Whether the bank's motion set has <paramref name="id"/> (FUN_02023924 fails otherwise).</summary>
+    public bool HasMotion(int id) => motions.Motions.Any(m => m.Id == id);
+
+    /// <summary>FUN_02023894(widget, id, 0) + play: time 0, ended flag cleared.</summary>
     public void SetMotion(int id)
     {
         _motion = motions.Get(id);
         _frame = 0;
+        Ended = false;
     }
 
-    /// <summary>Advance one frame. A motion without the ALMT loop flag (record +7 bit 0) holds its last
-    /// frame when it reaches its length (Title's 0x710001 is a 4-frame white flash that settles on the
-    /// normal logo); one with the flag starts again from frame 0 (wrap point inferred).</summary>
+    /// <summary>The motion part of FUN_021B7170: if it has not ended, end it (vfunc 0x70) and set the time to
+    /// its length (vfunc 0xB8 with vfunc 0x98 &lt;&lt; 12).</summary>
+    public void JumpToEnd()
+    {
+        if (Ended) return;
+        Ended = true;
+        _frame = _motion.Length;
+    }
+
+    /// <summary>Advance one frame: the motion time step FUN_0201BDEC (time +0x38 += speed +0x34, here one
+    /// frame). A motion without the ALMT loop flag (record +7 bit 0 → +0x32 bit 1, set in
+    /// jus_Class_0209cac0::vfunc_53 0x0201F11C) holds at its length once the time passes it (vfunc 0x70,
+    /// time = length · 0x1000; Title's 0x710001 is a 4-frame white flash that settles on the normal logo);
+    /// a looping one subtracts the length as soon as the time reaches it (FUN_02013A3C: time ≥ length).</summary>
     public void Update()
     {
-        if (_frame < _motion.Length) _frame++;
-        else if (_motion.Loop && _motion.Length > 0) _frame = 1;
+        if (!_motion.Loop && _frame + 1 > _motion.Length) Ended = true;        // vfunc 0x70
+        _frame = SpriteMotionClock.Step(_motion, _frame);
     }
 
     /// <summary>Draw the current cell, scaled around the actor's origin. Earlier parts have higher OBJ
@@ -114,5 +135,22 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     {
         uint Ch(int shift) => (uint)((((src >> shift) & 0xFF) * a + ((dst >> shift) & 0xFF) * (256 - a)) >> 8);
         return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
+    }
+}
+
+/// <summary>The AL motion time step FUN_0201BDEC for a forward motion at one frame per step.</summary>
+public static class SpriteMotionClock
+{
+    /// <summary>Non-looping (+0x32 bit 1 clear): time += 1; past the length it is clamped to the length
+    /// (vfunc 0x70 = end). Looping: time += 1; when time ≥ length (FUN_02013A3C) time −= length.</summary>
+    public static int Step(SpriteMotion motion, int frame)
+    {
+        frame++;
+        if (motion.Loop)
+        {
+            if (motion.Length > 0 && frame >= motion.Length) frame -= motion.Length;
+        }
+        else if (frame > motion.Length) frame = motion.Length;
+        return frame;
     }
 }

@@ -9,7 +9,14 @@ namespace Jus.Game.Scenes.Ov07;
 /// interpolator (0x494C 'LI'), FUN_02023C70(widget, id) ends it as motion <c>id</c>, and
 /// FUN_02023894(widget, id, 0) + vfunc 0x6C plays it. Without an interpolator a track steps (holds the
 /// last key); "Disp" (visibility, vfunc 0xD8) always steps.
-/// The motion is playing until its last key frame (FUN_0214F1BC asks the player, vfunc 0x68; inferred).
+/// The recording player is ALMotionDynamic (vtable 0x021D266C, made by FUN_02023940 → ctor 0x021B21E0).
+/// Its length (+0x30) is the highest key frame stored (key store 0x021B2794). FUN_0214F1BC reads player
+/// vfunc 0x68 = ALMotionDynamic::vfunc_26 0x021B355C, the "stopped" byte +0x28: play (vfunc 0x6C,
+/// FUN_02012354) clears it, stop (vfunc 0x70, FUN_02012340) sets it. Each update (FUN_0201C118) first
+/// evaluates the tracks at the current time (vfunc 0xCC 0x021B2570), then advances (vfunc 0xC8,
+/// FUN_0201BDEC): time += step (+0x34 = 0x1000, ctor of jus_Class_0209cef8); when the time passes the
+/// length the motion stops and the time is clamped to the length. Starting a motion
+/// (FUN_02023894 → FUN_0201C170 / FUN_020239B0, start 0) does not evaluate it.
 /// </summary>
 public sealed class RecordedMotion
 {
@@ -62,26 +69,36 @@ public sealed class RecordedMotionPlayer(Widget widget)
 {
     private readonly Dictionary<int, RecordedMotion> _motions = [];
     private RecordedMotion? _current;
+    private bool _stopped = true;                               // ALMotionDynamic +0x28
 
     public Widget Widget => widget;
+    /// <summary>The motion time in frames (+0x38 >> 12).</summary>
     public int Frame { get; private set; }
     public int? Current => _current?.Id;
-    public bool Playing => _current is not null && Frame < _current.Length;
+    /// <summary>Not stopped: FUN_0214F1BC (vfunc 0x68 = +0x28) is false.</summary>
+    public bool Playing => _current is not null && !_stopped;
 
     public void Add(RecordedMotion m) => _motions[m.Id] = m;
 
-    /// <summary>FUN_02023894(widget, id, 0) + play: start at frame 0 and apply it.</summary>
+    /// <summary>FUN_02023894(widget, id, 0) + vfunc 0x6C: time 0, not stopped; nothing is evaluated yet.</summary>
     public void Play(int id)
     {
         _current = _motions[id];
         Frame = 0;
-        _current.Apply(widget, 0);
+        _stopped = false;
     }
 
+    /// <summary>One update, FUN_0201C118: evaluate at the current time, then FUN_0201BDEC advances and
+    /// stops past the length (time clamped to the length).</summary>
     public void Step()
     {
         if (!Playing) return;
-        Frame++;
         _current!.Apply(widget, Frame);
+        Frame++;
+        if (Frame > _current.Length)
+        {
+            Frame = _current.Length;
+            _stopped = true;                                    // vfunc 0x70, FUN_02012340
+        }
     }
 }

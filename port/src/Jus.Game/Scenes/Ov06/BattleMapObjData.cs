@@ -8,7 +8,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// BattleMapLoadItem ov06 0x021644C4), grips (+8, BattleMapGripLoad 0x02166B48) and gimmicks (+0xC,
 /// BattleMapGimmick_Create 0x02163188). Every block starts with {u8 block id (0 floors, 1 items, 2 grips
 /// and gimmicks; not read by the code), u8 count (+1, read by all four loaders), u16 block size (not read;
-/// it always equals the distance to the next block)}.
+/// it equals the distance to the next block, except in the gimmick block where it is 0)}.
 /// </summary>
 public sealed class BattleMobFile
 {
@@ -155,7 +155,8 @@ public sealed class BattleItemBlock
 }
 
 /// <summary>A grip (BattleMapGripLoad 0x02166B48; init BattleMapGripInit): 12 bytes, s32 x, s32 y
-/// (24.8 px, inferred from the values), +8 image (motion 0x300042 + n, item/item.aar), +9..+0xB not read by
+/// (24.8 px: BattleMapGripInit passes them to FUN_02165438, which stores x &lt;&lt; 4 / y &lt;&lt; 4 into the 20.12 node
+/// position), +8 image (motion 0x300042 + n, item/item.aar), +9..+0xB not read by
 /// the loader. Each grip object gets collision +0x78 |= 0x30000 and friction 0; FUN_021650B4(obj, 1),
 /// FUN_02165D10(obj, 1). BattleMapInitWall disables the grips a wall covers (FUN_02166D04(grips, i, 0)).</summary>
 public readonly record struct BattleGripRecord(int X, int Y, byte Image, byte P9, byte PA, byte PB)
@@ -165,7 +166,7 @@ public readonly record struct BattleGripRecord(int X, int Y, byte Image, byte P9
 }
 
 /// <summary>A gimmick record (BattleMapGimmick_Create 0x02163188, only when the gimmick setting
-/// 0x020AFEBC is on): +0 u32 size, +4 / +8 s32 x / y (24.8 px, inferred), +0xC type (handler table
+/// 0x020AFEBC is on): +0 u32 size, +4 / +8 s32 x / y (unit not read: the gimmicks are not translated), +0xC type (handler table
 /// 0x021715C0: eight init functions 0x021638A4…0x02163A1C), +0x10 type data (the gimmick work +0xC).
 /// The gimmick behaviour (task FUN_021634FC, stage/&lt;name&gt;_gimmick.aar, image 0x401200) is not
 /// translated.</summary>

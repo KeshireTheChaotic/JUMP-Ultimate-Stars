@@ -53,6 +53,9 @@ public sealed partial class SoundEngine
         }
     }
 
+    /// <summary>The stream channel's volume 0..127 (127 at start; the movie's skip fade lowers it, ov00 0x0214DD90).</summary>
+    public int StreamVolume { get; set; } = 127;
+
     public void StopStream()
     {
         lock (_players)
@@ -166,7 +169,7 @@ public sealed partial class SoundEngine
                 int l = 0, r = 0;
                 if (_streamBlock is not null || _stream.Count > 0)
                 {
-                    int sv = (NextStreamSample() * 127 >> 7) * 63 >> 7;   // one channel, volume 127, pan 64
+                    int sv = (NextStreamSample() * StreamVolume >> 7) * 63 >> 7;   // one channel, volume (127 unless faded), pan 64
                     l += sv; r += sv;
                 }
                 foreach (var c in _ch)

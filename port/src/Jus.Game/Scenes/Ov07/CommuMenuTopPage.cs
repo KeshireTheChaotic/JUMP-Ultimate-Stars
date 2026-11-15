@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov05;
 
 namespace Jus.Game.Scenes.Ov07;
 
@@ -32,9 +33,12 @@ namespace Jus.Game.Scenes.Ov07;
 ///   Item motions (FUN_0214F4C4, p = i for panel 1, i + 1 for panel 2): 5 = slide in from x + 164
 ///   (frames 2p + 4 → 2p + 12, 'LI'), 6 = shown, 7 = slide out (frames 0 → 8, hidden at 8), 8 = hidden.
 /// - Arrow +0x7C: sprite 0x810003 (priority 0x70), moved next to the focused left item.
-/// - Focus cursor: the global ALWidget focus decoration (DAT_021D5154, draw callbacks 0x0214F8C0 /
-///   0x0214F970): a sprite sized to the focused widget's box (FUN_0214F908: shape → motion, table
-///   0x02168A2C), its palette colours 0x21–0x23 glowing (CommonPaletteAnime kind 5 to 0x8DF, 30 steps).
+/// - Focus cursor: the global ALWidget focus decoration (DAT_021D5154 = ALDrawLinkImp_021d0e50 with
+///   create 0x0214F8C0 and update 0x0214F970). Create: sprite 0x810000 cell 0xE at priority 0x7F
+///   (FUN_021510F0(.., 0x810000, 0xE, 0x7F)), decoration priority 0x7F000. Update: hidden when the focus
+///   rectangle (impl +0xA0, four s16) has zero width or height, else shown at its (x0, y0) with the
+///   motion of the shape of the same size (FUN_0214F908: shapes 0x02169544, motions 0x02168A2C). Its
+///   palette colours 0x21–0x23 glow (CommonPaletteAnime kind 5 to 0x8DF, 30 steps).
 ///
 /// Behaviour:
 /// - Item locks: no usable deck (+0xAB = FUN_021517F4 false) shows alternate art on ids 8, 9, 11 (cells
@@ -43,20 +47,46 @@ namespace Jus.Game.Scenes.Ov07;
 /// - Focus on a left item (0x0214FA3C) opens its panel (id 4 → panel 1, id 5 → panel 2, id 6 → none),
 ///   closing the other one first (state +0xA4..+0xA7, tasks 0x0215054C / 0x021505A0; a pad trigger
 ///   0x3C finishes the animations at once, 0x021503D0); SE 0x78/3 on a move.
-/// - A on left 4/5 (0x0214FD04) moves the focus into the panel; A on left 6: SE 0x78/0, exit code 1.
-///   B in a panel (0x021503B0 / 0x021503C0) returns to left 4 / 5. Up/down follow the links
-///   (FUN_0214F70C / FUN_0214F748): cyclic in each column.
+/// - Input reaches the widgets through the ov12 ALWidget engine (input is off while DAT_021D5160 is
+///   above the frame counter, FUN_021B65BC / FUN_021B65CC; a widget with +0xA8 set, FUN_0214FD84, or a
+///   locked ancestor gets none, FUN_021B712C):
+///   - Pad: the pad object (FUN_02028F98, ctor 0x02028B90: repeat after 0xF frames held, then every 4)
+///     posts 0x80000000 with the triggered bits and 0x80000002 with triggered | repeated bits. They go
+///     down the focus chain (each container's focused child = its first child with impl +0x90 bit 0,
+///     0x021B7ED0) and the deepest widget's handler FUN_021B74BC runs first. On 0x80000002 (+0xA4 = 1,
+///     ctor 0x021B4C04) it follows the links (FUN_0214F70C → 1 = Up, FUN_0214F748 → 2 = Down; cyclic in
+///     each column), else asks the +0xEC callback with the pad bits: Right (4) on left 4/5 → 0x02150344
+///     (the panel item whose +0x90 bit 0 is set), Left (8) on a panel item → 0x021503B0 / 0x021503C0
+///     (left item 4 / 5). On 0x80000000 the decide mask +0xB8 = 0x10 (A, DAT_021D28E8) presses the
+///     widget (vfunc 0x15C = 0x021B6244 → state 4 → message 0x80011000, which the collision handlers
+///     0x0214FD04 / 0x0215022C / 0x0214F834 test with flag 4).
+///   - B is the back button's shortcut key (func_0x021B77A8(back, 0x20) in FUN_02150BDC): its message
+///     handler 0x021B6470 presses it on 0x80000002 (+0xAA = 1, so without taking the focus).
+///   - Touch: on the touch-down frame (0x10000; +0xA5 = 0) the widget under the stylus gets 0x021B6FE4.
+///     The back button (+0xAA = 1) is pressed at once. Items (+0xAC = 0, +0xAA = 0) are pressed only when
+///     they already have the focus (+0x90 bits 1 and 2); otherwise the touch focuses them (and their
+///     container).
+///   - Every container's first child gets +0x90 bit 0 when it is added (AddChild 0x021B7A58), and that
+///     bit stays until a sibling takes it (FUN_021B59A4; clearing a container's focus, 0x021B7E34, does
+///     not clear its children's). So a panel remembers its last item and starts on its first (8 / 13).
+/// - A on left 4/5 (0x0214FD04) focuses the right container +0x30 and the panel (func_0x021B6214), so
+///   the panel's remembered item gets the focus; A on left 6: SE 0x78/0, exit code 1.
 /// - Item handlers (table at 0x02169504 by id; 0x0215022C): 8 → page 2, 9 → exit 6, 10 → page 6,
 ///   11 → exit 7, 12 → page 0xB, 13 → WFC connection then page 0xE, 14 → page 0x13, 15 → save (message
 ///   0x10) and exit 0xD. Pages get +0x14 = id − 7 (FUN_0214FA20) so they can return to the item.
+/// - Messages: CommonWindow (func_0x021BA49C(0, 1, 1): main engine = the bottom screen here), ported as
+///   <see cref="Ov05.Ov05MessageWindow"/>. Messages 0x25 / 0x50 are kind 3 (closed by A or a touch,
+///   SE 0x78/0, FUN_021BBAEC); 0x10 / 0x44 are kind 5, closed by FUN_021516F0 itself: 0x14 frames,
+///   RecordSave (not translated), 10 frames, FUN_021BACE0 (+0xA6), then it waits for the window to close.
 /// - Leaving (FUN_0214F7DC → 0x0214ED70): 4 frames, fade to black (FUN_02073EBC(3, 1)), music fade
 ///   (FUN_020735E4).
 ///
-/// Stand-ins (labelled): CommonInfo's character and text on the top screen (only info/bg is drawn) and
-/// CommonWindow's message box (a debug text box that closes on A/B/touch); the focus cursor is drawn
-/// at the focused widget's position (inferred). Touch = focus + decide (inferred from the collision
-/// handlers, which react to event 0x80011000 with flag 4). Saving (RecordSave) for item 15 is not
-/// translated.
+/// Not translated (unknown):
+/// - CommonInfo's character and text on the top screen (only info/bg is drawn, labelled);
+/// - the focus decoration's position: 0x0214F970 places it at the (x0, y0) of the rectangle at its impl
+///   +0xA0 (stored by its vfunc 0x13C, 0x021B89F8), but the caller that passes that rectangle for a
+///   plain widget is not found, so the cursor sprite is not drawn;
+/// - RecordSave for item 15 / message 0x44 (its failure path shows message 0x11, FUN_021516F0).
 /// </summary>
 public sealed class CommuMenuTopPage : ISceneTask
 {
@@ -75,7 +105,7 @@ public sealed class CommuMenuTopPage : ISceneTask
     /// <summary>Panel 2 items with a marker sprite, bytes at 0x02168A1C.</summary>
     private static readonly bool[] Panel2Marker = [true, false, true];
 
-    private enum Phase { Starting, Menu, Message, Leaving }
+    private enum Phase { Starting, Menu, Leaving }
 
     private readonly JusGame _game;
     private readonly CommuMenuScene _menu;
@@ -97,16 +127,22 @@ public sealed class CommuMenuTopPage : ISceneTask
     private readonly bool _hasDeck, _quizLocked;               // +0xAB, +0xAC
     private bool _initial = true;                              // +0xAD
     private int _focus;                                        // the focused widget id (0 = none)
+    /// <summary>Per panel, the item with impl +0x90 bit 0 (read by 0x02150344 and by the container's
+    /// focused-child lookup 0x021B7ED0): the first item from AddChild 0x021B7A58, then the last focused.</summary>
+    private readonly int[] _retained = [8, 13];
+    private readonly PadRepeat _pad = new();
     private sbyte _closingTarget = -1, _next = -1, _closing = -1, _opening = -1;   // +0xA4..+0xA7
     private Func<bool>? _panelTask;                            // +0xA0
-    private int _message = -1, _messageFrames;
-    private Action? _afterMessage;
+    private readonly Ov05.Ov05MessageWindow _window;               // +0x84, CommonWindow
+    private IEnumerator<int>? _blocking;                         // a task that waits inside (FUN_021516F0 ...)
+    private bool _locked;                                        // FUN_0214FD84 / FUN_0214FDA4: +0xA8 on the widgets
     private int _leaveWait;
 
     /// <summary>The item FUN_0214F784 last chose the CommonInfo text for (ids 4–15).</summary>
     public int InfoItem { get; private set; }
     public int Focus => _focus;
-    public int? Message => _message < 0 ? null : _message;
+    /// <summary>The CommonWindow message on screen or requested.</summary>
+    public int? Message => _window.Open ? _window.MessageId : null;
     public bool PanelVisible(int panel) => _panelItems[panel - 3].Any(m => m.Widget.Visible);
     public bool Finished { get; private set; }
 
@@ -119,7 +155,8 @@ public sealed class CommuMenuTopPage : ISceneTask
         var res = new ResourceManager(p.Assets);
         res.Mount("Commu/commu_pack.aar");                                     // CMMenuCmn_PackArc_InitLoad
 
-        _hasDeck = HasUsableDeck(game.Globals.Save.Image.Data);                 // FUN_021517F4 (stand-in)
+        _hasDeck = HasUsableDeck(game.Globals.Save.Image.Data,                  // FUN_021517F4
+            new ComicDeck(KomaTable.Load(p.Assets), KomaShapes.Load(p.Assets)));
         _quizLocked = (game.Globals.Save.ProgressFlags & 0x20) == 0;            // 0x020B0B38 + 0x58 = save +0x8D8
         // +0x94 / +0x98 / +0x9C from the entry item
         if (param is >= 1 and <= 5) (_focusLeft, _focusItem, _mode) = (4, param + 7, 3);
@@ -145,8 +182,8 @@ public sealed class CommuMenuTopPage : ISceneTask
         SpriteWidget Sprite(DstxBank b, AlmtMotionSet m, int id, int prio) => new(b, m, id) { DrawPrio = prio << 12 };
 
         // the focus cursor (ALWidget focus decoration) and its glow on colours 0x21-0x23
-        _cursor = _stage.Add(Sprite(bank, motions, 0x81000D, 0x10));            // priority inferred (in front)
-        _cursor.Visible = false;
+        _cursor = _stage.Add(Sprite(bank, motions, 0x81000E, 0x7F));            // 0x0214F8C0: cell 0xE, priority 0x7F
+        _cursor.Visible = false;                                                 // position unknown (class summary)
         _cursorGlow = new PaletteAnimation(bank.Texture, 0x21, 3, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
 
         _title = _stage.Add(Sprite(bank, motions, 0x810000, 0x70));             // FUN_02150B7C(base, 0x810000, 0)
@@ -209,32 +246,36 @@ public sealed class CommuMenuTopPage : ISceneTask
         }
         _arrow = _stage.Add(Sprite(bank, motions, 0x810003, 0x70));            // FUN_021510F0(.., 0x810000, 3, 0x70)
         _arrow.SetPixelPosition(0, 0x180);
+        _window = new Ov05.Ov05MessageWindow(game, CommWinMessages.Load(p.Assets),   // func_0x021BA49C(0, 1, 1)
+            AlftFont.Load(p.Assets, "font/jskfont.aft"));
 
         Info(_mode == 1 ? _focusLeft : _focusItem);                              // FUN_0214F784
         game.Fade.Start(param == 8 ? FadeKind.FromWhite : FadeKind.FromBlack, 1);  // FUN_02073EBC(+0x8C == 8 ? 0 : 2, 1)
         game.PlayMusic(5, 0);                                                   // FUN_020734E0(5), FUN_0207361C(5, 0)
         _rightMotion.Play(1);
         _leftMotion.Play(3);
-        p.Log("CommuMenuTop: CommonInfo (top screen text) and CommonWindow messages are stand-ins");
+        p.Log("CommuMenuTop: CommonInfo (top screen text) is not translated");
     }
 
-    /// <summary>FUN_021517F4 builds every saved deck (ComicDeck, FUN_020769CC) and accepts the first one
-    /// that FUN_0207879C and FUN_02078814 pass. STAND-IN (the ComicDeck object graph is not ported): a
-    /// deck (count byte at save +0xAB4, 0x5C-byte decks at +0xB04) with a flagged (0x10) battle slot.</summary>
-    public static bool HasUsableDeck(byte[] save)
+    /// <summary>FUN_021517F4: build a deck object (FUN_02076908) and, for each saved deck i below the
+    /// count FUN_02071F54 (save +0xAB4), load record FUN_02071F10(i) (save +0xB04 + 0x5C·i) with
+    /// FUN_020769CC; the first one with FUN_0207879C = 0 (battle, support and help koma, leader seal)
+    /// and FUN_02078814 ≠ 0 (record check) makes it true.</summary>
+    public static bool HasUsableDeck(byte[] save, ComicDeck deck)
     {
-        int count = save[0xAB4];
-        for (int d = 0; d < count; d++)
-            for (int s = 0; s < 16; s++)
-            {
-                int o = 0xB04 + d * 0x5C + s * 4;
-                if (BitConverter.ToInt16(save, o) >= 0 && (save[o + 3] & 0x10) != 0) return true;
-            }
+        int count = DeckSaveData.DeckCount(save);
+        for (int i = 0; i < count; i++)
+        {
+            var rec = DeckSaveData.Deck(save, i);
+            deck.Load(rec);
+            if (deck.Validity() == 0 && deck.CheckRecord(rec)) return true;
+        }
         return false;
     }
 
-    /// <summary>Commu/com_bg.ncl: "NCCL" header (0x10) and a "PALT" section whose colours start at
-    /// +0x10 (0x200 bytes, 256 colours). Section layout inferred from the file.</summary>
+    /// <summary>Commu/com_bg.ncl (FUN_0215102C → FUN_0201710C → FUN_02029730, whose format handler in
+    /// the registry 0x020A1690 is not read): "NCCL" header (0x10) and a "PALT" section whose colours
+    /// start at +0x10 (0x200 bytes, 256 colours). The section layout is read from the file only.</summary>
     private static void ApplyNcl(DsigImage image, byte[] ncl)
     {
         if (ncl.Length < 0x20 || ncl[0x10] != (byte)'P') return;
@@ -253,27 +294,22 @@ public sealed class CommuMenuTopPage : ISceneTask
             _inputOn = true;                                                    // func_0x021b65cc
         }
         _baseCounter++;                                                         // 0x0215095C
+        _pad.Update(input);                                                     // FUN_02028F98
         _leftMotion.Step();
         _rightMotion.Step();
         foreach (var panel in _panelItems) foreach (var m in panel) m.Step();
-        switch (_phase)
+        _window.Update();                                                       // the CommonWindow task
+        if (_blocking is not null)
+        {
+            if (!_blocking.MoveNext()) _blocking = null;
+        }
+        else switch (_phase)
         {
             case Phase.Starting: StartUp(input); break;
             case Phase.Menu:
                 SkipPanelAnimations(input);
                 _panelTask?.Invoke();
-                if (_inputOn) HandleInput(input);
-                break;
-            case Phase.Message:
-                bool close = _messageFrames > 0
-                    ? --_messageFrames == 0
-                    : (input.Trigger & (PadButtons.A | PadButtons.B)) != 0 || input.TouchTrigger;
-                if (close)
-                {
-                    _message = -1;
-                    _phase = Phase.Menu;
-                    _afterMessage?.Invoke();
-                }
+                if (_inputOn && !_locked) HandleInput(input);
                 break;
             case Phase.Leaving:
                 if (_leaveWait > 0)
@@ -305,51 +341,93 @@ public sealed class CommuMenuTopPage : ISceneTask
         }
         if (!done) return;
         _phase = Phase.Menu;
+        _blocking = StartUpTail().GetEnumerator();
+        if (!_blocking.MoveNext()) _blocking = null;
+    }
+
+    /// <summary>The rest of 0x0214EF7C, which waits inside: on a plain entry FUN_0214FD84, the WFC checks
+    /// (message 0x25 when func_0x02199E58 fails; FUN_021516F0(win, 0x44) when 0x0219BA50 created the
+    /// user data), 0x0219BACC, FUN_0214FDA4; then the focus.</summary>
+    private IEnumerable<int> StartUpTail()
+    {
         if (_param == 0)
         {
+            _locked = true;                                                     // FUN_0214FD84
             var comm = _menu.Comm;
-            if (!comm.InitWiFi()) ShowMessage(0x25, null);                     // func_0x02199e58 = 0
+            if (!comm.InitWiFi())                                               // func_0x02199e58 = 0
+            {
+                _window.Show(0x25);                                             // func_0x021BAC28
+                while (!_window.Closed) yield return 0;                         // func_0x021BAD2C
+            }
             var save = _game.Globals.Save.Image.Data;
-            if (comm.EnsureUserData(save)) ShowMessage(0x44, null);            // 0x0219BA50 → FUN_021516F0(win, 0x44)
+            if (comm.EnsureUserData(save))                                      // 0x0219BA50
+                foreach (var f in SaveWithMessage(0x44)) yield return f;
             comm.ExportUserData(save);                                          // 0x0219BACC
+            _locked = false;                                                    // FUN_0214FDA4
         }
-        // FUN_0214FDA4 enables the widgets; then the focus
-        if (_mode == 1) SetFocus(_focusLeft, byUser: false);
+        if (_mode == 1) SetFocus(_focusLeft);
         else
         {
-            SetFocus(_mode == 3 ? 4 : 5, byUser: false);
-            SetFocus(_focusItem, byUser: false);
+            SetFocus(_mode == 3 ? 4 : 5);
+            SetFocus(_focusItem);
         }
         _startInPanel = false;
         _initial = false;
     }
 
+    /// <summary>FUN_021516F0(win, id): show the message (FUN_021BAC28, FUN_021BAD88(win, 1)), wait 0x14
+    /// frames, RecordSave, wait 10 frames, ask the window to close (FUN_021BACE0) and wait for it.
+    /// RecordSave is not translated, so its failure path (message 0x11, 0x14 frames, FUN_0206DD40) is not
+    /// taken; FUN_0206DCDC(0/1) around it is not ported.</summary>
+    private IEnumerable<int> SaveWithMessage(int id)
+    {
+        _window.Show(id);
+        for (int i = 0; i < 0x14; i++) yield return 0;                          // FUN_021517C4(0x14)
+        _game.Platform.Log("CommuMenuTop: RecordSave is not translated");
+        for (int i = 0; i < 10; i++) yield return 0;                            // FUN_021517C4(10)
+        RequestClose(_window);                                                  // FUN_021BACE0
+        while (!_window.Closed) yield return 0;
+    }
+
+    /// <summary>FUN_021BACE0: window +0xA6 = 1.</summary>
+    private static void RequestClose(Ov05.Ov05MessageWindow window) => window.RequestClose();
+
+    /// <summary>One frame of engine input for the page's widgets (see the class summary).</summary>
     private void HandleInput(InputState input)
     {
-        var trg = input.Trigger;
+        var trg = (uint)input.Trigger;
+        var trgOrRepeat = trg | _pad.Repeat;                                    // 0x80000002 bits
         if (input.TouchTrigger)
         {
+            // 0x021B67F0 -> 0x021B6FE4 on the touch-down frame (0x10000) for the widget under the stylus
             var hit = _stage.HitTest(input.TouchX, input.TouchY);
-            if (hit == _back) { Back(); return; }
+            if (hit == _back) { Back(); return; }                               // +0xAA = 1: pressed at once
             int id = _byId.FirstOrDefault(kv => kv.Value == hit).Key;
-            if (id != 0 && (id < 8 || PanelOf(id) == CurrentPanel()))
+            if (id != 0)
             {
-                if (id != _focus) SetFocus(id, byUser: true);
-                Decide(id);
+                if (id == _focus) Decide(id);                                   // focused (+0x90 bits 1, 2): press
+                else SetFocus(id);                                              // otherwise focus only
                 return;
             }
         }
+        // the back button's shortcut 0x20 on 0x80000002 (0x021B6470)
+        if ((trgOrRepeat & (uint)PadButtons.B) != 0) { Back(); return; }
         if (_focus == 0) return;
-        if ((trg & PadButtons.Up) != 0) { SetFocus(Link(_focus, up: true), byUser: true); return; }
-        if ((trg & PadButtons.Down) != 0) { SetFocus(Link(_focus, up: false), byUser: true); return; }
-        if ((trg & PadButtons.A) != 0) { Decide(_focus); return; }
-        if ((trg & PadButtons.B) != 0)
+        // FUN_021B74BC on the focused widget, 0x80000002: links, then the +0xEC callback
+        if ((trgOrRepeat & (uint)PadButtons.Up) != 0) { SetFocus(Link(_focus, up: true)); return; }
+        if ((trgOrRepeat & (uint)PadButtons.Down) != 0) { SetFocus(Link(_focus, up: false)); return; }
+        if ((trgOrRepeat & (uint)PadButtons.Right) != 0 && _focus is 4 or 5)
         {
-            // in a panel the cancel goes back to its left item (0x021503B0 / 0x021503C0: +0x4C / +0x50);
-            // on the left column B is the back button's key (0x20)
-            if (_focus >= 8) SetFocus(_focus <= 12 ? 4 : 5, byUser: true);
-            else Back();
+            SetFocus(_retained[_focus - 4]);                                    // 0x02150344
+            return;
         }
+        if ((trgOrRepeat & (uint)PadButtons.Left) != 0 && _focus >= 8)
+        {
+            SetFocus(_focus <= 12 ? 4 : 5);                                     // 0x021503B0 (+0x4C) / 0x021503C0 (+0x50)
+            return;
+        }
+        // 0x80000000: the decide mask 0x10 (A) presses the focused widget
+        if ((trg & (uint)PadButtons.A) != 0) Decide(_focus);
     }
 
     /// <summary>The up/down links: left items from table 0x02169564, panel items cyclic
@@ -362,10 +440,10 @@ public sealed class CommuMenuTopPage : ISceneTask
     }
 
     private static int PanelOf(int id) => id is >= 8 and <= 12 ? 3 : id is >= 13 and <= 15 ? 4 : -1;
-    private int CurrentPanel() => _focusLeft == 4 ? 3 : _focusLeft == 5 ? 4 : -1;
 
-    /// <summary>The focus moves to <paramref name="id"/>; its focus-in callback 0x0214FA3C runs.</summary>
-    private void SetFocus(int id, bool byUser)
+    /// <summary>The focus moves to <paramref name="id"/>; its focus-in callback 0x0214FA3C runs (SE 0x78/3
+    /// when the widget has +0x90 bits 1 and 2 and +0xAD, the start-up flag, is clear).</summary>
+    private void SetFocus(int id)
     {
         _focus = id;
         if (id is >= 4 and <= 6)
@@ -383,9 +461,13 @@ public sealed class CommuMenuTopPage : ISceneTask
             _arrow.SetPixelPosition(it.ArrowX, it.ArrowY);
             SwitchPanel(oldPanel, newPanel);
         }
-        else _focusItem = id;
+        else
+        {
+            _focusItem = id;                                                    // +0x98
+            _retained[PanelOf(id) - 3] = id;
+        }
         Info(id);
-        if (byUser && !_initial) _game.Platform.Sound.PlayEffect(0x78, 3);
+        if (!_initial) _game.Platform.Sound.PlayEffect(0x78, 3);
     }
 
     /// <summary>The panel switch in 0x0214FA3C with its state bytes +0xA4 (panel to close), +0xA5 (panel
@@ -483,7 +565,8 @@ public sealed class CommuMenuTopPage : ISceneTask
     }
 
     /// <summary>FUN_0214F784: the CommonInfo text for the focused item (tables 0x02168A20 / 0x02168A3C;
-    /// id 12 while locked uses message 4). STAND-IN: only the item is remembered.</summary>
+    /// id 12 while locked uses message 4) → CommonInfo func_0x021BD730. Not translated (CommonInfo is not
+    /// ported here): only the item is remembered.</summary>
     private void Info(int id) => InfoItem = id;
 
     /// <summary>Decide on a focused widget: the left items' collision handler 0x0214FD04 and focus target
@@ -493,9 +576,9 @@ public sealed class CommuMenuTopPage : ISceneTask
         switch (id)
         {
             case 4 or 5:
-                // FUN_0214FD04: focus into the panel; 0x02150344 gives its last focused item (inferred:
-                // the first item when there is none yet)
-                SetFocus(_focusItem is >= 8 && PanelOf(_focusItem) == CurrentPanel() ? _focusItem : id == 4 ? 8 : 13, byUser: true);
+                // FUN_0214FD04: focus the right container +0x30 and the panel (+0x34 / +0x38); the panel's
+                // focused child (0x021B7ED0) is its item with +0x90 bit 0
+                SetFocus(_retained[id - 4]);
                 break;
             case 6:
                 _game.Platform.Sound.PlayEffect(0x78, 0);
@@ -520,9 +603,8 @@ public sealed class CommuMenuTopPage : ISceneTask
                 break;
             case 15:                                                                           // 0x021501F8
                 _game.Platform.Sound.PlayEffect(0x78, 0);
-                // FUN_021516F0(win, 0x10): CommonWindow message 0x10 while RecordSave runs (not translated)
-                _game.Platform.Log("CommuMenuTop: RecordSave before the WFC settings is not translated");
-                ShowMessage(0x10, () => { _menu.EndWith(0xD); Leave(); }, frames: 30);
+                _locked = true;                                                 // FUN_0214FD84
+                RunBlocking(SaveThenEnd());
                 break;
         }
     }
@@ -530,9 +612,33 @@ public sealed class CommuMenuTopPage : ISceneTask
     private bool NoDeck()
     {
         if (_hasDeck) return false;
-        _game.Platform.Sound.PlayEffect(0x78, 2);                               // FUN_0214F814 → 0x0214EF08
-        ShowMessage(0x50, null);
+        _game.Platform.Sound.PlayEffect(0x78, 2);
+        _locked = true;                                                         // FUN_0214F814: FUN_0214FD84
+        RunBlocking(MessageThenUnlock(0x50));                                   // task 0x0214EF08
         return true;
+    }
+
+    /// <summary>0x021501F8 after its SE: FUN_021516F0(win, 0x10), FUN_0214DD6C(menu, 0xD), FUN_0214F7DC.</summary>
+    private IEnumerable<int> SaveThenEnd()
+    {
+        foreach (var f in SaveWithMessage(0x10)) yield return f;
+        _menu.EndWith(0xD);
+        Leave();
+    }
+
+    /// <summary>Show a message, wait until it has closed (func_0x021BAC28 … func_0x021BAD2C), then
+    /// FUN_0214FDA4 (widgets unlocked).</summary>
+    private IEnumerable<int> MessageThenUnlock(int id)
+    {
+        _window.Show(id);
+        while (!_window.Closed) yield return 0;
+        _locked = false;
+    }
+
+    private void RunBlocking(IEnumerable<int> task)
+    {
+        _blocking = task.GetEnumerator();
+        if (!_blocking.MoveNext()) _blocking = null;
     }
 
     private void ToPage(int id, int page, bool needsDeck, bool clearBattle)
@@ -567,15 +673,17 @@ public sealed class CommuMenuTopPage : ISceneTask
     {
         if (NoDeck()) return;
         _game.Platform.Sound.PlayEffect(0x78, 0);
+        _locked = true;                                                         // +0xA8 = 0, FUN_0214FD84
         var comm = _menu.Comm;
-        if (!comm.InitWiFi()) { ShowMessage(0x25, null); return; }             // settings erased
+        if (!comm.InitWiFi()) { RunBlocking(MessageThenUnlock(0x25)); return; } // settings erased
         switch (comm.ConnectWfc())
         {
             case WfcConnectResult.Error:
                 Leave();                                                        // the switch then opens page 0x18
                 break;
             case WfcConnectResult.Cancelled:
-                break;                                                          // back to the menu
+                _locked = false;                                                // FUN_0214FDA4, back to the menu
+                break;
             case WfcConnectResult.Connected:
                 comm.ExportUserData(_game.Globals.Save.Image.Data);
                 _menu.Arg14 = 13 - 7;
@@ -603,17 +711,6 @@ public sealed class CommuMenuTopPage : ISceneTask
         _leaveWait = 4;
     }
 
-    /// <summary>STAND-IN for CommonWindow (ov12 0x021BA49C, bin/commwin.bin) message <paramref name="id"/>:
-    /// FUN_021BAC28 opens it, the task waits for FUN_021BAD2C (closed). Closes on A/B/touch (inferred), or
-    /// after <paramref name="frames"/> when given.</summary>
-    private void ShowMessage(int id, Action? then, int frames = 0)
-    {
-        _message = id;
-        _messageFrames = frames;
-        _afterMessage = then;
-        _phase = Phase.Message;
-    }
-
     private void Draw()
     {
         var p = _game.Platform;
@@ -627,27 +724,15 @@ public sealed class CommuMenuTopPage : ISceneTask
         _topRight.ScrollY = -(_right.Y >> 12);
         _topRight.Backdrop = 0;
         DrawLayer(bottom, _topRight);
-        // the focus decoration over the focused widget
-        if (_inputOn && _focus != 0 && _byId.TryGetValue(_focus, out var f) && f.WorldVisible)
-        {
-            int shape = _focus <= 6 ? LeftItems[_focus - 4].Shape : 3;
-            if (CursorMotions[shape] != 0 && _cursor.MotionId != CursorMotions[shape]) _cursor.SetMotion(CursorMotions[shape]);
-            (_cursor.X, _cursor.Y) = f.WorldPosition;
-            _cursor.Visible = CursorMotions[shape] != 0;
-        }
-        else _cursor.Visible = false;
+        // the focus decoration 0x0214F970 is not drawn: the rectangle that places it is not found
+        _cursor.Visible = false;
         _stage.Draw(bottom);
 
         var top = p.TopScreen;
         top.Clear(0xFF000000);
         _infoBg.Draw(top);
         top.DrawText(8, 8, $"CommonInfo item {InfoItem} (stand-in)", 0xFF9AA4B2);
-        if (_message >= 0)
-        {
-            for (int y = 140; y < 184; y++) bottom.Pixels.Slice(y * IScreen.Width + 8, 240).Fill(0xFF202838);
-            bottom.DrawText(16, 150, $"CommonWindow message 0x{_message:X2}");
-            bottom.DrawText(16, 166, "(stand-in)", 0xFF9AA4B2);
-        }
+        _window.Draw(bottom);                                                   // main engine = bottom here
     }
 
     /// <summary>A wrapping BG layer whose colour 0 is transparent (Backdrop 0 marks it).</summary>
@@ -657,5 +742,37 @@ public sealed class CommuMenuTopPage : ISceneTask
         bg.Draw(screen);
         var px = screen.Pixels;
         for (int i = 0; i < px.Length; i++) if (px[i] == 0) px[i] = under[i];
+    }
+}
+
+/// <summary>The pad object's trigger and repeat bits (FUN_02028F98; ctor 0x02028B90: +0x10 = 0xF frames
+/// before the first repeat, +0x14 = 4 frames between repeats). A bit held for n frames (n counts the
+/// trigger frame as 1) repeats when n first exceeds 0xF, then whenever (n − 0xF) is a multiple of 4;
+/// releasing it resets its counter and its repeating state.</summary>
+public sealed class PadRepeat
+{
+    private const int Delay = 0xF, Interval = 4;
+    private readonly int[] _count = new int[16];
+    private uint _repeating;                                     // +0x2C
+
+    /// <summary>+0x28: the bits that repeat this frame.</summary>
+    public uint Repeat { get; private set; }
+
+    public void Update(InputState input)
+    {
+        uint held = (uint)input.Held;
+        Repeat = 0;
+        _repeating &= held;
+        for (int i = 0; i < 16; i++)
+        {
+            uint bit = 1u << i;
+            if ((held & bit) == 0) { _count[i] = 0; continue; }
+            _count[i]++;
+            if ((_repeating & bit) == 0)
+            {
+                if (_count[i] > Delay) { _repeating |= bit; Repeat |= bit; }
+            }
+            else if ((_count[i] - Delay) % Interval == 0) Repeat |= bit;
+        }
     }
 }

@@ -11,15 +11,24 @@ namespace Jus.Game.Scenes.Ov01;
 /// CONFIRM: 0x0214D3D4 copies the selected mission into StageWork and selects exit 0/1 based on
 /// mission flag +0x0C bit 3; CANCEL: 0x0214D3A4 selects exit 2. Both call 0x0214D318
 /// (fade out at speed 1), then 0x0214D1E0 writes the exit code and frees the scene.
-/// 0x0214D594/0x0214D6CC switch to the clear-list screen; 0x0214D50C/0x0214D61C
-/// return. 0x0214D184 handles the initial fade-in.
-/// 
-/// STAND-IN: widget records at ov01 0x0216BA7C/0x0216BACC are overlay static data (not
-/// available as runtime assets); their original positions, sprites, event bindings and the
-/// clear-list image/background are not copied into source. The native font renders a plainly
-/// labelled information panel with pad A/B/X controls pending a data-backed widget loader.
-/// X for the two-page control is inferred, not a claimed original button binding.
-/// MissionData's 0xA4-byte records are loaded from Data at runtime, never hardcoded.
+/// 0x0214D184 handles the initial fade-in (then shows the clear list +0x1C and enables the first page).
+///
+/// Buttons (ALWidgetImp::Create 0x0214D77C with the records at ov01 0x0216BA7C, 3 × 0x28 bytes:
+/// +0 motion, +4 pressed motion, +8 bank, +0x18 touch box, +0x20 callback, +0x24 shortcut key added with
+/// FUN_021B77A8 to the widget's key list +0xC0):
+/// - first page (group +0x24): B (0x20) → 0x0214D3A4 cancel; A (0x10) → 0x0214D3D4 confirm;
+///   Start (0x8000) → 0x0214D50C: fade 3, SE 0x78/0, then 0x0214D61C: other page (screens swapped
+///   FUN_02043264(1), 0x021C35FC on +0x20, group +0x24 hidden, +0x28 shown), fade 2;
+/// - other page (group +0x28, record 0x0216BACC again with its callback replaced): Start → 0x0214D594:
+///   fade 3, SE 0x78/0, then 0x0214D6CC: first page back (FUN_02043264(0), 0x021C3564), fade 2.
+/// - When mission +0xC bit 3 is set the first page's Start button is disabled and hidden (0x0214CD20).
+///
+/// Music: table ov01 0x02169CE0 indexed by the mission's galaxy (JGalaxyTables.StageInfoMusic), played with
+/// FUN_020734E0 / FUN_0207361C.
+///
+/// Not translated (unknown here): the widget and page art (common/button.aar sprites, JGalaxyClearList
+/// pictures, the ov12 object 0x021C2B58 created from MissionData +0x75 that the other page shows), touch.
+/// Both pages are drawn as plain text. MissionData's 0xA4-byte records are loaded from Data at runtime.
 /// </summary>
 public sealed class JGalaxyStageInfoScene : ISceneTask
 {
@@ -57,9 +66,8 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
         _battleRecord = source.AsSpan(4 + index * 0xA4, 0xA4).ToArray();
         _font = AlftFont.Load(game.Platform.Assets, "font/jskfont.aft");
 
-        // The original music table is at 0x02169CE0. Its relation to the galaxy music table
-        // is not yet proven; use the already-translated galaxy track as an INFERRED stand-in.
-        game.PlayMusic(Scenes.Ov02.JGalaxyRules.GalaxyMusic[_galaxyId], 0);
+        int music = Scenes.Ov02.JGalaxyTables.Load(game.Platform.Assets).StageInfoMusic[_galaxyId];   // 0x02169CE0
+        game.PlayMusic(music, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);                 // FUN_02073EBC(2,1)
         game.Platform.Log("JGalaxyStageInfo: mission details and transitions translated; native widget/clear-list art requires overlay data");
     }
@@ -69,7 +77,11 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
     public int StageId => _stageId;
     public int PlanetId => _planetId;
     public int GalaxyId => _galaxyId;
+    /// <summary>True on the second page (group +0x28, reached with Start from the first page). Kept under its
+    /// old name; the first page is the one that shows the clear list (0x0214D184).</summary>
     public bool ClearListPage => _clearListPage;
+    /// <summary>Mission +0xC bit 3: the first page's Start button is disabled and hidden (0x0214CD20).</summary>
+    public bool PageButtonHidden => (_missionRecord[0x0C] & 8) != 0;
     public int MissionDataKind => _sourceKind;
 
     public void Update()
@@ -105,26 +117,24 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
 
     private void HandleInput()
     {
-        // Stand-in bindings until the actual ALWidget records and collision shapes
-        // (0x0216BA7C/0x0216BACC) are available from a native data file.
+        // shortcut keys of the button records 0x0216BA7C (+0x24)
         var trigger = _game.Platform.Input.Trigger;
         if (_clearListPage)
         {
-            if (trigger.HasFlag(PadButtons.B) || trigger.HasFlag(PadButtons.X))
-                ChangePage();                                         // 0x0214D50C
+            if (trigger.HasFlag(PadButtons.Start)) ChangePage();      // 0x0214D594
         }
         else
         {
-            if (trigger.HasFlag(PadButtons.A)) Confirm();               // 0x0214D3D4
-            else if (trigger.HasFlag(PadButtons.B)) Cancel();           // 0x0214D3A4
-            else if (trigger.HasFlag(PadButtons.X)) ChangePage();      // 0x0214D594
+            if (trigger.HasFlag(PadButtons.B)) Cancel();                // 0x0214D3A4 (key 0x20)
+            else if (trigger.HasFlag(PadButtons.A)) Confirm();          // 0x0214D3D4 (key 0x10)
+            else if (trigger.HasFlag(PadButtons.Start) && !PageButtonHidden) ChangePage();   // 0x0214D50C (key 0x8000)
         }
     }
 
     private void ChangePage()
     {
-        _game.Platform.Sound.PlayEffect(0x78, 0);                      // 0x0214D594 / D50C
-        _game.Fade.Start(FadeKind.ToBlack, 1);
+        _game.Fade.Start(FadeKind.ToBlack, 1);                         // 0x0214D50C / 0x0214D594
+        _game.Platform.Sound.PlayEffect(0x78, 0);
         _phase = Phase.FadeToOtherPage;
     }
 
@@ -202,10 +212,10 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
         var p = _game.Platform;
         p.TopScreen.Clear(0xFF000000);
         p.BottomScreen.Clear(0xFF000000);
-        if (_clearListPage)
+        if (!_clearListPage)
         {
-            // The original JGalaxyClearList_Create is 0x0214E6E8, using the mission's
-            // up-to-six subgoals at +0x0B/+0x10 and save +0x3DCC bit flags.
+            // first page: JGalaxyClearList_Create 0x0214E6E8 (art not translated), the mission's
+            // objectives at +0x0B/+0x10 and the save +0x3DCC bits
             var panel = new TextCanvas(_font, 248, 160);
             panel.Print(_data.Stages[_stageId].Name);
             panel.NewLine();
@@ -216,19 +226,16 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
                 panel.Print($"{i + 1}: {(((_game.Globals.Save.Image.Data[0x3DCC + _missionId] >> i) & 1) != 0 ? "Clear" : "--")}");
             }
             panel.Draw(p.BottomScreen, 8, 8);
-            Label(p.BottomScreen, 164, "B/X: Return");
+            var head = new TextCanvas(_font, 248, 128);
+            head.Print(_data.Planets[_planetId].Name);
+            head.NewLine();
+            head.Print($"Mission {_missionId + 1}");
+            head.Draw(p.TopScreen, 8, 8);
         }
         else
         {
-            var panel = new TextCanvas(_font, 248, 128);
-            panel.Print(_data.Planets[_planetId].Name);
-            panel.NewLine();
-            panel.Print(_data.Stages[_stageId].Name);
-            panel.NewLine();
-            panel.Print($"Mission {_missionId + 1}");
-            panel.Draw(p.TopScreen, 8, 8);
-            Label(p.BottomScreen, 12, "Stage information");
-            Label(p.BottomScreen, 145, "A: Start  B: Back  X: Details");
+            // second page: the ov12 object 0x021C2B58 (not translated)
+            Label(p.TopScreen, 8, _data.Stages[_stageId].Name);
         }
     }
 

@@ -18,13 +18,26 @@ namespace Jus.Game.Scenes.Ov01;
 /// (fade out); back at 0x0215A274 returns 1. Cleanup 0x02159FD0 writes exit
 /// from work +0x311. Music is 0x02158A00.
 ///
-/// STAND-IN: sprite/background widgets from 0x0215754C, their original pads/touch
-/// hit boxes, deck thumbnail from ComicDeckDisp and confirmation dialogs are not
-/// reconstructed. Input bindings for tab/cursor navigation are inferred. Native
-/// validation 0x0207879C/0x02078814 requires the unported ComicDeck object graph;
-/// the interim guard rejects completely empty (all 0xFFFF) slots, but cannot
-/// certify a legal competitive deck. X requests existing edit flow (exit 3);
-/// no save is modified. Names and deck records are read from save/archives at runtime.
+/// Input (0x0215754C; buttons from the records ov01 0x0216C5B0, 7 × 0x28: +0 x, +4 y, +8 motion, +0x18
+/// callback, +0x1C shortcut key added with FUN_021B77A8 in 0x02158DC8):
+/// - B (key 0x20) → 0x0215A274: +0x311 = 1, SE 0x78/1, fade out;
+/// - Start (key 0x8000) → 0x0215A298: when the list index is below the tab's count (FUN_0215716C),
+///   0x020AFEB0 = the tab, 0x020AFEB4 = FUN_02157268(index), +0x311 = 4; otherwise +0x311 = 2; SE 0x78/0,
+///   fade out;
+/// - A on the list → 0x0215C7F4 (event 4): nothing on an empty list (index −1); else the validity check
+///   0x0215A664, then 0x020AFEB0 = FUN_0215728C (tab 0 → 0, tab 1 → the builtin's type, tab 2 → 2),
+///   0x020AFEB4 = FUN_02157268 (the deck index), +0x311 = 0, SE 0x78/0, fade out;
+/// - L / R: the tab widgets get key 0x100 (previous tab) / 0x200 (next tab, cyclic over 3) in 0x021594EC;
+///   their callbacks 0x0215A3B4/0x0215A418/0x0215A47C switch +0x304, put the list on entry 0 and play
+///   SE 0x78/3; a press for the current tab does nothing;
+/// - Up / Down on the list (+0x140 = 1: wraps; ov12 0x021AE8DC) with the global key SE 0x30078 (0x78/3).
+///
+/// Not translated (unknown here): the graphics (widgets of 0x0215754C, ComicDeckDisp thumbnails), touch, the
+/// Y buttons (key 0x80: 0x0215A30C / 0x0215A354 toggle views), the tab-visibility rule of 0x021594EC
+/// (FUN_02158C08: a hidden target tab passes the key on to the third tab), the initial tab from 0x020AFEB0
+/// (0x0215C4D0 / 0x0215C528), and the deck validity check 0x0215A664 (ComicDeck 0x0207879C / 0x02078814 and
+/// its messages 0xD/0xE/0xF): decks are accepted unchecked. The handler 0x0215BD4C (exit 3) is never
+/// registered by a translated path, so exit 3 is not reachable here. No save is modified.
 /// </summary>
 public sealed class DeckSelectScene : ISceneTask
 {
@@ -98,7 +111,7 @@ public sealed class DeckSelectScene : ISceneTask
         // Modes ≥ 0xD start no music (the switch is guarded by mode < 0xD).
         if (_mode < 0xD) game.PlayMusic(_mode switch { 7 => 4, 8 => 5, _ => 0x2F }, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);
-        game.Platform.Log("DeckSelect: save and built-in records decoded; native ComicDeck display/validation and overlay widget data are stand-ins");
+        game.Platform.Log("DeckSelect: graphics, Y views and the ComicDeck validity check 0x0215A664 are not translated (decks are accepted unchecked)");
     }
 
     private static void AddDeck(int kind, int index, byte[] record, List<DeckEntry> dest)
@@ -149,49 +162,59 @@ public sealed class DeckSelectScene : ISceneTask
             Leave(1);
             return;
         }
-        if (t.HasFlag(PadButtons.L)) ChangeTab(-1);
-        else if (t.HasFlag(PadButtons.R)) ChangeTab(1);
-        else if (t.HasFlag(PadButtons.Left)) ChangeTab(-1);
-        else if (t.HasFlag(PadButtons.Right)) ChangeTab(1);
+        if (t.HasFlag(PadButtons.Start))
+        {
+            StartButton();                                            // 0x0215A298 (key 0x8000)
+            return;
+        }
+        if (t.HasFlag(PadButtons.L)) ChangeTab(-1);                   // key 0x100 (0x021594EC)
+        else if (t.HasFlag(PadButtons.R)) ChangeTab(1);               // key 0x200
         else if (t.HasFlag(PadButtons.Up) && _pages[_tab].Count > 0)
+        {
+            _game.Platform.Sound.PlayEffect(0x78, 3);                 // 0x021AE8DC → global key SE 0x30078
             _cursor = (_cursor + _pages[_tab].Count - 1) % _pages[_tab].Count;
+        }
         else if (t.HasFlag(PadButtons.Down) && _pages[_tab].Count > 0)
+        {
+            _game.Platform.Sound.PlayEffect(0x78, 3);
             _cursor = (_cursor + 1) % _pages[_tab].Count;
+        }
 
         if (t.HasFlag(PadButtons.A)) Select(0);                       // 0x0215C7F4
-        else if (t.HasFlag(PadButtons.X) && _mode != 6) Select(3);     // 0x0215BD4C; inferred pad X
     }
 
+    /// <summary>0x0215A3B4 / 0x0215A418 / 0x0215A47C for the tab bound to L (previous) or R (next).</summary>
     private void ChangeTab(int delta)
     {
-        _tab = (_tab + delta + _pages.Length) % _pages.Length;
+        int target = (_tab + delta + _pages.Length) % _pages.Length;
+        if (target == _tab) return;
+        _tab = target;
         _cursor = 0;
         _warning = null;
         _game.Platform.Sound.PlayEffect(0x78, 3);                   // 0x0215A3B4/418/47C
     }
 
+    /// <summary>0x0215C7F4 (A on the list). The validity check 0x0215A664 is not translated.</summary>
     private void Select(int exit)
     {
-        if (_pages[_tab].Count == 0)
-        {
-            _warning = "No decks in this category.";
-            _game.Platform.Sound.PlayEffect(0x78, 2);
-            return;
-        }
+        if (_pages[_tab].Count == 0) return;                          // index −1: nothing
         var deck = _pages[_tab][_cursor];
-        // In the native flow 0x0215A664 checks ComicDeck::Validate via 0x0207879C
-        // and 0x02078814. This weaker guard is intentionally labelled a stand-in.
-        bool hasPiece = Enumerable.Range(0, 16).Any(i =>
-            BinaryPrimitives.ReadUInt16LittleEndian(deck.Record.AsSpan(i * 4)) != 0xFFFF);
-        if (!hasPiece)
-        {
-            _warning = "Deck is empty (full validity check not ported).";
-            _game.Platform.Sound.PlayEffect(0x78, 2);
-            return;
-        }
+        _game.Globals.Battle.Raw[0x20] = (byte)deck.Kind;             // DAT_020AFEB0 = FUN_0215728C
+        _game.Globals.Battle.Raw[0x24] = (byte)deck.Index;            // DAT_020AFEB4 = FUN_02157268
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+        Leave(exit);
+    }
 
-        _game.Globals.Battle.Raw[0x20] = (byte)deck.Kind;             // DAT_020AFEB0
-        _game.Globals.Battle.Raw[0x24] = (byte)deck.Index;            // DAT_020AFEB4
+    /// <summary>0x0215A298 (Start).</summary>
+    private void StartButton()
+    {
+        int exit = 2;
+        if (_cursor < _pages[_tab].Count)                             // FUN_0215716C
+        {
+            _game.Globals.Battle.Raw[0x20] = (byte)_tab;              // 0x020AFEB0 = +0x304
+            _game.Globals.Battle.Raw[0x24] = (byte)_pages[_tab][_cursor].Index;   // FUN_02157268
+            exit = 4;
+        }
         _game.Platform.Sound.PlayEffect(0x78, 0);
         Leave(exit);
     }
@@ -235,7 +258,7 @@ public sealed class DeckSelectScene : ISceneTask
         }
         list.Draw(bottom, 8, 4);
         var controls = new TextCanvas(_font, 248, 24);
-        controls.Print(_warning ?? "A: Select  B: Back  L/R: Tab");
+        controls.Print(_warning ?? "A  B  L/R  Start");
         controls.Draw(bottom, 8, 164);
     }
 }

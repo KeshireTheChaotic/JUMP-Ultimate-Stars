@@ -14,7 +14,8 @@ namespace Jus.Game.Scenes.Ov07;
 /// Every page is a task; when it has ended, the switch waits 4 frames, resets both displays (blend off,
 /// brightness −16, backdrop black, FUN_02043264(0), the BG layers' +0x958 flags), waits 2 more frames,
 /// opens page 0x18 instead if a WFC error is pending (0x021A3264), and creates the next page. Pages
-/// that are not translated (all of them except CommuMenuTop) are <see cref="CommuStubPage"/>s.
+/// that are not translated (all of them except CommuMenuTop and CommuMenuWiFiError) are
+/// <see cref="CommuStubPage"/> debug panels.
 /// </summary>
 public sealed class CommuMenuScene : ISceneTask
 {
@@ -106,12 +107,14 @@ public sealed class CommuMenuScene : ISceneTask
         }
         if (_wait > 0)
         {
-            // the display reset between pages (blend 0x3F off, brightness −16 on both displays)
-            foreach (var s in new[] { _game.Platform.TopScreen, _game.Platform.BottomScreen })
-            {
-                s.Brightness = -16;
-                s.Clear(0xFF000000);
-            }
+            // after FUN_0214DDC0(4): the display reset between pages (FUN_0214DDF0 blend 0x3F off,
+            // FUN_0214DE1C brightness −16 on both displays, FUN_0214DE30 backdrop black), then FUN_0214DDC0(2)
+            if (_wait <= 2)
+                foreach (var s in new[] { _game.Platform.TopScreen, _game.Platform.BottomScreen })
+                {
+                    s.Brightness = -16;
+                    s.Clear(0xFF000000);
+                }
             _wait--;
             if (_wait > 0) return;
         }
@@ -149,7 +152,7 @@ public sealed class CommuMenuScene : ISceneTask
         19 => Stub(page, "Wi-Fi page (arg +0x18)", 0x02153644),
         20 => Stub(page, "Wi-Fi page", 0x0215197C),
         22 => Stub(page, "CommuMenuFrndCode_Add", 0x02152F5C),
-        PageWiFiError => Stub(page, "CommuMenuWiFiError_Add", 0x02164EE8),
+        PageWiFiError => new CommuWiFiErrorPage(_game, this),                 // CommuMenuWiFiError_Add 0x02164EE8
         _ => null,
     };
 

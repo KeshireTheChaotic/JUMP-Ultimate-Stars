@@ -10,7 +10,7 @@ namespace Jus.Host;
 /// PlayEffect(id, arg) = NNS_SndArcPlayerStartSeqArc(id, arg) (FUN_0207342c → FUN_0205daac);
 /// PlayMusic(id) = NNS_SndArcPlayerStartSeq(id) (FUN_0207361c → FUN_0205db34).
 /// </summary>
-internal sealed partial class HostSound : ISound, IDisposable
+internal sealed partial class HostSound : ISound, IDisposable, Jus.Game.Engine.IMovieStreamVolume
 {
     private const int Buffers = 4, FramesPerBuffer = 1024;
     private readonly SoundEngine _engine;
@@ -68,6 +68,7 @@ internal sealed partial class HostSound : ISound, IDisposable
     }
 
     public void QueueStream(short[] samples, int rate) => _engine.QueueStream(samples, rate);
+    public void SetStreamVolume(int volume) => _engine.StreamVolume = Math.Clamp(volume, 0, 127);
     public void StopStream() => _engine.StopStream();
 
     private void Pump()

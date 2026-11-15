@@ -37,7 +37,8 @@ public sealed class BattleFighterCombat
     public required BattleHitObject Col;        // chara +0x1A8 → +0x10 (its +0x5C is the move object)
     public byte StateId;                        // +0x18 (the state slot's current id)
     public uint Input;                          // +0x6C: input bits from the controller (0x80/0x100 attack buttons,
-                                                //        1/2 up/down?, 4/8 right/left, 0x40 help, 0x1000 guard; meaning of 1/2 inferred)
+                                                //        1 up (0x0215C090: escape upwards with input vy 0xF500), 2 down (FUN_0215E0CC:
+                                                //        0x12 = Down + A), 4 left / 8 right (FUN_0215EFC0, FUN_0215A824), 0x40 help, 0x1000 guard)
     public short Status88, StatusA0;            // +0x88 / +0xA0: status ids
     public uint BlockedAttacks;                 // +0xC0: attacks this character can't use
     public uint CancelMask;                     // +0xC4: attacks the current chain can't cancel into
@@ -58,6 +59,7 @@ public sealed class BattleFighterCombat
     public bool WalkAllowed, WalkNeedsInput;    // +0xF6 / +0xF7
     public ushort Reaction;                     // +0x100: reaction kind (from collision +0x16C)
     public ushort Received106;                  // +0x106
+    public short GuardGauge;                    // +0x102: the guard gauge (BattleCharacter.Counter102; FUN_0215EF48 zeroes it on a guard break)
     public short KnockVx, KnockVy;              // +0x10A / +0x10C: knockback velocity (accel adders 0x0215B6A0…)
     public short DamageGauge;                   // +0x10E: accumulates damage (≥ 600 → heavier reaction), −2 per frame
     public short DownTimer;                     // +0x110: clamp(stun + 0x14, 0x18, 0xB4)
@@ -100,10 +102,16 @@ public interface IBattleFighterHooks
     void Stand(BattleFighterCombat c);
     /// <summary>FUN_0215EFC0(chara, speed, …): walk during an attack.</summary>
     void Walk(BattleFighterCombat c);
-    /// <summary>FUN_02083950(object, right): set the facing.</summary>
-    void SetFacing(BattleFighterCombat c, bool right);
-    /// <summary>FUN_0215A864 / FUN_0215B62C: the facing (1 = right).</summary>
+    /// <summary>FUN_02083950(object, left): set the facing; <paramref name="left"/> is the original's argument (node
+    /// +0x48, 1 = facing left / flipped: FUN_0215EFC0 passes 1 when Right is not held and moves with −speed).</summary>
+    void SetFacing(BattleFighterCombat c, bool left);
+    /// <summary>FUN_0215A864 / FUN_0215B62C: node +0x48, the facing (1 = left, also 1 without a node).</summary>
     int Facing(BattleFighterCombat c);
+    /// <summary>FUN_0215F3C0(CharaData, n): CharaData +0x1C1 = n and the character is shown (1) or hidden (0)
+    /// (FUN_0215F364); while +0x1C1 is 0, <see cref="SetVisible"/> keeps it hidden (FUN_0215F334).</summary>
+    void SetShown(BattleFighterCombat c, bool shown) { }
+    /// <summary>FUN_0207CE7C / FUN_0207CEC8(collision object, bits): set / clear collision object +0x3C bits.</summary>
+    void SetObjectFlags(BattleFighterCombat c, uint bits, bool on) { }
     /// <summary>FUN_0215F334(charaData, visible).</summary>
     void SetVisible(BattleFighterCombat c, bool visible);
     /// <summary>The help type: CharaData +0x174 → +0x8C (attacks ≥ 13 use row attack + (type − 3)·2).</summary>
@@ -156,8 +164,11 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
     /// <summary>FUN_02159990: status 0x1A blocks the normal attacks.</summary>
     private static bool Blocked(BattleFighterCombat c) => c.StatusA0 == 0x1A;
 
-    /// <summary>FUN_0215A824: the stick points forward (right when facing right).</summary>
+    /// <summary>FUN_0215A824: the stick points forward (FUN_0215A864 == 1, facing left → Left (4), else Right (8)).</summary>
     public bool Forward(BattleFighterCombat c) => hooks.Facing(c) == 1 ? (c.Input & 4) != 0 : (c.Input & 8) != 0;
+
+    /// <summary>FUN_0215A880: the stick points backward (facing left → Right (8), else Left (4)).</summary>
+    public bool Backward(BattleFighterCombat c) => hooks.Facing(c) == 1 ? (c.Input & 8) != 0 : (c.Input & 4) != 0;
 
     /// <summary>The selector table 0x02172178: n = 0 FUN_0215A720, 1 FUN_0215A8C0, 2 FUN_0215A8F8.</summary>
     public int Select(BattleFighterCombat c, int n) => n switch { 0 => SelectGround(c), 1 => SelectAir(c), _ => SelectDash(c) };

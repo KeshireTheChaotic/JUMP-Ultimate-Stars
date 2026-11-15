@@ -16,8 +16,9 @@ namespace Jus.Game.Scenes.Ov02;
 ///   0x50005 + 2g (0xE5) at (256, 192); 0x5000C + 2g (0xE3), 0x5000B (0xE2) and 0x50016 + 2g (+1 when g is
 ///   below the reachable count; 0xE4) on the current galaxy; 0x5000A (0xE5) on galaxy 0 and on each reachable
 ///   galaxy.
-/// - Galaxy positions (static initializer 0x0215B498, table 0x0215C11C): (27, 157), (82, 157), (111, 95),
-///   (191, 95), (220, 33).
+/// - Galaxy positions (table 0x0215C11C in .bss, filled by the static initializer 0x0215B498 from its own
+///   immediates — so this is a translation of that code, not ROM data): (27, 157), (82, 157), (111, 95),
+///   (191, 95), (220, 33); the title's hidden x −128 is 0x0215C164 from the same initializer.
 /// Show (0x02151288) and Hide (0x02151474) switch the title and markers when the planet view zooms.
 /// </summary>
 public sealed class JGalaxyMap

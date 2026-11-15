@@ -10,10 +10,10 @@ namespace Jus.Game.Scenes.Ov06;
 /// (FUN_0215FCCC/FCE4/FED8/FC78), FUN_0215B40C's CharaData effect reset, the element pre-handlers 0x02172190
 /// (effects 0x23000C/0x230004/0x230006 every 6/10 frames), the camera quake FUN_021520DC(8, 4, 8) and the
 /// landing effect 0x230001 (passed to <see cref="IBattleFighterHooks.Effect"/>), the held-hit branch's effect,
-/// FUN_0215911C, FUN_0207CE7C/0207CEC8 (collision-parameter flag 0x10000000/0x20000000 on all boxes: the
-/// "no hurt box" switch; modelled as <see cref="BattleFighterCombat.Col"/> +0x40 bit 0x10000000 only through
-/// FUN_0215B4A8). Stand-ins: 0x0215BD18 (the get-up roll after pressing left/right) ends the reaction when the
-/// motion stops; FUN_0215C2E0 (the state-0x15 condition) is a parameter.
+/// FUN_0215911C. FUN_0207CE7C / FUN_0207CEC8 (collision object +0x3C bit 0x10000000) go through
+/// <see cref="IBattleFighterHooks.SetObjectFlags"/> (held hit, end of the get-up roll); the +0x40 bit 0x10000000 of
+/// FUN_0215B4A8 is the invincibility one. FUN_0215C2E0 (the state-0x15 condition, collision +0x78 bit 0x10000000)
+/// is a parameter of <see cref="Check15"/>.
 /// </summary>
 public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByState, uint[] reactionMotions, sbyte[] heavierReaction)
 {
@@ -60,13 +60,20 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         c.Reaction = col.Reaction;
         if ((c.Flags11D & 2) != 0)                                          // hit while held
         {
-            ReleaseHold(c);
+            // (FUN_0206C650 node reset and the +0x11B effect object FUN_0206C7FC are not translated)
+            ReleaseHold(c);                                                  // FUN_0215C050
+            hooks.SetShown(c, false);                                        // FUN_0215F3C0(CharaData, 0)
+            hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);          // FUN_0207CE7C(col, 0x10000000)
             c.Move.Vx = c.Move.Vy = 0;
             c.Move.Flags |= 0x200;                                           // FUN_0215C070(obj, 1)
             hooks.RequestState(c, 0x14, BattleFighterState.HeldHit);
             return true;
         }
-        if ((col.Flags40 & 0x10000) != 0) hooks.PlaySe(0x7A, 0x2C);          // guard hit (+ FUN_0215EF48)
+        if ((col.Flags40 & 0x10000) != 0)                                   // guard broken (FUN_02081D68 / crushed guard hit)
+        {
+            hooks.PlaySe(0x7A, 0x2C);
+            c.GuardGauge = 0;                                                // FUN_0215EF48
+        }
         c.Element11E = 0;                                                    // FUN_0215B40C
         c.Received106 = (ushort)(col.Received150 & 0xFF);
         int dmg = col.Damage;
@@ -82,8 +89,8 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         {
             c.Hits0D7 = c.StateId == 8 ? (byte)(c.Hits0D7 + 1) : (byte)0;
             c.Shake112 = (ushort)((dmg >> 6) & 0xFF);
-            bool right = col.KnockX == 0 || col.Reaction == 8 ? (col.Flags40 & 0x20) != 0 : col.KnockX > 0;
-            hooks.SetFacing(c, right);
+            bool left = col.KnockX == 0 || col.Reaction == 8 ? (col.Flags40 & 0x20) != 0 : col.KnockX > 0;
+            hooks.SetFacing(c, left);                                        // FUN_02083950(obj, left) (0x0215A978)
             int stun = col.Stun + 0x14 + stunByState[c.StateId];
             c.StunTimer = (sbyte)Math.Clamp(stun, 0x10, 0x3C);
             c.DownTimer = (short)Math.Clamp(col.Stun + 0x14, 0x18, 0xB4);       // FUN_0215B520
@@ -304,7 +311,8 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
     }
 
     /// <summary>0x0215BC8C: without left/right, done when the motion ends (40 invincible frames); with left/right,
-    /// face that way and roll (0x0215BD18: STAND-IN, done when the motion ends).</summary>
+    /// FUN_02083950(obj, Right not held) and the roll 0x0215BD18. (The +0x1A4 statistics counter +0x5A is not
+    /// translated.)</summary>
     private bool GettingUp(BattleFighterCombat c)
     {
         if ((c.Input & 0xC) == 0)
@@ -314,8 +322,42 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
             return !playing;
         }
         hooks.SetFacing(c, (c.Input & 8) == 0);
-        c.Reactor = x => !hooks.MotionPlaying(x);
+        c.Reactor = RollStart;
         return false;
+    }
+
+    /// <summary>0x0215BD18: motion 0x16, collision +0x78 bit 0x4000000 (FUN_0215B1E8(obj, 1)), +0x118 = 0xF, then
+    /// 0x0215BD50.</summary>
+    private bool RollStart(BattleFighterCombat c)
+    {
+        hooks.SetMotion(c, 0x16);
+        c.Col.Flags78 |= 0x4000000;
+        c.Counter118 = 0xF;
+        c.Reactor = Roll;
+        return false;
+    }
+
+    /// <summary>0x0215BD50: while +0x118 counts down, input vx = 0xA0 (FUN_0215B62C == 0) or 0xFF60 (facing left);
+    /// at 0 motion 8 and 0x0215BDBC.</summary>
+    private bool Roll(BattleFighterCombat c)
+    {
+        if (c.Counter118 == 0)
+        {
+            hooks.SetMotion(c, 8);
+            c.Reactor = RollEnd;
+            return false;
+        }
+        c.Counter118--;
+        c.Move.InVx = hooks.Facing(c) == 0 ? (short)0xA0 : unchecked((short)0xFF60);
+        return false;
+    }
+
+    /// <summary>0x0215BDBC: when the motion has ended (FUN_0215BC10 false), FUN_0207CEC8(col, 0x10000000) and done.</summary>
+    private bool RollEnd(BattleFighterCombat c)
+    {
+        if (hooks.MotionPlaying(c)) return false;
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, false);
+        return true;
     }
 
     /// <summary>0x0215BB9C → 0x0215BBD0: motion 0x17, done when it ends.</summary>
