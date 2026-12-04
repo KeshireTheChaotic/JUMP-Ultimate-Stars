@@ -6,7 +6,8 @@ namespace Jus.Game.Assets;
 /// (FUN_02076C98: entry = id * 0xC of the loaded table, bounded by the count at +0x18EC).
 /// Fields used by the battle setup: +0 u16 id, +4 u8 series, +6 u8 kind (0 battle, 1 support, 2 help;
 /// copied to the deck entry +0x40 by FUN_02076E38), +7 u8 character id (deck entry +0x41), +8 u8
-/// CharaData type (FUN_0215F3E0 → CharaData_Create's first argument), +0xA cell id of the koma's
+/// CharaData type (FUN_0215F3E0 → CharaData_Create's first argument; the same byte is the koma's size class /
+/// kshape.bin group that ov05 reads, FUN_02076D00 — see <see cref="KomaRecord"/>), +0xA cell id of the koma's
 /// anchor (FUN_02076E38), +0xB size nibbles.</summary>
 public readonly record struct Ov06Koma(int Id, int Series, int Kind, int Character, int CharaType, int SizeNibbles);
 

@@ -11,6 +11,7 @@ public sealed class JusGame
     public JusGame(IPlatform platform, ISceneExternals? externals = null)
     {
         Platform = platform;
+        Engine.AlWidgetState.InputLockAll = false;        // a fresh boot: .bss DAT_021D5160 = 0 (the port keeps it per thread)
         Director = new SceneDirector(Globals, externals ?? new UntranslatedExternals(platform.Log),
             CreateScene, (d, arg) => new AutoSaveTask(this, arg));
         Director.SceneCreated += id => platform.Log(id is { } s
@@ -26,7 +27,7 @@ public sealed class JusGame
             }
         };
         Fade = new Engine.ScreenFade(platform);
-        // the JUS game tables exported from the player's ROM (jus extract → Data/jus/arm9tables.json)
+        // the JUS game tables exported from the player's ROM (jus extract â†’ Data/jus/arm9tables.json)
         Tables = Assets.JusTables.TryLoad(platform.Assets);
         if (Tables is null) platform.Log("JUS tables (jus/arm9tables.json) not found: re-run `jus extract`; scenes that need them use stand-ins");
         else
@@ -46,18 +47,43 @@ public sealed class JusGame
         });
         // overlay 1 (subagent translation, merged 2026-11-10; artwork still stand-in text panels)
         Register(SceneId.JGalaxyStageInfo, d => new Scenes.Ov01.JGalaxyStageInfoScene(this));                // 0x0214CD20
+        Register(SceneId.DeckCheck, d => new Scenes.Ov02.DeckCheckScene(this, d.D.Params[5].Arg));           // jus_Scene05_Create 0x0206EA6C
         Register(SceneId.DeckSelect, d => new Scenes.Ov01.DeckSelectScene(this, d.D.Params[4].Arg & 0xFF));   // jus_Scene04_Create 0x0206E884
+        Register(SceneId.StageSelect, d => (d.D.Params[6].Arg & 0xFF) == 0
+            ? new Scenes.Ov01.VsStageSelectScene(this)
+            : new PlaceholderScene(this, SceneId.StageSelect));
+        Register(SceneId.RuleSelect, d => (d.D.Params[7].Arg & 0xFF) is 2 or 3 or 4 or 5
+            ? new Scenes.Ov01.VsRuleSelectScene(this, d.D.Params[7].Arg & 0xFF)
+            : new PlaceholderScene(this, SceneId.RuleSelect));
+        Register(SceneId.JAMisnResult, d =>
+        {
+            Scenes.Ov01.ArenaMissionRecords.BeforeResult(Globals); // jus_Scene25_Create 0x0206F734
+            return new Scenes.Ov01.JArenaMissionResultScene(this);
+        });
+        Register(SceneId.JAMissionTry, d =>
+        {
+            Globals.Stage.Reset(); // jus_Scene22_Create 0x0206F654
+            return new Scenes.Ov01.JArenaMissionTryScene(this, d.D.Params[22].Arg);
+        });
         Register(SceneId.Result13, d => new Scenes.Ov01.ResultScene(this, d.D.Params[13].Arg & 0xFF));        // jus_Scene13_Create 0x0206EFF0
         Register(SceneId.JGalaxyResult, d => new Scenes.Ov01.JGalaxyResultScene(this));                      // 0x0214DCB0
         Register(SceneId.Result45, d => new Scenes.Ov01.ResultScene(this, 4));                               // jus_Scene45_Create 0x0207037C
         // overlay 5 (subagent translation, merged 2026-11-10; deck rules translated, editing UI a stand-in)
+        Register(SceneId.DeckMakeTutorial, d => new Scenes.Ov05.DeckMakeTutorialScene(this)); // 0x02161184
+        Register(SceneId.Demo, d => new Scenes.Ov02.DemoScene(this, d.D.Params[14].Arg)); // 0x02157220
+        Register(SceneId.Input, d => new Scenes.Ov05.InputScene(this, d.D.Params[8].Arg)); // 0x0215F41C
         Register(SceneId.DeckMake, d =>                                                                      // jus_Scene09_Create 0x0206EC18
         {
             if (d.D.Unk17 == 0) d.G.Session.ResetSlots();                                                    // FUN_0207062c
             return new Scenes.Ov05.DeckMakeScene(this, d.D.Params[9].Arg);
         });
+        Register(SceneId.Database, d => new Scenes.Ov05.DatabaseScene(this,d.D.Params[32].Arg));
+        Register(SceneId.JPower, d => { d.D.Unk17=1; return new Scenes.Ov05.JPowerScene(this,d.D.Params[30].Arg); });
+        Register(SceneId.JPowerKomaList, d => new Scenes.Ov05.JPowerKomaListScene(this,d.D.Params[29].Arg));
         Register(SceneId.KomaBook, d => { d.G.Session.ResetSlots(); return new Scenes.Ov05.KomaBookScene(this); });   // jus_Scene33_Create 0x0206FCA8
         // overlay 3, J Arena (subagent translation, merged 2026-11-10; the menu, job 0, is translated, other jobs are stand-ins).
+        Register(SceneId.VsCall, d => new Scenes.Ov03.VsCallScene(this, d.D.Params[15].Arg)); // 0x0215B7D4
+        Register(SceneId.JARankLst, d => new Scenes.Ov01.JArenaRankingListScene(this, d.D.Params[28].Arg)); // 0x02154154
         Register(SceneId.JArena21, d => new Scenes.Ov03.JArenaScene(this, d.D.Params[21].Arg));            // jus_Scene21_Create 0x0206F3CC
         Register(SceneId.JArena26, d => new Scenes.Ov03.JArenaScene(this, d.D.Params[26].Arg & 0xFF));     // jus_Scene26_Create 0x0206F9B8
         if (Tables is { } jt)
@@ -82,6 +108,7 @@ public sealed class JusGame
         });
         Register(SceneId.CommuMenu38, d => Scenes.Ov07.CommuMenuScene.Create38(this, comm));              // 0x0214DCA8
         Register(SceneId.CommuMenu39, d => Scenes.Ov07.CommuMenuScene.Create39(this, comm));              // 0x0214DCC4
+        Register(SceneId.CommuMenuWiFiError, d => new Scenes.Ov07.WirelessErrorScene(this));      // 0x02165158, NoCommLink
         // overlay 0, Option and Ending (subagent translation, merged 2026-11-10; Option nearly complete, Ending's first two parts stand-ins)
         Register(SceneId.Option, d => new Scenes.Ov00.OptionScene(this));                                  // Option_Add 0x02157138 (direct)
         Register(SceneId.Ending, d => new Scenes.Ov00.EndingScene(this));                                  // Ending_Add 0x0214E860 (direct)
@@ -97,6 +124,9 @@ public sealed class JusGame
     }
 
     public IPlatform Platform { get; }
+
+    // jus_Scene21_Exit 0x0206F3E4, next job 3: local J Arena VS CPU chain.
+    private static bool IsArenaVs(SceneDirector d) => d.D.BattleKind == 3 && d.D.Params[12].Back == (int)SceneId.JArena21;
     /// <summary>The game's random generator (MT19937 FUN_02030F24/02031070 at *(0x020A0DA8)+4), seeded with the OS tick
     /// at boot (FUN_0206DF9C); here from the clock.</summary>
     public Scenes.Ov06.Mt19937 BattleRandom { get; } = new((uint)Environment.TickCount);
@@ -144,6 +174,22 @@ public sealed class JusGame
 
     private bool _resetRequested;
 
+    /// <summary>The ARM9 has stopped in the exception handler (see <see cref="Halt"/>).</summary>
+    public bool Halted { get; private set; }
+
+    /// <summary>A CPU exception on the ARM9 (data abort etc.): OSi_ExceptionHandler 0x02054908 (installed by
+    /// OS_InitException 0x02054A8C) calls the hook at 0x020AAE00 only if it is set, saves the registers
+    /// (FUN_0205497C â†’ FUN_02054990 â†’ 0x020AAE04â€¦), calls the user handler 0x020AADF8 only if one is set
+    /// (FUN_02054A20; this game never sets one), then spins forever at 0x0205495C / 0x02054960 with IRQs masked
+    /// (exception entry). No game task, vblank handler or soft-reset check runs again, so the screens keep their
+    /// last image and nothing reacts to input. Only the host can end it.</summary>
+    public void Halt(string reason)
+    {
+        if (Halted) return;
+        Halted = true;
+        Platform.Log($"ARM9 exception, game frozen (OSi_ExceptionHandler 0x02054908 â†’ loop 0x0205495C): {reason}");
+    }
+
     /// <summary>L+R+Select+Start while soft reset is allowed: FUN_0206dcec(0), run at the start of the
     /// next frame.</summary>
     public void RequestSoftReset() => _resetRequested = true;
@@ -169,6 +215,7 @@ public sealed class JusGame
     /// then the current scene.</summary>
     public void Frame()
     {
+        if (Halted) return;
         if (_resetRequested)
         {
             _resetRequested = false;
@@ -182,60 +229,24 @@ public sealed class JusGame
     private ISceneTask CreateScene(SceneDirector d, SceneId id)
     {
         if (_scenes.TryGetValue(id, out var f)) return f(d);
-        Platform.TopScreen.Brightness = Platform.BottomScreen.Brightness = 0;   // placeholders draw at full brightness
+        Platform.TopScreen.Brightness = Platform.BottomScreen.Brightness = 0;
+        Platform.Log($"Scene {(int)id:D2} {id} is unavailable in this build.");
         return new PlaceholderScene(this, id);
     }
 }
 
-/// <summary>Stands in for a scene that is not translated yet: shows the scene's table entry and
-/// navigation parameters and lets the player finish it with any exit code, so the translated
-/// director and exit functions can be walked through the real scene graph.
-/// Controls: Left/Right ±1, Up/Down ±0x100, L/R ±0x10000, Y/X ±0x1000000, A = finish.</summary>
+/// <summary>Reports an unavailable scene without sending an exit code to the scene director.</summary>
 public sealed class PlaceholderScene(JusGame game, SceneId id) : ISceneTask
 {
-    private int _code;
-    public bool Finished { get; private set; }
+    public bool Finished => false;
 
     public void Update()
     {
-        if (Finished) return;
-        var input = game.Platform.Input;
-        var t = input.Trigger;
-        if (t.HasFlag(PadButtons.Right)) _code += 1;
-        if (t.HasFlag(PadButtons.Left)) _code -= 1;
-        if (t.HasFlag(PadButtons.Up)) _code += 0x100;
-        if (t.HasFlag(PadButtons.Down)) _code -= 0x100;
-        if (t.HasFlag(PadButtons.R)) _code += 0x10000;
-        if (t.HasFlag(PadButtons.L)) _code -= 0x10000;
-        if (t.HasFlag(PadButtons.X)) _code += 0x1000000;
-        if (t.HasFlag(PadButtons.Y)) _code -= 0x1000000;
-        if (t.HasFlag(PadButtons.A))
-        {
-            game.Globals.Director.ExitCode = _code;
-            Finished = true;
-        }
-        Draw();
-    }
-
-    private void Draw()
-    {
-        var info = SceneTable.All[(int)id];
-        var p = game.Globals.Director.Params[(int)id];
         var top = game.Platform.TopScreen;
         top.Clear(0xFF101828);
         top.DrawText(8, 8, $"Scene {(int)id:D2}  {id}");
-        top.DrawText(8, 28, $"overlay {info.Overlay}   untranslated");
-        top.DrawText(8, 48, $"create 0x{info.Create:X8}");
-        top.DrawText(8, 64, $"exit   0x{info.Exit:X8}");
-        top.DrawText(8, 88, $"next {p.Next}  back {p.Back}  arg {p.Arg}");
-        top.DrawText(8, 168, $"play {game.Globals.Save.PlayFrames / 60}s  frame {game.FrameCount}", 0xFF9AA4B2);
-        var bottom = game.Platform.BottomScreen;
-        bottom.Clear(0xFF0B1220);
-        bottom.DrawText(8, 8, "exit code");
-        bottom.DrawText(8, 28, $"{_code}  (0x{_code:X8})", 0xFFFFD166);
-        bottom.DrawText(8, 60, "Left/Right +-1   Up/Down +-0x100", 0xFF9AA4B2);
-        bottom.DrawText(8, 76, "L/R +-0x10000   Y/X +-0x1000000", 0xFF9AA4B2);
-        bottom.DrawText(8, 100, "A: finish scene with this code");
+        top.DrawText(8, 28, "Unavailable in this build.");
+        game.Platform.BottomScreen.Clear(0xFF0B1220);
     }
 }
 
@@ -244,15 +255,16 @@ public sealed class PlaceholderScene(JusGame game, SceneId id) : ISceneTask
 /// (0x021BAD88(w, 1)), Secret_Create, fade from black (2, 1).
 /// - Task 0x02075BC0, once the fade is done: Record::RecordSave, close the window (0x021BACE0, waited for
 ///   synchronously), soft reset on. Save failed: message 0x11, 20 frames, FUN_0206dd40 (stop sound, end
-///   communication, halt). Otherwise, arg ≠ 1: fade to black (3, 1) → task 0x02075D64; arg = 1: message
+///   communication, halt). Otherwise, arg â‰  1: fade to black (3, 1) â†’ task 0x02075D64; arg = 1: message
 ///   0x7B, task 0x02075D00 (SE 0x78/0xB after 8 frames; when the window reports its end, fade to black).
 /// - Task 0x02075D64, once the fade is done: destroy Secret and the window, end the task.
-/// Not translated (unknown): RecordSave (the port only flushes the backup storage, so the failure path never
-/// runs), CommonWindow (drawn as text; its end condition is not read, so the arg = 1 path continues right
-/// after the SE) and Secret.</summary>
+/// RecordSave is <see cref="SaveWork.Save"/>: the task waits one frame per chunk it wrote (FUN_02034C94 runs a
+/// whole engine frame after each write). Not translated (unknown): the failure halt FUN_0206DD40 (the port's
+/// storage only fails when too small; the task then shows message 0x11 and stops), CommonWindow (drawn as text;
+/// its end condition is not read, so the arg = 1 path continues right after the SE) and Secret.</summary>
 public sealed class AutoSaveTask : ISceneTask
 {
-    private enum Step { FadeIn, Message, FadeOut }
+    private enum Step { FadeIn, Saving, Failed, Message, FadeOut }
 
     private readonly JusGame _game;
     private readonly bool _boot;             // +0x18
@@ -278,9 +290,14 @@ public sealed class AutoSaveTask : ISceneTask
         {
             case Step.FadeIn:                                    // 0x02075BC0
                 if (!fadeDone) break;
-                _game.Platform.Save.Flush();                     // Record::RecordSave (not translated)
-                _game.Globals.Save.AutoSaveRequested = false;
-                _game.Globals.Save.Dirty.Clear();
+                var (ok, frames) = _game.Globals.Save.Save(_game.Platform.Save);    // Record::RecordSave
+                if (!ok) { _message = 0x11; _step = Step.Failed; break; }
+                _counter = frames;                               // the frames RecordSave spends in FUN_02034C94
+                _step = Step.Saving;
+                if (_counter > 0) break;
+                goto case Step.Saving;
+            case Step.Saving:
+                if (_counter > 0 && --_counter > 0) break;
                 _game.Globals.SoftResetEnabled = true;           // FUN_0206dcdc(1)
                 if (!_boot)
                 {
@@ -305,9 +322,13 @@ public sealed class AutoSaveTask : ISceneTask
             case Step.FadeOut:                                   // 0x02075D64
                 if (fadeDone) Finished = true;
                 break;
+            case Step.Failed:                                    // message 0x11, then FUN_0206DD40 (not translated)
+                break;
         }
         var bottom = _game.Platform.BottomScreen;
         bottom.Clear(0xFF000000);
         bottom.DrawText(8, 88, $"CommonWindow message 0x{_message:X2}");
     }
 }
+
+

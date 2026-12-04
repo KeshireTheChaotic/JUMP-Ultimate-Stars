@@ -71,8 +71,9 @@ public interface IBattleDeckHook
 /// <item>Per-node update 0x0209F51C[kind]: battle FUN_02077D40 (regeneration, KO recovery); the others are
 /// empty (0x02077E6C). Gauge: FUN_020781E4 (add), FUN_0207830C / FUN_02078328 (level −/+).</item>
 /// </list>
-/// Not translated: the "choice" branch of FUN_02076510 (deck +0x5FB ≠ 0: a random/touch pick through table
-/// 0x0209F534 and the MT19937 generator), which the battle uses for its CPU selection screen.
+/// The "choice" branch of FUN_02076510 (deck +0x5FB ≠ 0, started by FUN_02078A04 from the support note command 0, ended
+/// by FUN_02078A30): a touch on a screen quadrant (table 0x0209F534) or, when the timer runs out, the MT19937 picks another
+/// player, passed to the callback as code 10 (<see cref="ChoiceStep"/>; translated 2026-11-30).
 /// </summary>
 public sealed class BattleDeck
 {
@@ -111,7 +112,7 @@ public sealed class BattleDeck
     public int HandY { get; set; }
     /// <summary>+0x5FA frames before touches count again.</summary>
     public int Cooldown { get; set; }
-    /// <summary>+0x5FB: the choice mode (not translated; while set, the normal pass is skipped).</summary>
+    /// <summary>+0x5FB: the choice mode (while set, <see cref="ChoiceStep"/> replaces the normal pass).</summary>
     public bool ChoiceMode { get; set; }
     /// <summary>Comic deck manager +0x1912 (set by FUN_0214DA44 when the HUD comes on): node updates run and
     /// support koma may be called.</summary>
@@ -134,10 +135,48 @@ public sealed class BattleDeck
         _shortcut[0] = page.LeaderCell;
         _shortcut[1] = page.Seal20Cell;
         _shortcut[2] = page.Seal40Cell;
+        CountKoma();                                                             // FUN_020769CC → FUN_02077610
         if (_nodes.FirstOrDefault(k => k.Kind == 0) is { } first)
         {
             first.Flags |= BattleDeckKoma.FlagInPlay | BattleDeckKoma.FlagCurrent;
             Current = first;
+        }
+    }
+
+    /// <summary>+0x5DD list nodes, +0x5DE nodes with koma +0xB low nibble 1 (node +0x12), +0x5DF nodes whose low nibble
+    /// is neither 2 nor 3, +0x5E0 / +0x5E1 / +0x5E2 battle / support / help koma (FUN_02077610).</summary>
+    public int ListCount { get; private set; }
+    public int Nibble1Count { get; private set; }
+    public int Nibble01Count { get; private set; }
+    public int BattleCount { get; private set; }
+    public int SupportCount { get; private set; }
+    public int HelpCount { get; private set; }
+
+    /// <summary>FUN_02077610 (called by the deck build FUN_020769CC and the deck edits): every node whose koma +0xB low
+    /// nibble is not 3 and whose kind is not 2 raises the gauge level limit +0x5CC by 1, a battle koma by 1 more (each
+    /// step capped at 0x10); then the counts above. Without the limit, FUN_020781E4 zeroes the gauge after every add
+    /// (limit ≤ level), so the special gauge could never fill.</summary>
+    private void CountKoma()
+    {
+        GaugeLevelMax = 0;
+        ListCount = Nibble1Count = Nibble01Count = BattleCount = SupportCount = HelpCount = 0;
+        foreach (var k in _nodes)
+        {
+            ListCount++;
+            int low = k.Node.Koma.LowNibble;
+            if (low != 3 && k.Kind != 2)
+            {
+                GaugeLevelMax = Math.Min(GaugeLevelMax + 1, 0x10);
+                if (k.Kind == 0) GaugeLevelMax = Math.Min(GaugeLevelMax + 1, 0x10);
+            }
+            if (low != 2 && low != 3) Nibble01Count++;
+            switch (k.Kind)
+            {
+                case 0: BattleCount++; break;
+                case 1: SupportCount++; break;
+                case 2: HelpCount++; break;
+            }
+            if (low == 1) Nibble1Count++;
         }
     }
 
@@ -181,7 +220,7 @@ public sealed class BattleDeck
     /// <summary>FUN_02076510 for this deck: one frame.</summary>
     public void Step()
     {
-        if (ChoiceMode) return;                                   // the choice branch is not translated
+        if (ChoiceMode) { ChoiceStep(); return; }                 // 0x02076538…0x02076690, then the next deck
         bool handled = false;
         if (Pending is not null && Current is { } cur && (cur.Flags & BattleDeckKoma.FlagPendingGo) != 0)
         {
@@ -226,6 +265,94 @@ public sealed class BattleDeck
         if (BattleRunning)
             foreach (var n in _nodes)
                 if (n.Kind == 0) UpdateBattleKoma(n);              // 0x0209F51C: kinds 1/2 are empty
+    }
+
+    /// <summary>+0x5F0: the deck's player (Battle_CharaCreate 0x02156A38 stores its player argument).</summary>
+    public int Player { get; set; }
+    /// <summary>Comic deck manager +0x1911: the player count (ComicDeckCreate 0x02075FBC's second argument, battle +0x158).</summary>
+    public int PlayerCount { get; set; }
+    /// <summary>+0x5F1 (s8): the player picked by touch in the choice mode (−1 none).</summary>
+    public sbyte Choice { get; set; } = -1;
+    /// <summary>+0x5FC (s16): the choice mode's frames left before a random pick.</summary>
+    public short ChoiceTimer { get; set; }
+    /// <summary>The words at 0x0209F534 FUN_02076510 indexes with a touch: [(x &gt;&gt; 7)·2 + y / 0x60] (2 × 2 s32 = the
+    /// screen quadrants → player 0 / 2 / 1 / 3, then 0x0209F544 for a row of 2); null without the JUS table (touches then
+    /// pick nothing, only the timer does).</summary>
+    public int[]? ChoiceTable { get; set; }
+    /// <summary>FUN_02031070(*(0x020A0DA8) + 4): the game's MT19937.</summary>
+    public Func<uint>? Random { get; set; }
+
+    /// <summary>FUN_02078A04(deck, frames) (support note command 0, FUN_0215807C): +0x5FB = 1, +0x5FC = frames, +0x5FA = 8,
+    /// +0x5F1 = −1, then the tail call FUN_02078A70 (<see cref="CancelPending"/>).</summary>
+    public void StartChoice(short frames)
+    {
+        ChoiceMode = true;
+        ChoiceTimer = frames;
+        Cooldown = 8;
+        Choice = -1;
+        CancelPending();
+    }
+
+    /// <summary>FUN_02078A30: +0x5FB = 0, +0x5FA = 8. Its only callers are FUN_02156FA4 (a veneer, literal 0x02156FB0) and
+    /// FUN_02156FB4, both from Battle_Add's sudden-death start (BattleScene.SuddenDeath.cs).</summary>
+    public void EndChoice()
+    {
+        ChoiceMode = false;
+        Cooldown = 8;
+    }
+
+    /// <summary>
+    /// The choice branch of FUN_02076510 (deck +0x5FB ≠ 0, asm 0x02076538…0x02076690):
+    /// <list type="bullet">
+    /// <item>+0x5FA ≠ 0: it counts down, no pick.</item>
+    /// <item>Else a new touch (+0x5F3 set, +0x5F4 clear) reads the quadrant word [(x &gt;&gt; 7)·2 + y / 0x60] (FUN_0200D12C);
+    /// the deck's own player (+0x5F0) or a value ≥ the player count (manager +0x1911) gives −1, anything else becomes
+    /// +0x5F1. While touching (or with +0x5F1 = −1) +0x5F4 = +0x5F3 and there is no pick; on the release the pick is
+    /// +0x5F1.</item>
+    /// <item>Then +0x5FC − 1; below 0 the pick is FUN_02031070() % count (FUN_0200D338), + 1 when it is the own player, 0
+    /// when that reaches the count — replacing a touch pick of the same frame.</item>
+    /// <item>A pick ends the mode (+0x5FC = 0, +0x5FB = 0) and calls the deck callback with code 10 and the player
+    /// (<c>blx r5</c> at 0x0207668C: r3 = the pick, both stack arguments 0).</item>
+    /// </list>
+    /// No node updates run in this mode (the branch goes straight to the next deck, 0x020768E4).
+    /// </summary>
+    private void ChoiceStep()
+    {
+        int pick;
+        if (Cooldown != 0)
+        {
+            Cooldown--;
+            pick = -1;
+        }
+        else
+        {
+            if (TouchDown && !TouchPrevious && ChoiceTable is { Length: >= 5 } t)
+            {
+                int row = (TouchY & 0xFF) / 0x60;                                   // FUN_0200D12C (u8, positive)
+                int v = t[((TouchX & 0xFF) >> 7) * 2 + row];
+                if (v == (sbyte)Player) v = -1;
+                if (v >= (sbyte)PlayerCount) v = -1;
+                if (v != -1) Choice = (sbyte)v;
+            }
+            if (TouchDown || (pick = Choice) == -1)
+            {
+                TouchPrevious = TouchDown;
+                pick = -1;
+            }
+        }
+        ChoiceTimer--;
+        if (ChoiceTimer < 0)
+        {
+            int n = (sbyte)PlayerCount;
+            uint r = Random?.Invoke() ?? 0;
+            pick = n == 0 ? 0 : (int)(r % (uint)n);                                // FUN_0200D338 (unsigned remainder; the count is ≥ 1 in battle)
+            if (pick == (sbyte)Player) pick++;
+            if (pick >= n) pick = 0;
+        }
+        if (pick == -1) return;
+        ChoiceTimer = 0;
+        ChoiceMode = false;
+        Request(10, null, pick, 0);
     }
 
     /// <summary>The queued-touch part of FUN_02076510; true when it consumed the frame.</summary>
@@ -395,6 +522,31 @@ public sealed class BattleDeck
     public void MarkAllDown()
     {
         foreach (var k in _nodes) k.Flags |= BattleDeckKoma.FlagDown;
+    }
+
+    /// <summary>FUN_0207871C(deck, keepLeader) (Battle_Add's sudden-death start, rules 3 / 7, 0x0214D89A / 0x0214D8B4): every
+    /// battle koma (+0x40 = 0) is down and frozen (+0x3C |= 0x5000) with HP +0x18 = 0, except — with
+    /// <paramref name="keepLeader"/> — the leader-sealed one (+0xF bit 0x10): down bit cleared, 0x4000 set, HP = max HP +0x16 / 2
+    /// (truncating toward zero: add the sign bit, asr 1). Then level +0x5CD = 0, gauge +0x5C8 = 0, queued touch +0x578 = 0.</summary>
+    public void SuddenDeathReset(bool keepLeader)
+    {
+        foreach (var k in _nodes)
+        {
+            if (k.Kind != 0) continue;
+            if ((k.Node.Flags & 0x10) == 0 || !keepLeader)
+            {
+                k.Flags |= BattleDeckKoma.FlagDown | BattleDeckKoma.FlagFrozen;
+                k.Hp = 0;
+            }
+            else
+            {
+                k.Flags = (k.Flags & ~BattleDeckKoma.FlagDown) | BattleDeckKoma.FlagFrozen;
+                k.Hp = (short)(k.MaxHp / 2);
+            }
+        }
+        GaugeLevel = 0;
+        Gauge = 0;
+        Queued = null;
     }
 
     /// <summary>FUN_020785B8(deck, divisor): in list order up to the first koma with +0x3C bit 0x2000, clear the down

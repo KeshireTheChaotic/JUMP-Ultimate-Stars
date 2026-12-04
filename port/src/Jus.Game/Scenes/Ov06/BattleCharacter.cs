@@ -95,7 +95,8 @@ public sealed class BattleCharaNoHooks : IBattleCharaHooks
 /// Naming: state 2 was called "jump" in the first notes; it is started by the +0x1D4 detector, which fires on
 /// a second press of the facing direction within 12 frames after letting go (FUN_0215A824), and it runs
 /// without gravity in the air until the motion's end note: a dash (the name is ours). Jumping is state 4 (A).
-/// Not here: the stats counters at chara +0x1A4 (results), the status slots +0x7C/+0x94 (only their ids
+/// The stats counters at chara +0x1A4 (<see cref="BattleCharaInfo"/>): ids 1 (walk), 2 (jump), 3 (air jump) and 0x1D
+/// (touch press, FUN_02156DDC) are counted here. Not here: the status slots +0x7C/+0x94 (only their ids
 /// <see cref="Status0"/>/<see cref="Status1"/> are read), attacks and the other states (hooks).
 /// </summary>
 public sealed class BattleCharacter
@@ -117,15 +118,24 @@ public sealed class BattleCharacter
     public BattleInputController Input { get; }
     public IBattleCharaBody Body => _body;
     public BattleCharaParams Params { get; private set; }
+    /// <summary>chara +0x1A4: the statistics (Battle_CharaInfoCreate 0x0215FFE0; only the local player has one).</summary>
+    public BattleCharaInfo? Info { get; set; }
 
     /// <summary>chara +0x6C.</summary>
     public uint Bits => Input.Bits;
+    /// <summary>chara +0x7C / +0x94: the two status slots (FUN_021586D0 sets them up; BattleFighterLink.Status.cs).</summary>
+    public BattleStatusSlot[] StatusSlots { get; } = [new(), new()];
     /// <summary>chara +0x88 / +0xA0: the ids of status slot 0 / 1 (FUN_02158ED0 sets them; 0 = none).</summary>
-    public short Status0 { get; set; }
-    public short Status1 { get; set; }
+    public short Status0 { get => StatusSlots[0].Id; set => StatusSlots[0].Id = value; }
+    public short Status1 { get => StatusSlots[1].Id; set => StatusSlots[1].Id = value; }
+    /// <summary>chara +0x108: players credited with a status KO (FUN_02159594 sets 1 &lt;&lt; attacker; FUN_02158ED0 clears it
+    /// when status 0x17 starts; FUN_0215CE28 reads and clears it).</summary>
+    public ushort Value108 { get; set; }
     /// <summary>chara +0xB8 / +0xBA (FUN_02158A10).</summary>
     public short WalkSpeed { get; set; }
     public short JumpSpeed { get; set; }
+    /// <summary>chara +0x130: the type-1 ability object (gauge gains; FUN_0215FB7C, set up by FUN_0215FAC4).</summary>
+    public BattleAbilityObject Ability { get; private set; } = null!;
     /// <summary>chara +0x128 / +0x12C (FUN_0215FAC4).</summary>
     public uint AbilityBits { get; set; }
     public uint AbilityBits2 { get; set; }
@@ -183,6 +193,8 @@ public sealed class BattleCharacter
     public void ApplyParams(BattleCharaParams prm)
     {
         Params = prm;
+        Ability ??= new BattleAbilityObject(prm.ExAdd);
+        Ability.Setup(prm.AbilityEvents);                                        // FUN_0215FAC4 (object part)
         AbilityBits = Params.AbilityBits0;
         AbilityBits2 = Params.AbilityBits1;
         WalkSpeed = Params.WalkSpeed;
@@ -195,6 +207,21 @@ public sealed class BattleCharacter
     public void Update(in InputState pad)
     {
         Input.Update(pad);
+        Step();
+    }
+
+    /// <summary>The same frame with a device pair read directly (the CPU's virtual pad / pointer, ov11 0x02173004 /
+    /// 0x02173014, which FUN_02161148 reads exactly like a real pad).</summary>
+    public void Update(PadButtons held, PadButtons previous, bool touchPress, bool touchHeld, int touchX, int touchY)
+    {
+        Input.Update(held, previous, touchPress, touchHeld, touchX, touchY);
+        Step();
+    }
+
+    private void Step()
+    {
+        Info?.Inc32(0x2C);                                                       // FUN_02156DDC: info +0x2C frames
+        if (Input.TouchPress) Info?.Count(0x1D);                                // FUN_02156DDC: chara +0x77 → info +0xA8
         if (Slot.Id != 0x1B)
         {
             _hooks.BeforeStates(this);
@@ -339,6 +366,8 @@ public sealed class BattleCharacter
 
     /// <summary>FUN_0215DA64: +0x1D4 = FUN_0215DA84.</summary>
     public void ResetDashDetector() => _dash1D4 = DashPhase.WaitForward;
+    /// <summary>ov06 0x0215DA74 (read by the CPU's move mode 7): one call of the detector at chara +0x1D4.</summary>
+    public int DashStep() => RunDashDetector() ? 1 : 0;
 
     /// <summary>The +0x1D4 callback chain. FUN_0215DA84: facing direction held (FUN_0215A824) → counter 0,
     /// 0x0215DAB0. 0x0215DAB0: neither left nor right → 0x0215DACC. 0x0215DACC: counter + 1; under 12, the
@@ -380,6 +409,7 @@ public sealed class BattleCharacter
         AirActions = 0;
         WallKicks = 0;
         AirCount = 0;
+        Ability.ResetStand();                                                    // FUN_0215FCA0 (tail call)
     }
 
     // ---- states -------------------------------------------------------------------------------------
@@ -392,6 +422,7 @@ public sealed class BattleCharacter
             ResetAir();
             InLanding = 0;
         }
+        Info?.Inc32(0x30);                                                       // FUN_0215D3B4: info +0x30 stand frames
         if (CheckFall()) return;
         if (_hooks.TryAttack(this, 2)) return;
         if (_hooks.TryAttack(this, 0)) return;
@@ -419,7 +450,11 @@ public sealed class BattleCharacter
     /// <summary>State 1, FUN_0215D760.</summary>
     private void Walk(BattleCharacter _)
     {
-        if (Slot.FirstFrame()) SetMotion(1);
+        if (Slot.FirstFrame())
+        {
+            SetMotion(1);
+            Info?.Count(1);                                                          // FUN_0215D82C(+0x1A4, 1)
+        }
         if (CheckFall()) return;
         if (_hooks.TryAttack(this, 2)) return;
         if (_hooks.TryAttack(this, 0)) return;
@@ -442,6 +477,7 @@ public sealed class BattleCharacter
                 AirActions++;
                 _body.Move.Flags |= BattleMoveObject.FlagNoGravity;
             }
+            Info?.Inc16(0x3C);                                                   // FUN_0215D91C: info +0x3C dashes
             return;
         }
         if (!Grounded)
@@ -473,6 +509,7 @@ public sealed class BattleCharacter
             SetMotion(8);
             StateTimer = 0;
             LandingFrames = 0;                                                         // (+0x1D8 = FUN_0215DDFC: the drop-through detector, hook side)
+            Info?.Count(2);                                                            // FUN_0215D82C(+0x1A4, 2)
         }
         if (StateTimer == 4)
         {
@@ -505,6 +542,7 @@ public sealed class BattleCharacter
             {
                 AirCount++;
                 AirActions++;
+                Info?.Count(3);                                                        // FUN_0215D82C(+0x1A4, 3)
                 m.InVy = JumpSpeed;
                 SetMotion(4);
                 StateTimer = 0;
@@ -595,6 +633,7 @@ public sealed class BattleCharacter
         {
             _body.Move.Vy = 0;
             _body.Move.InVy = 0xC00;
+            Info?.Inc16(0x50);                                                   // FUN_0215E118: info +0x50 fast falls
         }
         if (Grounded)
         {

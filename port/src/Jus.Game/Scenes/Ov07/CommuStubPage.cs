@@ -1,4 +1,5 @@
 using Jus.Game.Engine;
+using Jus.Game.Assets;
 
 namespace Jus.Game.Scenes.Ov07;
 
@@ -73,7 +74,7 @@ public sealed class CommuStubPage : ISceneTask
 /// 0x02165100 then polls each frame: not connected (func_0x021A315C = 0) → next page 1; connected and
 /// done (func_0x021A32FC ≠ 0) → func_0x021A3248, page 0xE; else keep waiting. Both end the page at
 /// once (FUN_02165018, no fade out).
-/// Not translated: the base BGs (CMMenuCmn_BaseBG_Create on both screens, FUN_02150E14) and the
+/// Both base BGs use CMMenuCmn_BaseBG_Create (0x021509AC). Not translated: the
 /// func_0x0219A9CC = 7 branch (FUN_0206DCDC(0)).
 /// </summary>
 public sealed class CommuWiFiErrorPage : ISceneTask
@@ -81,6 +82,8 @@ public sealed class CommuWiFiErrorPage : ISceneTask
     private readonly JusGame _game;
     private readonly CommuMenuScene _menu;
     private bool _faded, _handedOver;
+    private readonly TileBackground _baseBg;
+    private int _baseCounter;
 
     public int PageIndex => CommuMenuScene.PageWiFiError;
     public bool Finished { get; private set; }
@@ -89,12 +92,24 @@ public sealed class CommuWiFiErrorPage : ISceneTask
     {
         _game = game;
         _menu = menu;
+        var res = new ResourceManager(game.Platform.Assets);
+        res.Mount("Commu/commu_pack.aar");
+        var image = DsigImage.Load(res, "info/bg.dig");
+        CommuMenuTopPage.ApplyNcl(image, res.Read("Commu/com_bg.ncl"));
+        _baseBg = new TileBackground(image, AltmMap.Load(res, "info/bg.atm"));
         game.Fade.Start(FadeKind.FromBlack, 1);
     }
 
     public void Update()
     {
         if (Finished) return;
+        // 0x02164EE8: CMMenuCmn_BaseBG_Create on both BG3 layers.
+        // 0x0215095C: scrolling position changes every four frames.
+        int s = ++_baseCounter >> 2;
+        _baseBg.ScrollX = -s;
+        _baseBg.ScrollY = s;
+        _baseBg.Draw(_game.Platform.TopScreen);
+        _baseBg.Draw(_game.Platform.BottomScreen);
         if (!_faded)
         {
             _faded = _game.Fade.Step();                                       // 0x021650BC

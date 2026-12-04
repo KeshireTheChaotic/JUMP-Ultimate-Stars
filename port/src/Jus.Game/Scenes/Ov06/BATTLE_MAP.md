@@ -32,26 +32,38 @@
   - Deck callback FUN_021574CC code 1 → FUN_02157328: the fighter's sprite/motions/notes/collision records/params
     become the new koma's, keeping position, facing and motion number (≤ 0x17); SE 0x7A/0x36. Touch switching on
     the deck now changes the character too.
-  - Collision object +0x3C bits FUN_0207CE7C/CEC8: 0x10000000 (attacks pass through; the scene drops such hurt
-    boxes before pairing, inferred) and 0x20000000 (no body contact; set, but body pushing is not modelled).
+  - Collision object +0x3C bits FUN_0207CE7C/CEC8: 0x10000000 (attacks pass through: the engine mask skips the hurt
+    records) and 0x20000000 (no body contact: B +0x1C bit 0x20000000 keeps the pair out of the body lists).
   - Verified (tests): a 1-HP koma hit → 0x18 (motion 0xC) → 0x19 with the next koma's character → stand
     (`AKoSwitchesToTheNextKomaAndTheCharacterGetsUp`); a fall into a pit cell → 0x17 → respawn at the start →
     0x18 → 0x19 → stand, the koma lost (`FallingIntoAPitRespawnsAtTheStartPoint`).
   - KO credit (FUN_0215CE28, corrected 2026-11-11): attackers are the players whose bit is in chara +0x106
     (set from col +0x150 & 0xFF by FUN_0215A978, cleared by FUN_0215D53C on stand/landing): 1 << i = their
-    character, 0x10 << i = their support koma; +0x108 (status damage) stays 0 because status slots are not ported.
+    character, 0x10 << i = their support koma; +0x108 (status damage) is set by the doom status 0x17 (FUN_02159594).
     Bonus 1 when the attacker's current battle-koma index (CharaData entry +0x19, FUN_0215F3E0) is 0.
   - Koma HP (corrected 2026-11-11): `BattleDeck.InitBattleHp` = FUN_020772E4 ((chr_b HP byte + 8·links) << 6, cap
     0x4000; links = FUN_02077178 partner matches via the neighbour offsets 0x02092E34, +1 with the leader seal)
     then the FUN_02077768 HP abilities. The deck's current koma is FUN_02077E70's (leader-sealed slots are placed
     first by FUN_020769CC).
-  - Not translated: effects / drop effects / KO popups, result statistics, the camera-player bit, FUN_02161888,
-    the code-2 refusal checks. Elimination (0x1B) is not covered by a test.
+  - KO / pit entry now clears status slots 1 then 0 (FUN_0215911C via `BattleFighterLink.ClearStatusSlot`; slot 0
+    cancels hit-stop for status 0xC, clears collision +0x40 bits 0x40000000 / 0x2000000 and deck +0x5CE).
+  - The end wait 0x0214DF64 is exact: the wake message (delay 0x14) is delivered by the task tick FUN_020284C0 on
+    frame F + 0x15, when 0x0214DF88 runs.
+  - KO counters (2026-11-26): battle +0x6C / +0x9C (fell) / +0x8C (victim col +0x154 & 0xC0) of the victim count only
+    when player 0 is an attacker (FUN_0215CE28's i == 0 branch, `BattleRules.Ko`).
+  - KO pop-ups FUN_0215F744 (2026-11-26, `BattleKoPopup.cs`, `BattleScene.KoPopups.cs`): bank 0x500000 of the marker
+    archive, motion 0x500044 + kind, DrawPrio 0x4C000, under camera node A (chara +0x1BC), only for the followed player
+    (camera +0x30), slots chara +0x1E2..+0x1E4 at (x, y − 16) / (x − 0x18, …) / (x + 0x18, …), freed by the motion-end
+    event FUN_0215FA6C; callers FUN_0215CE28 (attacker: bonus, victim: 2), 0x0215CA44 (2 / 6), note command 0xC (0, with
+    FUN_02157FB0 / FUN_02157FD8 = +0x1C / +0x2C), all gated by work +0xC8 && +0xCB. FUN_0215FA80 never acts (DAT_02172980
+    is only written 0). The support note's command 0xC added to +0x3C instead of +0x2C (FUN_02157FD8): fixed.
+  - Not translated: drop effects, the camera-player bit, FUN_02161888,
+    the code-2 refusal checks, chara +0xBC, the status-0x11 call FUN_0214E2BC / FUN_0214E284. Elimination (0x1B) is not covered by a test.
 - Hit-stop and guard (2026-11-11, BattleHitStop.cs / BattleGuard.cs, by a subagent): hit-stop is only started by
-  command note 8 (FUN_02157A44 → FUN_0214E22C; 2 notes in the ROM, both 120 frames) and status 0x13; the main
+  command note 8 (FUN_02157A44 → FUN_0214E22C; 2 notes in the ROM, both 120 frames) and status 0xC (handler 0x02159344, row table 0x02171168; the brief's "0x13" was 0xC); the main
   loop's FUN_02083810 freeze and FUN_02156F48 frozen task are wired. Guard: FUN_0215E9A0 start, state 3 0x0215EAEC,
   exit 0x0215EED8, FUN_0207FBD0 dispatch, FUN_020808C0, FUN_02081B20 / FUN_02081D68, clashes FUN_02080C70 /
-  FUN_02080E5C. The +0x48 list is FUN_02081DDC's (direct damage / grabs, not translated), not a guard list.
+  FUN_02080E5C. The +0x48 list is FUN_02081DDC's (direct contacts, BattleDirectContact.cs; its grabs go to BattleColJoint.cs), not a guard list.
 - Collision engine translated (2026-11-11, `BattleColEngine.cs`), replacing the stand-in pair search, the
   "one hit per motion" mask and the KO hurt-box filter:
   - Props (BattleProp.cpp, Battle_CharaPropInit 0x0207AA7C): 7 slots of CollisionType / CollisionEnable /
@@ -71,14 +83,241 @@
   - FUN_0207CE7C / FUN_0207CEC8 (`Fighter.Col3C`) update the hurt records' +0x1C and their nodes' +0x14, so a
     KO'd character's hurt boxes are skipped by the engine's mask test.
   - The body box (+0x70 / +0x74) is the body node's box (FUN_0207D440 / FUN_0207B414).
-  - Open: the frame order of the tasks. Priorities found: chara 0x85000, engine 0x9D000, hit pass 0x9E000, move
-    step FUN_02082E10 0xA1000, FUN_0207FB60 0xA5000, FUN_0208317C 0xA6000; the AL scheduler's run order
-    (FUN_02012964 → FUN_02027EDC / FUN_02027E7C) is not read, so the port keeps chara → sprite → move → stage →
-    engine → hits. Also not translated: node deletion (FUN_0207B1C0, not requested by the prop path), work-table
-    eviction, the other category lists and passes of FUN_0207F480, object +0x38 (0; source not read), help type 3.
+  - Frame order (2026-11-17): the run list DAT_020A1094 is sorted ascending by priority (FUN_0201CCA0, a new
+    task in front of equal ones) and the runner 0x02012A14 calls vfunc 0x58 in list order, so lower priorities run
+    first and the newest of equal ones first. `StepWorld` now follows it: characters 0x85000 → note tracks
+    0x86000 → camera 0x99000 → main task 0x9A000 / KO demo 0x9B000 → collision engine 0x9D000 → hit pass 0x9E000
+    → move step + stage contact 0xA1000 → moving floors 0xA4000 → (display-position copy FUN_0208317C 0xA6000) →
+    motions 0xC0000 (FUN_0201C118: evaluate, then advance; the motion base ctor 0x0201B988 sets 0xC0000). The
+    pause task (0x82000) runs before the world. Not in the port: tutorial 0x83000, deck HUD 0x98000 (runs after the
+    world), object manager 0x9C000 / 0x9F000 / 0xA3000, joints 0xA2000, collision cleanup 0xA5000; the start/end
+    demo widgets keep their place after the main task (their node priority is not read). Also not translated: node deletion (FUN_0207B1C0, not requested by the prop path), work-table
+    eviction, the stage-object lists and passes of FUN_0207F480 (FUN_020805E8 list +0xD0, FUN_020802D0 list +0x80),
+    help type 3.
+  - Body contact (2026-11-17): two boxes with +0x14 bit 0x20000000 go (pair bit 4 clear, B +0x1C bit 0x20000000
+    clear) to list +0x50 when both low bytes are set and A's owner has +0x78 bit 0x20, and to list +0xA8 when both
+    have +0x14 & 0x500, neither has +0x1C bit 0x10000000 and neither owner has +0x38 bit 0x800 (FUN_0207FBD0
+    0x0207FFxx). FUN_020801FC (+0x50) slows A moving into B; FUN_02080510 (+0xA8) pushes the two apart
+    (`BattleHitResolver.BodySlow` / `BodyPush`). A standing character's body record is 0x20000000 | player bit
+    (no 0x100 / 0x400, owner +0x78 = 0x102), so two characters overlap without pushing, as the code says. Which
+    records carry 0x100 / 0x400 (record bits through 0x0209FD44, or object +0x34) was not surveyed. Object +0x38 is
+    `Fighter.Col38`, mirrored onto the hit object each frame.
+  - FUN_020821C4's random down bit: with no bit set the value is the stack slot's stale first byte (local_18 = the
+    r3 pushed at entry), kept across the objects of one pass; its first value (FUN_02081DDC's r3) is not traced (0).
 
+- Bottom koma screen (2026-11-17, two subagents): `ComicDeckDisp.cs` = ComicDeck_DispCreate main 0x02078CD4 (bottom BG0,
+  offset (8, 0); panels from `koma/koma.aar`: `koma/<series>_<NN>.dtx` blocks per covered cell via FUN_020790F0 / jus_TagSPDB
+  0x02040250, empty cells `koma/dt_20.dtx`, palette fix-up, CommonHSV 0x0206D054 / FUN_0206D4A0 tint, colour 1 from
+  BattleComicDeck). `BattleDeckUiDisplay.cs`: the black backdrop, the choice-mode BG (`battle/deck00.dig` + map
+  0x02171CF4[local], palette flash), layer order backdrop → panels (BG0 prio 2) → gauges/hand (OBJ prio 1) → choice BG
+  (BG3 prio 0). Open: the BG writer's row step (layer +0x940) is not tied to the block width for this layer; the
+  cdeck_obj OBJs are never visible in battle (deck +0x5D6 has no writer).
 - Translated but not wired yet: layer animation drawing.
-- Not translated: shots, items, gimmicks, note types 0/2/3/4 actions, the CPU (ov10).
+- J Galaxy missions (2026-11-17, `BattleMission.cs`, by a subagent; wired by the lead): scene 17's confirm runs
+  FUN_0207538C (`BattleMission.Apply`: stage, rules, time, flags, story deck folder 3, CPUs with level 3 / folder-4
+  decks / AI mode 0x020AFECC / team / player record +0x34) and the 0x0214D3D4 stage tail; the battle's
+  `IBattleRuleWorld.MissionClearCheck` runs FUN_02160A48 (bin/clear.bin, 32 handlers 0x02172290) on chara 0 and
+  player 0's deck, writing stage +0x4C for JGalaxyResult; scene 12's exit calls FUN_020727C8 (battle count) and
+  FUN_02071818 (mission-data cleared bits). Player records 0x020B0004 + p·0x4C are `GameGlobals.PlayerRecords`
+  (filled by FUN_020708E4). BattleCharaInfo (chara +0x1A4, local player, `BattleCharaInfo.cs`) keeps the
+  +0x6E counters for condition kinds 1–3 (0x18 by the support object since 2026-11-25). Since 2026-11-26
+  all its fields are kept (the writers FUN_02156DDC, FUN_0215D3B4, FUN_0215D91C, FUN_0215E118, FUN_0215EAEC, 0x02159EF8,
+  FUN_02158ED0 / FUN_02158B20, FUN_021574CC, 0x0215B910 / 0x0215BC44 / 0x0215BC8C, FUN_021607C0, the 32-frame pass
+  FUN_021607FC, `BattleScene.CharaInfo.cs`) and Battle_CharaInfoPopularSet 0x0216002C runs from the cleanup 0x0214DFFC
+  (exit code 0 / 4): the play-style profile in the save image 0x020B7660…0x020B76AE (in memory; no dirty range, as
+  in the original) and the 0x30-byte record rated by ov11 0x02172FEC → 0x021793A8 → save +0xAEC (FUN_0207263C(.., 0)).
+  Collision-manager per-pair statistics (manager +0x154, `BattleHitStats.cs`): written by FUN_02080F14, summed by
+  FUN_020821C4, row 0 cleared each pass by FUN_0207F480; read by note query 0x47 and the training rule FUN_02150E74.
+  2026-11-30: indices past the 4×4 matrix (FUN_02081A58's 0x11 / −1 / the words after 0x0209FF34) are written where they
+  land inside the matrix and counted otherwise (the landing fields are listed in the file); no ROM box produces them.
+  Open: gimmicks (items: 2026-11-25).
+- Battle tutorial (2026-11-17, `BattleTutorial.cs` + `CommonTutorial.cs`, wired by the lead in
+  `BattleScene.Tutorial.cs`): rule 0xC (setup +0x10 = 3) creates it with setup +0x18; the script task runs before
+  the pause, the 0x83000 task with the world tasks, its pads/pointer override the controllers, its stages draw on
+  both screens, `TutorialFinished` and cleanup are wired; rule 0xC init calls ov11 SetMode(p1, 1) / SetDisabled(p1,
+  −1, 1). Not ported: the display blend FUN_0206E468 (logged). `HasSupportObject` reads chara +0x1AC (2026-11-25).
+- Special (koma) gauge (2026-11-18): deck +0x5C8 (0x6400 per level), levels +0x5CD, limit +0x5CC. It was never
+  filling because the limit was never set: FUN_020781E4 zeroes the gauge whenever limit ≤ level, and FUN_02077610
+  (the deck count run by the deck build FUN_020769CC) was not translated — now `BattleDeck.CountKoma` (+1 per koma
+  with size nibble ≠ 3 that is not a help koma, +1 more for battle koma, cap 0x10; plus the +0x5DD…+0x5E2 counts).
+  Also fixed: the deck callback FUN_021574CC returns 1 by default (only codes 2 / 8 / 0xB / 0xC can return 0; code 0xC
+  gates FUN_02077D40's in-play HP / gauge regain and returned 0 before), note commands 0x17 / 0x18 (heal / gauge,
+  FUN_02157A44), the attacker's +0x140 / +0x144 gains (0x0215A300), the level-up effect 0x220008 + SE 0x7A/10 and the
+  buzzer cooldown +0xE0 of FUN_02158B20. Gauge sources in the original: the type-1 ability object at chara +0x130
+  (ported 2026-11-18, agent E: `BattleAbilityObject.cs`, see below), note commands
+  0x11 (others' gauge, FUN_02158668) / 0x18, abilities' in-play gain, the attack data +5 (drains the victim: 180 of
+  2,837 records, mostly positive), guard costs.
+- Ability object / gauge gains (2026-11-18, agent E): `BattleAbilityObject.cs` = chara +0x130 (FUN_0215FB7C;
+  FUN_0215FAC4 on create / koma switch via `BattleCharacter.ApplyParams`: reset FUN_0215FB88 from bin/exadd.bin
+  (16 × {s16 A, s16 B}, Battle_CharaParamCreate 0x021614B0), type-1 abilities → FUN_0215FC20, event 5; dispatcher
+  FUN_0215FC78 / table 0x0217221C). This is where most gauge comes from: every hit of an attack pays +0x66 (= exadd[0].A
+  << 8 at the attack start, FUN_0215FCB8) then halves it (FUN_0215FFA0, FUN_0215FD48 at 0x0215A3BC); blocked hits +0x68
+  (exadd[3], FUN_0215FD58 at 0x0215A350); damage taken +0x6A (exadd[1], FUN_0215FCCC / FED8 in FUN_0215A978); hits
+  blocked by the own guard +0x6C (exadd[2], FUN_0215FCD8 / FF3C in 0x0215EAEC). Call sites wired: attack state
+  0x02159EF8 (events 15 (help rows), 6, 10, 4 (+0xD2), FCB8, FCE4(0xE); 0xE on effective hits), FUN_0215A978 (event 8),
+  stand FUN_0215D3B4 (event 7), FUN_0215D53C (FCA0), FUN_02158B20 (event 9 on collision +0x158/+0x160 bit 0x200, event
+  0xB, +0x142 tick; `BattleFighterLink.Ability.cs`), deck callback codes 1 / 7 / 9 (FCAC), KO FUN_0215CE28 (event 0xC on
+  the attackers). Also from FUN_02158B20: collision +0x184 = chara +0xBC (0x100; the status 0x140 of FUN_021593E8 is not
+  ported) + +0xBE (help attack with +0xD3 ≥ 3 / 4: 0x33 / 0x80, 0x02159EF8; 0 on exit) with ability bit 0x4000 ×120/100
+  at HP ≤ 25 % (FUN_020784E4, effect 0x230017 once), +0x186 = 0x100. Event 0xD / FCE4(0xD) and the help-koma
+  abilities (FUN_020779CC) are wired since 2026-11-25 (support objects, below). Tests:
+  BattleAbilityTests.
+- Status slots (2026-11-25, agent 2): `BattleStatus.cs` / `BattleFighterLink.Status.cs` — chara +0x7C / +0x94, FUN_02158ED0
+  (collision +0x173 / +0x172, note command 10), the FUN_02158B20 slot loop, the 29 handlers of row table 0x02171168,
+  FUN_0215911C / FUN_021590FC / FUN_0215986C; KO credit +0x108 now set by doom (0x17). Display parts open (see TODO).
+- Note actions (2026-11-17, `BattleNoteActions.cs`; handler tables 0x0217200C → 0x02172000 / 0x02171FF4): type 4 =
+  sounds (sub 0 SE 0x7A/n; subs 1/2 use track +0xA4 / +0xA6 = deck entry +0x2E / +0x30 via FUN_02157114 and
+  FUN_0215F3E0, i.e. chr_b +0x30 / +0x32 + 2·type); type 3 sub 2 toggles collision +0x3C bit 0x20000000 (+0x90 |= 0x400000 when on). Not
+  translated: type 0 (30 subtypes, 0x02172084: motion branches). Type 2 (quake / show-hide), type 3 sub 1 (motion pause)
+  and the FUN_021554E0 undo were added 2026-11-18 (agent C).
+- Effects / display / colour (2026-11-18, agent C): `BattleEffects.cs` (CommonEffect_Init 0x0206C244, FUN_0206C7FC,
+  FUN_0215F6E4), `BattleDisplay.cs` (FUN_0206E468, FUN_0214DA28, FUN_0214E374), `BattleCharaColour.cs` (FUN_0215D6A0,
+  FUN_0215F0FC, CommonHSV modes 0x0209E290). Not translated: the GN generator nodes (FUN_0206CA8C) and type 0 notes.
+- Note type 0 and GN generators (2026-11-18, agent D): `BattleNoteBranch.cs` (FUN_02156188 → 30 subtypes 0x02172084,
+  slots FUN_021565A4 / 0x021710A8, 17 conditions 0x02172040, counter FUN_021561A8, +0xA1 / +0xA3; tables exported as range
+  02171098) inside `BattleNoteTrack.Update` (slot pass before the notes, as FUN_02155688). The jump is the motion controller's
+  vfunc 0xEC = 0x0201BFA0 → 0x0201F93C: the time moves to the key of the keyed "Marker" track whose value is the target
+  (vfunc 0xB8: current = previous, so only the notes at that key are read); without a keyed Marker only target 0 moves
+  the current time to 0 (FUN_0201BFC0, notes in [0, previous) newest first). The port's note track was already frame
+  based and equivalent for whole-frame steps (rate 60 → +0x1000 per frame); only the jump paths were added.
+  `BattleScene.NoteBranch.cs`: the character world and FUN_02157A44 query codes 0x41 (flip), 0x42 (deck +0x5DF), 0x43
+  (track shots +0x26 bit 0x80), 0x45 (chara +0x88 vs 0x021710E0); 0x40/0x44/0x46/0x49 answer 0. Condition 3
+  (FUN_020838C4) reads collision +0x88 / +0x8C from the edge pass 0x0207F050 (2026-11-25). Code 0x47 reads the per-pair statistics
+  (`BattleHitStats.cs`, 2026-11-26). Open: collision +0x28 joints (condition 10 / code 0x48, BattleColJoint.cs since 2026-11-26). The input queries FUN_021613C4 / FUN_02161440
+  in `BattleInputController` match the code. `BattleGenerators.cs` + `BattleScene.Generators.cs`: GN01–GN09 nodes from
+  the ALOD tree bound to the motion targets by name (FUN_0201EB60), constant tracks at the motion start, keyed tracks
+  (step FUN_0201E1E4) once per motion time in the 0xC0000 motion task, GenerateID FUN_02016220 → FUN_0206CA8C (2DPos,
+  EffectFlags bits 1/2/8/0x10, ParentLink, DrawPrio), commands 4 / 5 (FUN_0206C650 / FUN_0206C760); the CharaData
+  effect creators base + 0x38 and base + type·0x20 (FUN_02074728) are registered with `BattleEffects`. (GN Alpha, the draw order and the pit entry's FUN_0206C650:
+  done 2026-11-26, see below.)
+- Draw order and translucency (2026-11-26, agent 8; `BattleDrawOrder.cs`, `BattleScene.Draw.cs`): the top screen is
+  composed per pixel as the main 2D engine does — stage BG1–3 (record +6 priority, BattleMapBG_Create), BG0 = the 3D
+  layer (display 0x0203B404) at priority 1 (Battle_Add, FUN_0203E1F4), the characters as OBJ (CharaData SP01 DrawPrio
+  0xA2000 / 0xA1000, FUN_0215F3E0 + FUN_0215F578 → OBJ priority 2 by 0x0203F5C8). The 3D layer holds the effects,
+  the HUD window / markers, the tutorial's top stage, shots (0x8A000) and gimmick objects (0x89000) in draw-list
+  order (higher DrawPrio further back, newest in front); polygon alpha a = alpha·31 >> 12 (ITCM 0x01FF804C, 0 = not
+  drawn) blends within the layer and with the 2D pixel below (display mode 1, BG0 first target). Brightness masks
+  apply per layer (status masks 0xE / 0x2E). Drawables start at DrawPrio 0xC4000 (DAT_02093BC6, never written):
+  GN nodes (factory FUN_02024A30) and the character effect templates; clones copy the template (0x0201476C).
+  FUN_02015008 moves a drawable in 0xC1000…0xC7000 forward by 0x8000 when it turns translucent (back in
+  0xB9000…0xBF000). GN "Alpha" tracks run FUN_020239DC over the node's link list (node + live effects); FUN_0206CA8C
+  passes the node alpha (FUN_0206CE84) to a new effect. FUN_0206C650 (argument **(chara +0x1A0) = the current
+  koma's SP01 node) is wired at its ten call sites (attack 0x02159EF8, FUN_0215A978 ×2, FUN_0215BEA8, FUN_0215BF70,
+  FUN_0215C278, pit FUN_0215C360, 0x0215C704, guard exit 0x0215EED8, koma switch FUN_0215F324). 0x020AFC41 is set
+  only by TopMenu_CharaCreate (ov00 0x02155CB4) and cleared by its cleanup 0x0215608C. Ov06CharaSprite draws a
+  cell's parts ascending (last part in front). Open: items / grips / support objects' DrawPrio (drawn behind the
+  ordered 3D drawables), the SP01 Alpha / DrawPrio tracks, the layer priority swap (kind 4), the ParentLink node's task priority 0x8C000 (FUN_02012964; no visible effect) and vfunc 0x24.
+- Stage objects (2026-11-18, agent B): breakable walls (`BattleMapWall.cs`: BattleMapInitWall 0x021671E8, damage
+  FUN_02166FD4 → FUN_02167740 → FUN_02167958, break FUN_02167A20 / FUN_02162BA4, the collision manager's +0xFC pass
+  FUN_0207E664 on list +0x70) and the moving floors as collision objects (`BattleMapFloorCol.cs`: +0x34 = 0x800 objects,
+  list +0x98, FUN_02080660 / FUN_020802D0 landing, kind-0 joints FUN_0207BEF4 / FUN_0207C190 carrying the rider,
+  FUN_0207E148 / 0x0207E06C queries, FUN_02085D00 in the pit test). Frame order now: hit pass 0x9E000 (+ floor landing)
+  → floor callbacks 0x9F000 (FUN_02083F94, list 0 of FUN_02083B74) → move step 0xA1000 → joints 0xA2000 → floor records
+  0xA4000 → walls (+0xFC) and the stage contact (+0x104) — the manager task FUN_0207FB60 is at 0xA5000. Kind 6 in the
+  stage contact is the conveyor (FUN_02162A1C, map +0x20), not the moving floors.
+- Object manager and shots (2026-11-18, agent A): `BattleObj.cs` (Battle_ObjManCreate 0x02083204: pool, categories
+  FUN_02083CD8 / FUN_0208369C, update lists 0x9C000 / 0x9F000, cleanup 0xA3000, FUN_02083810), `BattleObjShot.cs`
+  (Battle_ObjShotManCreate 0x0216A7BC, task 0x88000; object shot types 0/15/21/22), wired in `BattleScene.Objects.cs`
+  (note commands 2/3, hit pass, stage contact for list +0x28 objects, motions, draw, CPU FieldObjects / Shot). Note:
+  FUN_02083624 is not a pure veneer — its 4th argument becomes FUN_020834D4's p3C (+0x3C base) and +0x38 = 0. Grab / join
+  joints: see "Grab joints" below; the object control manager: see "Support koma" below.
+- More shot types (2026-11-25, agent 5): `BattleObjShotTypes.cs` — 7 (ground runner), 8 (patrol; gimmick record 3),
+  9 (stuck to a player), 11 (at the nearest opponent, ≤ 128 px, optional wait), 13 (an object with its own note track
+  at 0x86000, kept in note slot +0x84 until an end request; note commands 0x19 / 0x1A attach / detach), 24 (spray of
+  short-lived objects from the 9-slot segment pool; gimmick record 1), 26. The slot clears FUN_021585B8 run on koma
+  switch / attack exit / damage; attack 15 / 16 shot counters are chara +0xF3 / +0xF4. FUN_0216E730 reads collision
+  +0x88 / +0x8C (2026-11-25).
+- Remaining shot types (2026-11-26): `BattleObjShotSegments.cs` — the segment family (objects in a slot of the pool
+  +0x1E7C, FUN_0216B514 / FUN_0216C5F0 / FUN_0216C958, fade FUN_0216CD9C, tasks at 0xA7000 carrying them with the shooter):
+  1 / 3 / 4 (a segment every 0x18 px), 2 (record +0x1C + 1 segments), 5 (pad-steered snake following the head's path,
+  FUN_0216C028), 14 (a crawling head with gravity and the edge stop), 23 (alternating motions, ov06 0x021716BC);
+  `BattleObjShotHoming.cs` — 6 / 16 (homing on the nearest opponent), 10 (motion by direction, v-flip FUN_0216DE00), 18
+  (homing, then back to the start), 12 / 20 (boomerangs: out, back to the shooter + offset, held), 17 / 19 (pad-steered;
+  shot +0x14 = the character's pad device word, `BattleScene._padWords`). Segment DrawPrio = the slot's highest + 0x1000
+  (from 0x8A000). The CPU's Shot reads FUN_0216A8F0 (`CpuObject`). Open: type 25 (its update walks entries from an unset
+  register: no shot).
+- Shot nodes (2026-11-30, `BattleShotNodeLookup.cs`): FUN_02010BB4 needs a 'C' resource found by FUN_02010644(id |
+  0x43000000) (the CharaData creators FUN_020107F4 clone templates of the same 'C' resources, FUN_02074C74 →
+  FUN_02010ADC); the motion comes from the first 'A' resource FUN_02010644(id | 0x41000000) whose set holds it
+  (FUN_0201C170). Ranged search: a version-2 archive serves ids in header +8…+0xC, an entry serves word ≤ request <
+  word + (entry +0xC & 0xFFFFFF) (jus_Class_02095EA0 vfuncs 0x14 / 0x3C / 0x40 / 0x44; `ResourceManager.FindRanged`).
+  The SP01 bank is the motion's TextureID track (constant, or keyed with step FUN_0201E1E4; `Ov06CharaSprite.BankResolver`).
+  762 of 766 real shot records of the jadv decks' characters now make their node (was: many missing, e.g. hs_b_01
+  0x7C143 in set 0x7C138). Left: gt_b_02 0x182A1 ('C' 0x182A0 serves it but set 0x182A0 has no such motion: the
+  original makes an object without a motion: since 2026-11-30 the port too, `BattleShotBareNode`, no records, not
+  drawn), type 9 with player −1, and the archive list's order (DAT_020A1E00; the port uses its mount order). Type 25
+  re-checked 2026-11-30: r4 at its walk is 0x199 / the new entry / slot + 0x100 by frame, so it stays untranslated.
+  2026-12-01: the bare node draws nothing on both paths (material ctor 0x020194EC: texture slot = DAT_020A1054, which
+  ITCM 0x01FF804C skips; only the binder vfunc 0xD4 applies TextureID; a CharaData template clone FUN_02074540 is bound with
+  index −1, vfunc_44 0x0201EF6C, so it has the default texture too) and never ends (controller 0x0209CEF8 is built in loop
+  mode by 0x0201B988; its step 0x0201BDEC ends only non-loop motions); gt_b_02 record 1 is fired by nothing. Type 9's player
+  byte: character notes, follow-ups FUN_0216EE44 and type 15 pass −1, type 22's per-hit records (FUN_0216F8D8) the hit player,
+  support notes chara +0x1E5; hk_b_01's records 1 / 4 / 7 come only from its type-22 records 0 / 3 / 6 (they work). With −1 the
+  original reads battle +0xD8 (Wi-Fi pause object, null offline) +0x1A8 = address 0x1A8: no MPU region → data abort →
+  OSi_ExceptionHandler 0x02054908 → endless loop 0x0205495C (freeze); the only such ROM path (bb_s_24 record 6 → 0) is
+  unreachable; the port reproduces the freeze anyway (owner, 2026-12-01): `IBattleShotHost.Abort` → `JusGame.Halt`, after
+  which `Frame()` does nothing (BattleShotPlayerTests).
+- Support / help koma (2026-11-25, agent 1): `BattleSupport.cs` (Battle_ObjCtrlManCreate 0x02168B88: pool of 10, task
+  FUN_021691CC at 0x87000, asleep in the hit-stop via FUN_02168CCC / FUN_02168CE0; FUN_02168CF4 create with the placement
+  test FUN_020836B4 and FUN_0216E6D4; kind setters 0x021726F8, states 0x02172720 = 0x0216967C / 0x021696D4 / 0x02169718 /
+  0x02169A58 (+ FUN_02169C48 / FUN_02169CB0) / 0x02169E84 (+ FUN_02169FA0) / 0x0216A084 (+ FUN_0216A568 / 0x0216A5D0 /
+  0x0216A604), end states 0x021726E8 = 0x0216943C (effect 0x220007) / 0x021694A4 (node scale x 1.0 → 0.1, y → 1.25 over
+  8 frames) / 0x02169630, release FUN_02168F88; the support CharaData FUN_02074CF4 (types 1 / 2: name table 0x02092700 =
+  JusTables "help" names, "chr/<name>.aar" only if present, "chr/<name>_<type+1>.aar", motion set base + 0x020924A4[type],
+  motion base + 0x021710E8[type]); bin/chr_s.bin = FUN_02077CB8). `BattleFighterLink.Support.cs`: deck callback codes 7
+  (the object, its life +0x20 = data +6, FUN_0207CF18 / CF78, +0x175, FCE4(0xD), +0x14 = FUN_021579E0), 8 (data +0x1B /
+  +0x1AC; +0x1B0 is never written), 10; FUN_02157958 (gauge +0x144, event 0xD, BattleCharaInfo 0x18) and FUN_021579E0.
+  `BattleScene.Support.cs`: the support note track (FUN_02158034 → FUN_0215807C commands 2/3/6/0xA/0xB/0xC/0xF/0x10/0x13/
+  0x14/0x17/0x18/0x1B/0x1C/0x1E/0x1F and queries 0x40/0x41/0x43/0x44/0x46/0x49, note types 2/3/4), drawing through the
+  object manager, the help koma's abilities (`BattleHelpKoma.cs`, FUN_020779CC + FUN_02077768's help loop → the target's
+  ability list / HP). CPU: `SupportOffset` reads chr_s as FUN_021751CC does (size · 8, not (size − 1) · 8); support nodes
+  no longer feed chr_b params. Tests: BattleSupportTests. Kind 4's targeting (2026-11-30, `Place4`, 0x02169718 with the
+  FUN_0216220C sweep) gets +0x33 from deck code 10, which the deck choice mode sends (note command 0 → FUN_02078A04,
+  FUN_02076510's choice branch in `BattleDeck.ChoiceStep`; the deck's touch comes from the chara task FUN_02156DDC);
+  BattleChoiceModeTests. The other EndChoice callers (2026-12-01, `BattleScene.SuddenDeath.cs`, `BattleFighterLink.SuddenDeath.cs`):
+  Battle_Add's sudden-death start 0x0214D858 (FUN_02150318: rules 3 / 7): rank 0 → FUN_02156FA4 (veneer to FUN_02078A30) +
+  FUN_0207871C(deck, 1); else FUN_02156FB4 (note task asleep FUN_02155674, EndChoice, hidden, col +0x3C 0x30000000,
+  FUN_0215CD2C → 0x1B; the pursuer FUN_02161800 is not ported) + marker hide FUN_02168660 + FUN_0215200C + FUN_0207871C(deck, 0);
+  camera FUN_02152028 / FUN_02152078 (BattleSuddenDeathTests). Open: the support's GN commands 4 / 5 and effect
+  templates, FUN_02169344 (+0x3A bit 4, never set), BattleCharaInfo +0x46, the note task's group mask (FUN_02155658).
+- Items (2026-11-25, agent 3): `BattleMapItem.cs` (BattleMapLoadItem 0x021644C4, task FUN_021650D0 at 0x8A000, items /
+  boxes / coins / bomb / strike and their callbacks up to FUN_02166B14), `BattleScene.Items.cs` (load, task, KO / wait / note
+  0xB drops FUN_0215D258 / FUN_021585D4), `BattleDirectContact.cs` (FUN_02081DDC on list +0x48 after the guard passes:
+  pick-ups → collision +0x40 bit 0x800, +0xE8 / +0x130, +0x172 / +0x173), `BattleFighterLink.ItemPickup` (FUN_02158B20 at
+  0x02158B94: heal / gauge, widgets 0x220001 / 0x220003 / 0x220005). Open items are listed in TODO.md.
+- Stage gimmicks, grips and trampolines (2026-11-25, agent 4; BattleMapGimmick.cs, BattleMapGrip.cs, BattleFighterLink.Grip.cs,
+  BattleScene.Gimmicks.cs): BattleMapGimmick_Create 0x02163188 (12 kinds, task 0x89000), grips (category 8, behind the walls
+  until FUN_02166D04 turns them on), list +0xA0 → FUN_020826A0 → kind-2 joint → state 0x10 (hang / climb / hop), trampolines
+  (FUN_020805E8 → state 0xF), the quake bit (map +0x3C bit 2 → grounded +0x78 bit 0x10000000 → state 0x15).
+- Wall sprites (2026-11-26, `BattleMapWallSprites.cs`, `BattleScene.WallSprites.cs`): FUN_02167E10 makes 2D-layer
+  drawables (jus_TagSPDB) under BG1's root, parented to the BG1 map node (BG work +0xC), using the BG1 texture (DSTX
+  0x400100, type 6). jus_TagSPDB::vfunc_07 0x02040250 registers a region in the layer list +0x4AC ordered by DrawPrio
+  (wall 0x32000, pieces 0x2D000, the map 0xC4000) whose writer FUN_02040B3C writes map entries = block first u16 +
+  per-cell u16 data (FUN_02045220) at the node's tile position; the compositor FUN_0203C5AC lets front regions win, so a
+  shown wall/piece replaces the stage map's entries (colour 0 included: a broken wall becomes a hole). Hidden = no
+  region (vfunc_05 → FUN_0203D764). The port rewrites the BG1 map entries before each draw; every ROM wall is on its
+  map's 8-px grid and every wall stage has BG1 in mode 1. No motion or task is attached to the wall sprites.
+- The CPU is ov11 (BattleAI.cpp), not ov10:
+  Battle_Add loads it with `jus_Overlay_SelectSlot2(1)` when +0x16E is set. `Scenes/Ov11` (2026-11-17/18, three
+  subagents + the lead) — the CPU plays: create / bind 0x02173024 / setters, virtual pad and pointer, personality
+  (ai_param.bin, index from the player records 0x020B0004 +0x34), AI deck and koma task, root / per-player / state
+  tasks, think, attack state 2 (12 steps, command and branch nodes), jump sub-states, probes (real objects in the
+  battle's collision engine), navigation (BattleAI_Move.cpp, chr/ai/move files, modes 1–8) and action states 5,
+  7–11, the result rating. Wired in `BattleScene` / `BattleAiWorld.cs` (+0x16E, CPU flags 0x020AFEC2, levels
+  0x020AFEC4, disable bits 0x020AFECC, devices latched at the frame start, AI tasks after the note tracks).
+  Corrections found while wiring (2026-11-18): FUN_02173144 only sets deck +0x24 bit 0 and wakes/sleeps the current
+  record's koma task — the deck task 0x91000 always runs (it had been gated, so a human player's position was never
+  tracked); the stage contact 0x0207E864 (not an exported function) keeps the floor records collision +0x90 / +0x98
+  / +0x9C (cleared per frame by FUN_0207F480) — now translated, the navigation reads them; BattleMapInit clears
+  record +0x15 bit 8 when gimmicks are off (0x020AFEBC), so soft friction no longer applies then.
+  2026-11-18: task 0x96000 (FUN_0217EE38 + handlers 0x02181A30, `BattleAiReact.cs`: field-object touch, incoming
+  attack reading, guard, counter, support wait, Down + A; the AB4C distance argument the decompiler drops was read
+  from the assembly; +0x7E latches at 0x1E as in the original). State 7 sub 3 (0x02180D9C) translated from the
+  assembly; its choice between three candidates reads uninitialised stack slots and the caller chain's r8, so the
+  port picks only when all candidates are equal and otherwise ends the state (logged). The support display node's
+  offset (`SupportOffset`) is read from chr_s since 2026-11-25; world reads still not modelled are documented in BattleAiWorld (object manager / field
+  objects, moving floors, walls, status data, shots, chara +0xC4 / +0x115 / +0x11D, collision +0x88 / +0x8C).
+  Test: a CPU player presses buttons and acts within 600 frames (fixed seed, FUN_02030F24).
 - Per-area notes from the subagents (attacks, HUD, rules, camera/stage objects, input/params/states) are in their
   files' doc comments. Key corrections: input bit 4 = Left and 8 = Right; state 2 = dash and state 4 = jump;
   the main loop only switches modes on hit-stop.
@@ -86,7 +325,8 @@
 Scenes 11, 12 and 44 all create `Battle::Battle_Add` (ov06 0x0214CD20). The battle core (collision,
 movement, objects, map BG, props, deck) is in arm9_main; ov06 holds the scene layer. ov12 (AL engine) is
 swapped out in most battles (`jus_Overlay_SelectEngine` loads the stub ov13 when 0x020AFEA0 ≠ 3);
-ov10 (WiFiGame) is resident and ov06 calls into it for the CPU/communication controllers.
+ov10 (WiFiGame) is resident outside battles with CPUs; when +0x16E is set Battle_Add swaps slot 2 to ov11 (BattleAI) and
+the CPU controllers / AI objects (0x02172A60, 0x02173004/14/24, 0x0217319C/F0, 0x0217329C) are ov11 code.
 
 Addresses are ov06 unless marked "main". "(Thumb)" functions are not decoded by the Ghidra export
 (their bodies are split into bogus ARM functions); they were read with capstone from the overlay file.
@@ -108,7 +348,7 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
 1. Sound/comm prep: FUN_0207367C(0) if 0x020AFEB9, FUN_0207379C, FUN_02073778, `CommWrap_Loading_Create`,
    FUN_02087F58/48/20; 0x020A0C4D = 1.
 2. Work: +0x154 kind, +0x164 exit code = 0, +0x144 main task (FUN_02026F94, priority 0x9A000).
-3. +0x16E "uses ov10 controllers": 0 when wireless (thunk_FUN_0208C51C), kinds 6/7 → 0x020AFEC3 > 0, else 1.
+3. +0x16E "uses the ov11 CPU controllers": 0 when wireless (thunk_FUN_0208C51C), kinds 6/7 → 0x020AFEC3 > 0, else 1.
 4. +0x158 player count = 0x020AFE90, +0x15C local player = 0x020AFE98.
 5. Rule/mode switch on the kind → r6 (rule index into the table at 0x02170EAC, 12-byte rows
    {init, check, result}) and uVar12 (row of the 2-byte table 0x02170D88: pause kind, window kind).
@@ -128,10 +368,10 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
     FUN_02153BC8, `Battle_MarkerCreate` 0x02167F20 (+0xF0), `Battle_ComicDeckCreate` 0x02152110 (+0xF4,
     the local player's deck on the touch screen; not for FUN_02087724() == 2).
 11. Mount chr/ChrBin.aar; `Battle_ObjManCreate` (main 0x02083204, +0x108); `BattleMapInit` 0x02161CB4
-    (+0x104); FUN_02161BBC; when +0x16E: `jus_Overlay_SelectSlot2(1)` and ov10 0x02172A60 (+0x128).
+    (+0x104); FUN_02161BBC; when +0x16E: `jus_Overlay_SelectSlot2(1)` and ov11 BattleAI_Create 0x02172A60 (+0x128).
 12. Per player: start position/facing FUN_02162B60 (map info), controller pair (FUN_02028920/FUN_020208EC
-    pad, FUN_020875B0/D8 wireless, or ov10 0x02173004/14 CPU), `Battle_CharaCreate` 0x02156A38
-    (+0xDC+4i), marker link, camera target FUN_02151FF4(i, &phys.pos), ov10 AI object 0x02173024
+    pad, FUN_020875B0/D8 wireless, or ov11 0x02173004/14 CPU), `Battle_CharaCreate` 0x02156A38
+    (+0xDC+4i), marker link, camera target FUN_02151FF4(i, &phys.pos), ov11 AI object 0x02173024
     (+0x12C+4i; level 0x020AFEC4+i, 0x020AFEC8+i, 0x020AFECC+4i).
 13. `Battle_PauseWiFiCreate` (+0xD8), `Battle_PauseCreate(pause kind)` (+0xD4), `Battle_DemoKoCreate`
     (+0xD0), `Battle_WindowCreate(window kind, local, count, deck)` (+0xEC), `Battle_ObjCtrlManCreate`
@@ -167,7 +407,7 @@ FUN_0214F950 (result): `0x02170EB4[rule * 0xC]()` and, per player, FUN_020789C0(
 | Rules | table 0x02170EAC (init/check/result per rule), FUN_0214F804 setup (time limit 0x020AFEAC or 0x116F for rules 3/7), FUN_02150F64 default check |
 | Camera | Battle_CameraCreate 0x02151BE8 (two nodes), FUN_02152078 (target = player), update FUN_02151E2C (quarter-step ease, node A = (0x80 − x, 0x78 − y), quake +0x2A with MT19937 FUN_02031070) |
 | Character | Battle_CharaCreate 0x02156A38 (work 0x1F0): task FUN_02156DDC, deck hook FUN_021574CC, object FUN_02083624 → callback FUN_021570EC, position FUN_02157024 (pos &lt;&lt; 4 into the node or the physics object), pursuer FUN_02161608, note track FUN_021553E0, state setup FUN_02157114 / 02159C90 / 0215D2E4 / 0215DA64 / 0215DDEC / 021586D0, input FUN_021610D4 |
-| Character data | Battle_CharaDataInit 0x0215F050, FUN_0215F3E0 (battle koma 0xA2, support 0xA1), FUN_0215F540, FUN_0215F578 (CharaData_Create main 0x02074580 → FUN_02074728 battle / FUN_02074CF4 help, Battle_PrmDataInit 0x021702BC from 0x021714A4[type]) |
+| Character data | Battle_CharaDataInit 0x0215F050, FUN_0215F3E0 (battle koma 0xA2, support 0xA1), FUN_0215F540, FUN_0215F578 (CharaData_Create main 0x02074580 → FUN_02074728 battle / FUN_02074CF4 support (types 1–2; type 0 help: none), Battle_PrmDataInit 0x021702BC from 0x021714A4[type]) |
 | Physics / collision | main: Battle_MoveManCreate 0x02082A38, Battle_ColManCreate 0x0207AD3C, Battle_ColObjCreate 0x0207AEDC, Battle_ColJointManCreate 0x0207BD40, Battle_ColPrmManCreate 0x0207C4C0, Battle_ObjManCreate 0x02083204 |
 | Hit / damage / shots | Battle_ObjShotManCreate 0x0216A7BC, Battle_ObjCtrlManCreate 0x02168B88, Battle_CharaPropInit main 0x0207AA7C |
 | Map | BattleMapInit 0x02161CB4, BattleMapBG_Create main 0x02083FCC, BattleMapMoveFloorCreate main 0x02085704, BattleMapLoadItem 0x021644C4, BattleMapGripLoad 0x02166B48, BattleMapInitWall 0x021671E8, BattleMapGimmick_Create 0x02163188 |
@@ -198,6 +438,11 @@ States (id → state function, exit). These come from the 28 FUN_02157494 call s
   grounded → state 6), attacks FUN_02159D7C(2) and (0), FUN_0215DCAC, FUN_0215E9A0, FUN_0215DB50,
   jump FUN_0215D860 (+0x1D4 jump-input check; air jumps +0xD8 max / +0xD9 count), walk FUN_0215D6F8 (left/
   right or status 0x15/0x1E → state 1); motion set FUN_02157450(chara, n) (0 stand, 1 walk, 2 jump, 7/8).
+  FUN_02157450 first resets the props (FUN_0207A878: every work's count 0), then FUN_0215F278 → FUN_02023894 →
+  FUN_0201C170 → controller vfunc 0xD4 = the binder 0x0201F11C, which applies the new motion's constant tracks at once
+  and ends with vfunc 0xCC = 0x0201F734 (keyed tracks at time 0). So the collision rects are back before the engine
+  pass of that frame (`Fighter.PlayMotion` → `ColProps.Apply(…, 0)`, 2026-11-25); without it a rider on a moving floor
+  lost the floor contact every time its landing motion restarted.
 - Walk (1): the same checks, then FUN_0215EF58 → FUN_0215EFC0(chara, speed, 1). The speed comes from
   FUN_02158A68: +0xB8, ±25 % for +0x88 = 8 / 0x24, −70 % for +0xA0 = 0x16. It goes into the move object's input
   vx (sign by direction, the facing via FUN_02083950). Without input it returns to stand (FUN_0215D2E4).
@@ -213,8 +458,23 @@ collision-parameter callback 0x0207D9AC zeroes vy on contact.
   FUN_0207FBD0 / 02080C70 / 02080E5C / 020801FC / 02080510 / 020805E8 / 020802D0 / 02080C28. Callbacks sit at
   +0xFC…+0x148.
 - In battle, FUN_02161BBC replaces those callbacks with the battle versions (pointers at ov06 0x02161C68):
-  +0xFC 0x0207E664, +0x100 0x0207F050, **+0x104 0x0207E864 = stage contact**, +0x108 0x0207F2CC, … The
-  generic +0x104 0x0207D9AC is only the world clamp (y 0…512 px, x 64…960 px).
+  +0xFC 0x0207E664, +0x100 0x0207F050, **+0x104 0x0207E864 = stage contact**, +0x108 0x0207F2CC, +0x10C 0x0207E018,
+  +0x110 0x0207E06C, +0x114 0x0207E280, +0x118 0x0207E2B0, +0x11C 0x0207E2C0, +0x120 0x0207E318, +0x124 0x0207E338,
+  +0x128 0x0207E4C8, +0x12C 0x0207E4D8, +0x134 0x0207E5FC, +0x138 0x0207E2E0, +0x13C 0x0207E5B8, +0x140 0x0207E4FC,
+  +0x144 0x0207E148, +0x148 0x0207E634. The generic +0x104 0x0207D9AC is only the world clamp (y 0…512 px, x 64…960 px).
+  Only +0xFC / +0x100 / +0x104 are passes (FUN_0207FB60); the rest are queries made through the wrappers
+  0x0207D1A8… on demand. Status 2026-11-25: +0xFC walls, +0x100 edges (`BattleStageEdge.cs`), +0x104 contact,
+  +0x10C / +0x110 / +0x124 / +0x144 (AI world, floors), +0x114 (shots' FloorY), +0x134 (shots' conveyor) are ported
+  where their callers are. +0x108 0x0207F2CC (a sweep of list +0xB0's records that sets +0x78 bits 0x1000000 /
+  0x2000000 on a wall facing the motion) has **no caller** in any export or in the ARM9 / ov06 / ov10 / ov11 / ov12
+  code (byte scan for `ldr rX,[rY,#0x108]` + `blx/bx rX`: only unrelated vtable calls), so it is not translated;
+  +0x120 / +0x128 / +0x12C / +0x138 / +0x13C / +0x140 / +0x148 are translated only where a ported caller needs them.
+- The edge pass 0x0207F050 (`BattleStageEdge.cs`, 2026-11-25): list +0x90 = objects grounded the frame before (+0x78
+  bit 0x20 after FUN_0207F480's rebuild & 0xECBFC800 | (& 0x30F) << 4, which the fighters now get too —
+  `BuildEdgeListAndRebuild78`); +0x88 / +0x8C = distance to the floor record's left / right end (through linked
+  neighbours 0x02162DC4 / 0x02162E0C), +0x78 |= 0x8000000 within 4 px (never cleared), and with +0x78 bit 0x4000000
+  objects moving outwards are held on the record (x clamped, move +0x34 0x40 / 0x80). Read by FUN_020838C4 (note
+  condition 3, note type 1 sub 7), the CPU's sub-state 2 and FUN_0216E730.
 - Grid: stage .bin map info (u32 +4) +0x34. Cells are 8 bytes, 16×16 px, 0x40 per row:
   {s16 record, u8 kind, u8 flag (0 = collides), u16 left, u16 top}. FUN_02161BAC gives the index;
   FUN_0207E050 gives the kind at a point.
@@ -225,8 +485,10 @@ collision-parameter callback 0x0207D9AC zeroes vy on contact.
 - 0x0207E864: the body box = collision object +0x70/+0x74 (current/previous: the first collision box from
   the motion, else the default 0x02092E50 = {0, −8, 4, 8}), x ±4 px. It sets +0x78 bits: 1 ceiling,
   2 grounded, 4/8 walls, 0x100 solo floor, 0x400 wall flag, 0x400000 kind-7 pit; stops velocity into the
-  surface; floor record +0x15 bit 8 → soft friction. Not ported: attached objects, moving floors (kind 6),
-  the floor-contact record.
+  surface; floor record +0x15 bit 8 → soft friction; floor records +0x90 / +0x98 / +0x9C; the conveyor push (kind 6,
+  FUN_02162A1C: move +0x38 = ±0x0209FED8[conveyor +2] by conveyor +3, not with +0x78 bit 0x200000; 2026-11-25); the
+  sweep result dropped for objects with +0x34 bits 0x1000 | 0x200 and a record with +0x18 bit 2. The attached objects
+  of collision +0x28 (0x0207EB90…0x0207EC40) are `BattleColJoints.ContactBits` (2026-11-26).
 - Move object allocation FUN_02082C34 (from the assembly): position, friction x 0x20 / y 8, max speed 0x20,
   flags 1 | 8 (| 0x200 when the manager is frozen).
 
@@ -247,7 +509,10 @@ between the previous and current time are dispatched.
 - **Type 1 = movement** (0x02172020): sub 0 stop (held velocity off, vx = vy = 0, move flag 0x1000);
   sub 1 gravity off/on (move flag 2); sub 2 FUN_02155604 toggle; sub 3 velocity now (vx = s8·0x20,
   mirrored by facing; vy = s8·−0x7E); sub 4 hold a velocity for N frames (+0x9C/+0x9E/+0xA0 → move
-  +0x2C/+0x2E each frame); sub 5 / sub 7 wall- / 0x400-contact watches (+0x90 bits); sub 6 FUN_0207D11C toggle.
+  +0x2C/+0x2E each frame); sub 5 / sub 7 watches (+0x90 bits 0x10000 / 0x40000): FUN_02155688 tests +0x78 bits 4 / 8 (walls) and
+  FUN_020838C4(obj, 0x400) (within 4 px of the floor edge) after the notes and fires FUN_021567E8 once (vx = vy = 0,
+  held vx negated, facing turned round; latches 0x20000 / 0x80000) — ported 2026-11-25 (`BattleNoteTrack.Watch`);
+  sub 6 FUN_0207D11C toggle.
 - Use across all 474 battle motion sets with notes: type 1 subs 0–4 = 1837 / 660 / 1238 / 1567 / 426;
   type 3 sub 0 = 3909; type 4 sub 0 = 3228.
 
@@ -304,5 +569,30 @@ Next:
 - Character table bit 0 (CharaData +0x8E, texture swap when flipped) for characters 14, 23, 36, 45.
 - The battle's initial character state/motion (the slice uses motion base + 0, TopMenu's idle).
 - BG layer modes 1/3 (affine) and the camera never scaling: rendered as plain text layers.
-- Draw order between the stage layers and the OBJ characters (slice: characters in front).
+- Draw order between the stage layers and the OBJ characters: answered 2026-11-26 (`BattleDrawOrder.cs`): the
+  characters are OBJ priority 2 (DrawPrio 0xA2000), the stage layers priority 2 or 3, so the characters are in front of
+  every stage layer, and the 3D layer (BG0, priority 1: effects, HUD, shots, gimmicks) is in front of both.
 - The pause menu item → exit code mapping, and the rule result functions.
+- Grab joints (2026-11-26, agent 6, `BattleColJoint.cs`, `BattleScene.Joints.cs`, `BattleFighterLink.Joints.cs`): joint
+  kind 1 of BattleColJoint.cpp (kind 0 = moving floors in BattleMapFloorCol.cs, kind 2 = grips in BattleMapGrip.cs).
+  Attack record bit 12 → +0x14 0x1000000 (grab), bit 14 → 0x2000000 (join) (table 0x0209FD44); record +0x18 0x2000 /
+  0x10000 (bits 19 / 20) set the victim's +0x40 0x80 / +0x44 2. FUN_02080F14 / FUN_02081DDC → FUN_02081AB0 (lists +0xB8 /
+  +0xC0), FUN_02082780 (thinning, RNG bit 3) / FUN_02082984 after FUN_020826A0 → FUN_0207BF50 (victim frozen: move +0x34
+  0x400), FUN_0207C190's kind-1 loop (0xA2000, after kinds 2 and 0; a release ends the loop — also fixed in the grip
+  loop), FUN_0207C070 / FUN_0207D418, FUN_02080F14's filters (+0x64 immune to 0x1000000; already joined → not applied;
+  a landing hit releases +0x40&6 / +0x64 / +0x28 unless +0x44 bit 2), FUN_0207FBD0's joint check (+0x44 bit 2: only the
+  holder hits), the stage contact's attached-object pass, FUN_0207FB60's FUN_0207CCD4 for released objects. Character:
+  damage state 0x0215AF34 → 0x0215B568 with v = 0 while held, 0x0215B648 waits while +0x28 ≠ 0; pit FUN_0215C360 /
+  0x0215C488 / 0x0215C5D4 and state 0x15 release; note condition 10 / code 0x48; shot record flag 0x400000. Test:
+  BattleColJointTests (a real grab: op_b_04 motion 0x2B holds the opponent about 100 frames). Not translated: the shared
+  0x80-joint pool, FUN_0207D858 (record removal).
+
+### CPU and item parity follow-up (2026-12-04)
+
+- FUN_02177C60 / FUN_02178250: retain native route search and moving-floor link rebuild; safely stop or replan when a floor contact or link disappears instead of following an invalid/stale route. Bound scratch rows to 0x18 entries.
+- FUN_0217F9A8: use the original grounded/pit-contact gate for item approach. Stable field-object identity follows the object lifetime.
+- FUN_0207B414: latch support-probe pixel coordinates in the collision task; AI reads the previous collision pass. Supply fighter +0xC4, +0x115 and +0x11D from live combat state instead of placeholders.
+- FUN_0201F7EC / FUN_0201F11C: restore FF8n -> FF0n marker loops, one-shot bypass bit and immediate motion collision binding. Re-evaluate collision/generator tracks on automatic marker jump.
+- BattleMapLoadItem: create initial boxes before fighters, matching native initialization sequence.
+- Verified: 108 authored movement profiles over 36 stages; 36-stage CPU movement smoke; moving-floor graph rebuild using authored type limits; 34 collectible variants through live contact/removal; J Power and symbol score exactly once; bomb expiry/explosion/removal; marker loop/release.
+- Outstanding: FUN_02180D9C support selection reads uninitialized score stack slots and potentially uninitialized registers in the original ARM code. Existing conservative handling retained pending native runtime tracing. No frame-by-frame DS reference comparison; full cross-platform route completion and every pickup effect not independently established.

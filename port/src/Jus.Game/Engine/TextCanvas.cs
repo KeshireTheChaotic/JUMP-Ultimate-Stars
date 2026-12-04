@@ -19,6 +19,12 @@ namespace Jus.Game.Engine;
 ///   half-width glyphs (font flag 4 only). Each 8x8 tile it touches takes the current palette index
 ///   (SetFontPaletteIndex, +0x174 / the tile map at +0x194).
 /// - Clear (vfunc_28): cursor to (0, 0), bitmap cleared.
+/// - Inline glyphs (Put after the two space checks): a code in the text's own table (+0x40) or the font's table (font
+///   +0x1C, <see cref="AlftFont.InlineGlyphs"/>) draws no pixels: the entry's node is copied (vfunc 0x18), parented to
+///   the text node (+0x38, vfunc 0xD4 / 0xB4) and shown; with entry +0xE ≠ 0 (always for FUN_021CB798's entries) it is
+///   placed at (x − left, y − top) and the cursor advances by |right − left| (FUN_021AD69C). The text's own table (+0x40)
+///   is not used by any translated caller. The port records the placements in <see cref="Inline"/>; the caller draws the
+///   nodes. Alignment (vfunc_37) does not count them (no translated caller aligns text with inline glyphs).
 ///
 /// Drawing: colour 0 is empty. In the engine's default mode (+0x172 = 0, vfunc_41 0x021C9758 switches it)
 /// Put (0x021C8B18) writes a glyph's colour 0 as colour 1, and the palette upload FUN_021C8510 replaces
@@ -40,6 +46,13 @@ public sealed class TextCanvas
     public int CursorX { get; set; }
     public int CursorY { get; set; }
 
+    /// <summary>An inline glyph placed by <see cref="Put"/>: the node registered for <paramref name="Code"/> at
+    /// (<paramref name="X"/>, <paramref name="Y"/>) relative to the text node.</summary>
+    public readonly record struct InlinePlacement(int Code, int X, int Y, object? Node);
+
+    /// <summary>The inline glyphs placed since the last <see cref="Clear"/>, in print order.</summary>
+    public List<InlinePlacement> Inline { get; } = [];
+
     public TextCanvas(AlftFont font, int width, int height)
     {
         Font = font;
@@ -56,6 +69,7 @@ public sealed class TextCanvas
     {
         CursorX = CursorY = 0;
         Array.Clear(_pixels);
+        Inline.Clear();
     }
 
     public void Print(string text) => Print(ShiftJis.Encode(text));
@@ -92,6 +106,12 @@ public sealed class TextCanvas
         int w = Font.CellWidth, h = Font.CellHeight;
         if (code == 0x20) { CursorX += w >> 1; return; }
         if (code == 0x8140) { CursorX += w; return; }
+        if (Font.InlineGlyphs.TryGetValue(code, out var g))
+        {
+            Inline.Add(new InlinePlacement(code, CursorX - g.Left, CursorY - g.Top, g.Node));
+            CursorX += Math.Abs(g.Right - g.Left);                                        // FUN_021AD69C
+            return;
+        }
         int glyph = Font.GlyphIndex(code);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
@@ -108,7 +128,9 @@ public sealed class TextCanvas
     }
 
     /// <summary>Draw the bitmap with its top-left corner at (x, y).</summary>
-    public void Draw(IScreen screen, int x, int y, double alpha = 1.0)
+    public void Draw(IScreen screen,int x,int y,double alpha=1.0)=>DrawClipped(screen,x,y,0,0,IScreen.Width,IScreen.Height,alpha);
+
+    public void DrawClipped(IScreen screen,int x,int y,int left,int top,int right,int bottom,double alpha=1.0)
     {
         var px = screen.Pixels;
         var pal = Font.Image.Palette;
@@ -116,11 +138,11 @@ public sealed class TextCanvas
         for (int ty = 0; ty < Height; ty++)
         {
             int dy = y + ty;
-            if (dy < 0 || dy >= IScreen.Height) continue;
+            if (dy < Math.Max(0,top) || dy >= Math.Min(IScreen.Height,bottom)) continue;
             for (int tx = 0; tx < Width; tx++)
             {
                 int dx = x + tx;
-                if (dx < 0 || dx >= IScreen.Width) continue;
+                if (dx < Math.Max(0,left) || dx >= Math.Min(IScreen.Width,right)) continue;
                 int c = _pixels[ty * Width + tx];
                 if (c <= 1) continue;
                 int index = PaletteAt(tx, ty) * 16 + c;

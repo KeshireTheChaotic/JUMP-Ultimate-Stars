@@ -13,6 +13,8 @@ No guessed translations: the provided Japanese text is preserved as written.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from pathlib import Path
 
 from jus_formats import bintables, kshape
 
@@ -23,6 +25,7 @@ RECORD_BYTES = 4
 ABILITY_RECORDS = 57
 PATH_DATA = "bin/ability.bin"
 PATH_TEXT = "bin/ability_t.bin"
+SEMANTICS_PATH = Path(__file__).with_name("passive_ability_semantics.json")
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,11 @@ class PassiveCatalog:
             PassiveAbility(i, texts[i][0], (texts[i][1], texts[i][2]), data[4*i:4*i+4])
             for i in range(ABILITY_RECORDS)
         )
+        # Evidence-aware editor annotations; the ROM records remain authoritative.
+        semantics = json.loads(SEMANTICS_PATH.read_text(encoding='utf-8'))
+        if len(semantics) != ABILITY_RECORDS or any(s.get('id') != i for i, s in enumerate(semantics)):
+            raise ValueError('Passive ability semantics catalog must have IDs 0..56 in order')
+        self.semantics = tuple(semantics)
 
     def for_card(self, card: kshape.Card) -> PassiveAbility | None:
         if card.raw[6] != PASSIVE_KIND:

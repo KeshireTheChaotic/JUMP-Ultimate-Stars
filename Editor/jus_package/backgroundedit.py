@@ -14,7 +14,7 @@ import struct
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from jus_formats import altm, dsig as dsigmod, ncl
+from jus_formats import altm, dsig as dsigmod, dstx, ncl
 from jus_package import scenes, tilemap
 from jus_formats.binary import u16, is_dscp, dscp_unwrap, dscp_wrap
 from jus_package.project import DataRoot, split
@@ -319,6 +319,12 @@ def plan_background_import(root: DataRoot, layer: scenes.Layer,
         raise PaletteMismatch(palette_errors, first_error)
 
     preserved = _other_map_references(root, layer, other_layers)
+    if prefix and prefix[5] in (0x05, 0x06):
+        # The DSTX's own panels use the same DSIG as an external ALTM map.
+        # Remap edited ALTM cells rather than rewriting visible panel tiles.
+        layout = dstx.parse_layout(image_body)
+        mask = 0x3ff if layout.mode6 else 0xff
+        preserved.update(entry & mask for panel in layout.panel_maps for entry in panel.cells)
     original_uses = defaultdict(list)
     for i, value in enumerate(m.entries):
         original_uses[altm.entry_tile(value)].append(i)

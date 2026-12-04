@@ -22,6 +22,7 @@ public sealed partial class SoundEngine
     private readonly SoundTables _t;
     private readonly Channel[] _ch = new Channel[16];
     private readonly List<SeqPlayer> _players = [];
+    private readonly HashSet<SeqPlayer> _paused = [];
     private readonly Dictionary<int, Bank> _banks = [];
     private readonly Dictionary<int, WaveArchive> _waves = [];
     private readonly Dictionary<int, SequenceData> _seqFiles = [];
@@ -104,6 +105,17 @@ public sealed partial class SoundEngine
         Start(new SeqPlayer(this, data.Data, e.Offset, e.Bank, e.Volume, e.ChannelPriority, e.PlayerPriority, e.Player, (archive, index)));
     }
 
+    /// <summary>FUN_0205B944 sends the pause command to players that already exist.
+    /// Sequences started later, such as menu sounds, can still play.</summary>
+    public void PauseSequences(bool paused)
+    {
+        lock (_players)
+        {
+            _paused.Clear();
+            if (paused) _paused.UnionWith(_players);
+        }
+    }
+
     /// <summary>Stops every sequence on <paramref name="player"/> (-1 = all); <paramref name="fadeFrames"/>
     /// fades it out over that many sound frames first.</summary>
     public void Stop(int player = -1, int fadeFrames = 0)
@@ -111,6 +123,20 @@ public sealed partial class SoundEngine
         lock (_players)
         {
             foreach (var p in _players.Where(p => player < 0 || p.Player == player))
+            {
+                if (fadeFrames <= 0) p.Finish(true);
+                else p.FadeOut(fadeFrames);
+            }
+            _players.RemoveAll(p => p.Done);
+        }
+    }
+
+    /// <summary>Stop only a standalone sequence, not other sequences sharing its SDAT player.</summary>
+    public void StopSequence(int sequence, int fadeFrames = 0)
+    {
+        lock (_players)
+        {
+            foreach (var p in _players.Where(p => p.Id == (sequence, -1)))
             {
                 if (fadeFrames <= 0) p.Finish(true);
                 else p.FadeOut(fadeFrames);
@@ -174,7 +200,7 @@ public sealed partial class SoundEngine
                 }
                 foreach (var c in _ch)
                 {
-                    if (!c.Active) continue;
+                    if (!c.Active || (c.Owner is { } player && _paused.Contains(player))) continue;
                     int s = c.NextSample(ref _noiseSeed);
                     // channel volume register × data shift, then linear pan (DS mixer)
                     int v = s * c.Volume >> 7 >> c.ShiftBits;
@@ -192,11 +218,13 @@ public sealed partial class SoundEngine
     /// <summary>Advances one sound frame: sequencer ticks, then envelopes / LFO / channel registers.</summary>
     internal void Frame()
     {
-        foreach (var p in _players) p.Frame();
+        foreach (var p in _players)
+            if (!_paused.Contains(p)) p.Frame();
         _players.RemoveAll(p => p.Done && !_ch.Any(c => c.Active && c.Owner == p));
+        _paused.RemoveWhere(p => !_players.Contains(p));
         foreach (var c in _ch)
         {
-            if (!c.Active) continue;
+            if (!c.Active || (c.Owner is { } player && _paused.Contains(player))) continue;
             UpdateChannel(c);
         }
     }

@@ -364,9 +364,10 @@ bit-1 split lifecycle and the attribute bit-24 vs bit-25 distinction,
 DSIG v2 `b7`, ALOD property
 descriptors, ALTM screen/priority/scroll assignment, DSTX flags 0x05/0x06 (tile-panel auxiliary grids decoded; final screen draw/palette/parent placement pending), stage `.cam`, the exact battle-state
 fields behind each branch condition, `chara_action` sub-code semantics, and in-game draw
-order of overlapping effect pieces (the editor draws atlas pieces last-on-top and OBJ
-pieces first-on-top, matching OAM priority). The DS draw path itself was not confirmed
-in an emulator.
+order of overlapping effect pieces in an emulator. The editor draws both OBJ and atlas
+pieces last-on-top, from the draw code: OBJ pieces are written in ascending order into
+OAM entries taken from the top down (ARM9 `0x0203f5c8`, upload `0x02041164`), so a later
+piece has the lower OAM index; atlas pieces step the depth per piece (ITCM `0x01ff804c`).
 
 ### NoteTrack-triggered Pursuer effects (2026-11-04)
 

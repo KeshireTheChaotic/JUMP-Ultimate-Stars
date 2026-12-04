@@ -116,8 +116,8 @@ public sealed class BattleMoveFloorRecord
 /// data +0 archive index (0x02172568: item archive name), +1 s8 rate (percent), +2 u16 (work +0x14E),
 /// +4..+9 six s8 weights (× rate), +0xA..+0xF six s8 (× data +0x11 × 100, the J Power items), +0x11 s8,
 /// +0x14 a 12-byte table (work +0x28; rule 0xC replaces it with 0x02172570), +0x20 the spawn points,
-/// 12 bytes each (work +0x2C; work +0x80 = their end). The item spawning itself (0x60 item objects,
-/// item/itemprob.ipf, FUN_021662C4 / FUN_021657D4) is not translated.</summary>
+/// 12 bytes each (work +0x2C; work +0x80 = their end). The item spawning (0x60 item objects,
+/// item/itemprob.ipf, FUN_021662C4 / FUN_021657D4) is <see cref="BattleMapItems"/> (BattleMapItem.cs).</summary>
 public sealed class BattleItemBlock
 {
     /// <summary>A spawn point: s32 x, s32 y (24.8 px), u32 (not read here).</summary>
@@ -158,7 +158,8 @@ public sealed class BattleItemBlock
 /// (24.8 px: BattleMapGripInit passes them to FUN_02165438, which stores x &lt;&lt; 4 / y &lt;&lt; 4 into the 20.12 node
 /// position), +8 image (motion 0x300042 + n, item/item.aar), +9..+0xB not read by
 /// the loader. Each grip object gets collision +0x78 |= 0x30000 and friction 0; FUN_021650B4(obj, 1),
-/// FUN_02165D10(obj, 1). BattleMapInitWall disables the grips a wall covers (FUN_02166D04(grips, i, 0)).</summary>
+/// FUN_02165D10(obj, 1). BattleMapInitWall disables the grips a wall covers (FUN_02166D04(grips, i, 0)). Translated in
+/// <see cref="BattleMapGrips"/> (BattleMapGrip.cs).</summary>
 public readonly record struct BattleGripRecord(int X, int Y, byte Image, byte P9, byte PA, byte PB)
 {
     public BattleGripRecord(ReadOnlySpan<byte> r)
@@ -166,10 +167,9 @@ public readonly record struct BattleGripRecord(int X, int Y, byte Image, byte P9
 }
 
 /// <summary>A gimmick record (BattleMapGimmick_Create 0x02163188, only when the gimmick setting
-/// 0x020AFEBC is on): +0 u32 size, +4 / +8 s32 x / y (unit not read: the gimmicks are not translated), +0xC type (handler table
-/// 0x021715C0: eight init functions 0x021638A4…0x02163A1C), +0x10 type data (the gimmick work +0xC).
-/// The gimmick behaviour (task FUN_021634FC, stage/&lt;name&gt;_gimmick.aar, image 0x401200) is not
-/// translated.</summary>
+/// 0x020AFEBC is on): +0 u32 size, +4 / +8 s32 x / y (24.8 px: FUN_02163630 stores them &lt;&lt; 4 into the 20.12 node
+/// position), +0xC type (init table 0x021715C0 / task table 0x02171590, 12 entries each), +0xD image (motion 0x401200 + n),
+/// +0x10 type data (the gimmick entry's +0xC). Translated in <see cref="BattleMapGimmicks"/> (BattleMapGimmick.cs).</summary>
 public sealed class BattleGimmickRecord(byte[] d, int o, int size)
 {
     public int Offset => o;
@@ -177,6 +177,7 @@ public sealed class BattleGimmickRecord(byte[] d, int o, int size)
     public int X => BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(o + 4));
     public int Y => BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(o + 8));
     public byte Type => d[o + 0xC];
+    public byte Image => d[o + 0xD];
     public ReadOnlySpan<byte> TypeData => d.AsSpan(o + 0x10, size - 0x10);
 }
 
@@ -282,7 +283,8 @@ public sealed class BattleConveyor(ushort p0, byte p2, byte p3, byte animA, byte
 /// +0xC / +0xD (work +0x2F / +0x30), +0xE..+0x11 the four extra pieces' types (−1 = none; placed at
 /// (0, −16), (0, +56), (−16, 0), (+64, 0) px from the record by FUN_02167E10 with depth 0x2D, the main piece
 /// with type 0 and depth 0x32), +0x12 / +0x13 the grips it covers (−1 = none; disabled at creation).
-/// The damage/break logic (BattleMapWall.cpp, reset FUN_0216769C) is not translated.</summary>
+/// The damage/break logic is translated in <see cref="BattleMapWalls"/> (BattleMapWall.cs); the reset FUN_0216769C
+/// (BattleMapInit's param 2 == 1 path: breaks every wall and frees the sprites) is not.</summary>
 public readonly record struct BattleWallRecord(short Record, short Strength, short A, short B, short C, short D,
     byte PC, byte PD, sbyte PieceUp, sbyte PieceDown, sbyte PieceLeft, sbyte PieceRight, sbyte GripA, sbyte GripB)
 {

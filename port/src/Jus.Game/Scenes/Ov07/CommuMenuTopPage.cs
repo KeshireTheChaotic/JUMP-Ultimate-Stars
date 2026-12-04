@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov00;
 using Jus.Game.Scenes.Ov05;
 
 namespace Jus.Game.Scenes.Ov07;
@@ -82,7 +83,6 @@ namespace Jus.Game.Scenes.Ov07;
 ///   (FUN_020735E4).
 ///
 /// Not translated (unknown):
-/// - CommonInfo's character and text on the top screen (only info/bg is drawn, labelled);
 /// - the focus decoration's position: 0x0214F970 places it at the (x0, y0) of the rectangle at its impl
 ///   +0xA0 (stored by its vfunc 0x13C, 0x021B89F8), but the caller that passes that rectangle for a
 ///   plain widget is not found, so the cursor sprite is not drawn;
@@ -110,7 +110,8 @@ public sealed class CommuMenuTopPage : ISceneTask
     private readonly JusGame _game;
     private readonly CommuMenuScene _menu;
     private readonly Stage _stage = new();
-    private readonly TileBackground _baseBg, _topRight, _infoBg;
+    private readonly TileBackground _baseBg, _topRight;
+    internal CommonInfo HelpPanel { get; }
     private int _baseCounter;                                  // BaseBG work +4
     private readonly Widget _left, _right;                     // +0x2C, +0x30
     private readonly RecordedMotionPlayer _leftMotion, _rightMotion;
@@ -169,8 +170,9 @@ public sealed class CommuMenuTopPage : ISceneTask
         ApplyNcl(baseImg, res.Read("Commu/com_bg.ncl"));
         _baseBg = new TileBackground(baseImg, AltmMap.Load(res, "info/bg.atm"));
         _topRight = new TileBackground(DsigImage.Load(res, "Commu/top_right.dig"), AltmMap.Load(res, "Commu/top_right.atm"));
-        // CommonInfo (top screen) draws info/bg on the sub engine's BG2 (stand-in: background only)
-        _infoBg = new TileBackground(DsigImage.Load(res, "info/bg.dig"), AltmMap.Load(res, "info/bg.atm"));
+        HelpPanel = new CommonInfo(game, 9, title: 0);                          // CommonInfo_Create(9, 0, 1, -1)
+        if (game.Tables?.CommuTopInfo is null)
+            p.Log("CommuMenuTop: help message tables unavailable (ov07 0x02168A20/0x02168A3C); re-run jus extract");
 
         res.Mount("Common/button.aar");
         res.Mount("Commu/top_obj_3d.aar");
@@ -254,7 +256,6 @@ public sealed class CommuMenuTopPage : ISceneTask
         game.PlayMusic(5, 0);                                                   // FUN_020734E0(5), FUN_0207361C(5, 0)
         _rightMotion.Play(1);
         _leftMotion.Play(3);
-        p.Log("CommuMenuTop: CommonInfo (top screen text) is not translated");
     }
 
     /// <summary>FUN_021517F4: build a deck object (FUN_02076908) and, for each saved deck i below the
@@ -276,7 +277,7 @@ public sealed class CommuMenuTopPage : ISceneTask
     /// <summary>Commu/com_bg.ncl (FUN_0215102C → FUN_0201710C → FUN_02029730, whose format handler in
     /// the registry 0x020A1690 is not read): "NCCL" header (0x10) and a "PALT" section whose colours
     /// start at +0x10 (0x200 bytes, 256 colours). The section layout is read from the file only.</summary>
-    private static void ApplyNcl(DsigImage image, byte[] ncl)
+    internal static void ApplyNcl(DsigImage image, byte[] ncl)
     {
         if (ncl.Length < 0x20 || ncl[0x10] != (byte)'P') return;
         int n = Math.Min(image.Palette555.Length, (ncl.Length - 0x20) / 2);
@@ -325,6 +326,7 @@ public sealed class CommuMenuTopPage : ISceneTask
         }
         _stage.Update();
         _cursorGlow.Update();
+        HelpPanel.Update();
         Draw();
     }
 
@@ -565,9 +567,22 @@ public sealed class CommuMenuTopPage : ISceneTask
     }
 
     /// <summary>FUN_0214F784: the CommonInfo text for the focused item (tables 0x02168A20 / 0x02168A3C;
-    /// id 12 while locked uses message 4) → CommonInfo func_0x021BD730. Not translated (CommonInfo is not
-    /// ported here): only the item is remembered.</summary>
-    private void Info(int id) => InfoItem = id;
+    /// id 12 while locked uses message 4) → CommonInfo func_0x021BD730.</summary>
+    private void Info(int id)
+    {
+        InfoItem = id;
+        if (id == 12 && _quizLocked) HelpPanel.Show(4);
+        else if (_game.Tables?.CommuTopInfo is { } messages)
+        {
+            int message = id switch
+            {
+                >= 4 and <= 6 when id - 4 < messages.Left.Length => messages.Left[id - 4],
+                >= 8 and <= 15 when id - 8 < messages.Right.Length => messages.Right[id - 8],
+                _ => 0x92,
+            };
+            if (message != 0x92) HelpPanel.Show(message);
+        }
+    }
 
     /// <summary>Decide on a focused widget: the left items' collision handler 0x0214FD04 and focus target
     /// 0x02150344, the items' handler 0x0215022C → table 0x02169504[id].</summary>
@@ -730,8 +745,7 @@ public sealed class CommuMenuTopPage : ISceneTask
 
         var top = p.TopScreen;
         top.Clear(0xFF000000);
-        _infoBg.Draw(top);
-        top.DrawText(8, 8, $"CommonInfo item {InfoItem} (stand-in)", 0xFF9AA4B2);
+        HelpPanel.Draw(top);
         _window.Draw(bottom);                                                   // main engine = bottom here
     }
 

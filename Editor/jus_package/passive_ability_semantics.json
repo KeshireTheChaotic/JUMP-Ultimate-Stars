@@ -1,0 +1,1976 @@
+[
+  {
+    "id": 0,
+    "name": "None",
+    "description": "No passive ability",
+    "mechanic": "No ability; ID zero is not appended to ability lists",
+    "domains": [
+      "none"
+    ],
+    "category": 0,
+    "subtype": 0,
+    "parameter_signed": 0,
+    "raw_hex": "00 00 00 00",
+    "original_name": "なし",
+    "original_description_lines": [
+      "",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x02077A74"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 3,
+    "used_by_koma": [
+      873,
+      874,
+      875
+    ],
+    "assigned": true
+  },
+  {
+    "id": 1,
+    "name": "Triple Jump",
+    "description": "Jump 3 times in a row.",
+    "mechanic": "Allows two additional air actions rather than one; three jumps total",
+    "domains": [
+      "movement"
+    ],
+    "category": 0,
+    "subtype": 1,
+    "parameter_signed": 0,
+    "raw_hex": "00 01 00 00",
+    "original_name": "Triple|Jump",
+    "original_description_lines": [
+      "Jump|3|times|in|a|row.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x02157114"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 5,
+    "used_by_koma": [
+      21,
+      306,
+      436,
+      588,
+      667
+    ],
+    "assigned": true
+  },
+  {
+    "id": 2,
+    "name": "Wall Jump",
+    "description": "You can jump off a wall by jumping against it, then pushing A.",
+    "mechanic": "Unlocks a qualifying wall-kick movement branch",
+    "domains": [
+      "movement",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 2,
+    "parameter_signed": 0,
+    "raw_hex": "00 02 00 00",
+    "original_name": "Wall|Jump",
+    "original_description_lines": [
+      "You|can|jump|off|a|wall|by|jumping",
+      "against|it,|then|pushing|A."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215E1D0"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 3,
+    "used_by_koma": [
+      386,
+      497,
+      531
+    ],
+    "assigned": true
+  },
+  {
+    "id": 3,
+    "name": "Aerial Dash",
+    "description": "Ability to dash in mid-air.",
+    "mechanic": "Permits dash initiation while airborne",
+    "domains": [
+      "movement"
+    ],
+    "category": 0,
+    "subtype": 3,
+    "parameter_signed": 0,
+    "raw_hex": "00 03 00 00",
+    "original_name": "Aerial|Dash",
+    "original_description_lines": [
+      "Ability|to|dash|in|mid-air.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215DF18"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 7,
+    "used_by_koma": [
+      0,
+      84,
+      227,
+      309,
+      639,
+      653,
+      792
+    ],
+    "assigned": true
+  },
+  {
+    "id": 4,
+    "name": "Auto Guard",
+    "description": "Consumes SP to automatically guard when you're not attacking.",
+    "mechanic": "Automatically guard qualifying hits; charge 0x3200 native SP units",
+    "domains": [
+      "defense",
+      "gauge"
+    ],
+    "category": 0,
+    "subtype": 4,
+    "parameter_signed": 0,
+    "raw_hex": "00 04 00 00",
+    "original_name": "Auto|Guard",
+    "original_description_lines": [
+      "Consumes|SP|to|automatically",
+      "guard|when|you're|not|attacking."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215E9A0"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 10,
+    "used_by_koma": [
+      87,
+      93,
+      493,
+      524,
+      560,
+      586,
+      758,
+      790,
+      819,
+      850
+    ],
+    "assigned": true
+  },
+  {
+    "id": 5,
+    "name": "Perfect Guard",
+    "description": "SP increases when performing a guard immediately when hit.",
+    "mechanic": "Guard contact in the timing window awards 0x1400 native SP units",
+    "domains": [
+      "defense",
+      "gauge"
+    ],
+    "category": 0,
+    "subtype": 5,
+    "parameter_signed": 0,
+    "raw_hex": "00 05 00 00",
+    "original_name": "Perfect|Guard",
+    "original_description_lines": [
+      "SP|increases|when|performing",
+      "a|guard|immediately|when|hit."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215EAEC"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 10,
+    "used_by_koma": [
+      18,
+      95,
+      337,
+      358,
+      407,
+      413,
+      644,
+      680,
+      713,
+      745
+    ],
+    "assigned": true
+  },
+  {
+    "id": 6,
+    "name": "Hold On",
+    "description": "Prevents knock-back while guarding on the ground.",
+    "mechanic": "Guard enables a special contact/knockback flag",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 6,
+    "parameter_signed": 0,
+    "raw_hex": "00 06 00 00",
+    "original_name": "Hold|On",
+    "original_description_lines": [
+      "Prevents|knock-back|while",
+      "guarding|on|the|ground."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215EAEC"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      6,
+      27,
+      130,
+      132,
+      633,
+      704
+    ],
+    "assigned": true
+  },
+  {
+    "id": 7,
+    "name": "Super Recovery",
+    "description": "After being KO'ed, the maximum limit of J-Soul is increased.",
+    "mechanic": "On qualified KO/recovery, add 0x400 to current Koma maximum HP",
+    "domains": [
+      "health",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 7,
+    "parameter_signed": 0,
+    "raw_hex": "00 07 00 00",
+    "original_name": "Super|Recovery",
+    "original_description_lines": [
+      "After|being|KO'ed,|the|maximum",
+      "limit|of|J-Soul|is|increased."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215C704",
+      "0x020784B8"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 3,
+    "used_by_koma": [
+      286,
+      344,
+      450
+    ],
+    "assigned": true
+  },
+  {
+    "id": 8,
+    "name": "Status Resistance",
+    "description": "The recovery rate from status ailments is increased.",
+    "mechanic": "Accelerate applicable status effect countdown",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 8,
+    "parameter_signed": 0,
+    "raw_hex": "00 08 00 00",
+    "original_name": "Status|Resistance",
+    "original_description_lines": [
+      "The|recovery|rate|from|status",
+      "ailments|is|increased."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x02158B20"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 9,
+    "used_by_koma": [
+      25,
+      292,
+      322,
+      510,
+      528,
+      559,
+      636,
+      730,
+      865
+    ],
+    "assigned": true
+  },
+  {
+    "id": 9,
+    "name": "Physical Def+",
+    "description": "Damage received from physical attacks is reduced.",
+    "mechanic": "Against damage element kind 1, subtract 25% of incoming scaled damage",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 9,
+    "parameter_signed": 0,
+    "raw_hex": "00 09 00 00",
+    "original_name": "Physical|Def+",
+    "original_description_lines": [
+      "Damage|received|from|physical",
+      "attacks|is|reduced."
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 2,
+    "used_by_koma": [
+      133,
+      820
+    ],
+    "assigned": true
+  },
+  {
+    "id": 10,
+    "name": "Blades Def+",
+    "description": "Decreases damage taken from Blades.",
+    "mechanic": "Against damage element kind 2, subtract 25% of incoming scaled damage",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 10,
+    "parameter_signed": 0,
+    "raw_hex": "00 0a 00 00",
+    "original_name": "Blades|Def+",
+    "original_description_lines": [
+      "Decreases|damage|taken|from|Blades.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 9,
+    "used_by_koma": [
+      66,
+      145,
+      331,
+      394,
+      490,
+      808,
+      829,
+      856,
+      890
+    ],
+    "assigned": true
+  },
+  {
+    "id": 11,
+    "name": "Strike Weakness",
+    "description": "Slightly increased damage taken from strikes",
+    "mechanic": "Against damage element kind 1, add 25% of incoming scaled damage",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 11,
+    "parameter_signed": 0,
+    "raw_hex": "00 0b 00 00",
+    "original_name": "打撃弱点",
+    "original_description_lines": [
+      "打撃攻撃を受けた時のダメージが少し",
+      "大きくなってしまうマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 12,
+    "name": "Slash Weakness",
+    "description": "CONFLICT: ability name implies slashing weakness; Japanese description says slashing damage is reduced",
+    "mechanic": "Native damage computation adds 25% against element kind 2; Japanese description wrongly says reduction",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 12,
+    "parameter_signed": 0,
+    "raw_hex": "00 0c 00 00",
+    "original_name": "斬撃弱点",
+    "original_description_lines": [
+      "剣や刀の相手からの斬られるダメージが",
+      "軽減される能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "Japanese description contradicts the native damage calculator. ID12 adds +25% incoming element-kind-2 damage (FUN_020823E4).",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 13,
+    "name": "Clearance",
+    "description": "Decreases damage taken from Special Attacks.",
+    "mechanic": "Against physical-category attack records (category 4/5 or hitbox high nibble), subtract 25% scaled damage",
+    "domains": [
+      "defense",
+      "attack"
+    ],
+    "category": 0,
+    "subtype": 13,
+    "parameter_signed": 0,
+    "raw_hex": "00 0d 00 00",
+    "original_name": "Clearance",
+    "original_description_lines": [
+      "Decreases|damage|taken|from",
+      "Special|Attacks."
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      272,
+      323,
+      506,
+      517,
+      556,
+      599
+    ],
+    "assigned": true
+  },
+  {
+    "id": 14,
+    "name": "Deep",
+    "description": "Attack-Up when health is low.",
+    "mechanic": "At HP <=25%, multiply combat collision rate by 120/100",
+    "domains": [
+      "attack"
+    ],
+    "category": 0,
+    "subtype": 14,
+    "parameter_signed": 0,
+    "raw_hex": "00 0e 00 00",
+    "original_name": "Deep",
+    "original_description_lines": [
+      "Attack-Up|when|health|is|low.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x02158B20"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 7,
+    "used_by_koma": [
+      12,
+      203,
+      245,
+      315,
+      352,
+      676,
+      738
+    ],
+    "assigned": true
+  },
+  {
+    "id": 15,
+    "name": "Strikes Back",
+    "description": "Increases J-Soul of battle komas after recovering from a KO.",
+    "mechanic": "At qualified KO/recovery, gain one maximum SP level",
+    "domains": [
+      "health",
+      "gauge"
+    ],
+    "category": 0,
+    "subtype": 15,
+    "parameter_signed": 0,
+    "raw_hex": "00 0f 00 00",
+    "original_name": "Strikes|Back",
+    "original_description_lines": [
+      "Increases|J-Soul|of|battle|komas",
+      "after|recovering|from|a|KO."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215C704",
+      "0x02078328"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      110,
+      364,
+      553,
+      567,
+      710,
+      862
+    ],
+    "assigned": true
+  },
+  {
+    "id": 16,
+    "name": "Collector",
+    "description": "Gain more SP from coins.",
+    "mechanic": "Source: gain more SP when collecting coins",
+    "domains": [
+      "item",
+      "gauge"
+    ],
+    "category": 0,
+    "subtype": 16,
+    "parameter_signed": 0,
+    "raw_hex": "00 10 00 00",
+    "original_name": "Collector",
+    "original_description_lines": [
+      "Gain|more|SP|from|coins.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 4,
+    "used_by_koma": [
+      176,
+      271,
+      443,
+      494
+    ],
+    "assigned": true
+  },
+  {
+    "id": 17,
+    "name": "Wasteful",
+    "description": "Reduced SP gained from coins",
+    "mechanic": "Source: gain less SP when collecting coins",
+    "domains": [
+      "item",
+      "gauge"
+    ],
+    "category": 0,
+    "subtype": 17,
+    "parameter_signed": 0,
+    "raw_hex": "00 11 00 00",
+    "original_name": "浪費",
+    "original_description_lines": [
+      "コインを取った時の必殺魂の増え方が",
+      "少なくなってしまうマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 18,
+    "name": "Cooking",
+    "description": "Gain more health from food.",
+    "mechanic": "Source: heal more from food",
+    "domains": [
+      "item",
+      "health"
+    ],
+    "category": 0,
+    "subtype": 18,
+    "parameter_signed": 0,
+    "raw_hex": "00 12 00 00",
+    "original_name": "Cooking",
+    "original_description_lines": [
+      "Gain|more|health|from|food.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 4,
+    "used_by_koma": [
+      44,
+      72,
+      197,
+      843
+    ],
+    "assigned": true
+  },
+  {
+    "id": 19,
+    "name": "Big Eater",
+    "description": "Less health restored from food",
+    "mechanic": "Source: heal less from food",
+    "domains": [
+      "item",
+      "health"
+    ],
+    "category": 0,
+    "subtype": 19,
+    "parameter_signed": 0,
+    "raw_hex": "00 13 00 00",
+    "original_name": "大食い",
+    "original_description_lines": [
+      "食べ物アイテムで回復するＪ魂の量が",
+      "少なくなってしまうマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 20,
+    "name": "Machine",
+    "description": "Electrical shock paralysis lasts longer",
+    "mechanic": "Shock duration becomes 0x14 rather than 10 during its native state transition",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 20,
+    "parameter_signed": 0,
+    "raw_hex": "00 14 00 00",
+    "original_name": "機械",
+    "original_description_lines": [
+      "電気でしびれる時間が長くなってしまう",
+      "マイナス能力。"
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215BEA8"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 21,
+    "name": "Direct Hit",
+    "description": "Increased damage taken from special attacks",
+    "mechanic": "Against physical-category attack records (category 4/5 or hitbox high nibble), add 25% scaled damage",
+    "domains": [
+      "defense",
+      "attack"
+    ],
+    "category": 0,
+    "subtype": 21,
+    "parameter_signed": 0,
+    "raw_hex": "00 15 00 00",
+    "original_name": "直撃",
+    "original_description_lines": [
+      "必殺技で受けるダメージが大きくなって",
+      "しまうマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x020823E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 22,
+    "name": "Guard+",
+    "description": "Increases the strength of your guard.",
+    "mechanic": "In guard, increase guard threshold from 0x41 to 0x82",
+    "domains": [
+      "defense",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 22,
+    "parameter_signed": 0,
+    "raw_hex": "00 16 00 00",
+    "original_name": "Guard+",
+    "original_description_lines": [
+      "Increases|the|strength|of|your",
+      "guard."
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x0215EAEC"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 16,
+    "used_by_koma": [
+      40,
+      53,
+      94,
+      116,
+      198,
+      209,
+      243,
+      263,
+      402,
+      410,
+      438,
+      587,
+      652,
+      686,
+      728,
+      811
+    ],
+    "assigned": true
+  },
+  {
+    "id": 23,
+    "name": "Heavyweight",
+    "description": "Shorter knockback travel distance",
+    "mechanic": "For attack reaction type 6, reduce horizontal and vertical knockback components by one half",
+    "domains": [
+      "movement",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 23,
+    "parameter_signed": 0,
+    "raw_hex": "00 17 00 00",
+    "original_name": "重量級",
+    "original_description_lines": [
+      "攻撃などで吹き飛ばされる時の距離が短く",
+      "なる能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x02080F14"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 24,
+    "name": "Lightweight",
+    "description": "Longer knockback travel distance",
+    "mechanic": "For attack reaction type 6, increase horizontal and vertical knockback components by one half",
+    "domains": [
+      "movement",
+      "collision"
+    ],
+    "category": 0,
+    "subtype": 24,
+    "parameter_signed": 0,
+    "raw_hex": "00 18 00 00",
+    "original_name": "軽量級",
+    "original_description_lines": [
+      "攻撃などで吹き飛ばされる時の距離が長く",
+      "なってしまうマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x02157114",
+      "0x02083BE0",
+      "0x0215FB3C",
+      "0x02080F14"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 25,
+    "name": "No Shock",
+    "description": "Grant immunity to Shock effect.",
+    "mechanic": "Source: immune to Shock",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 25,
+    "parameter_signed": 0,
+    "raw_hex": "00 19 00 00",
+    "original_name": "No|Shock",
+    "original_description_lines": [
+      "Grant|immunity|to|Shock|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 3,
+    "used_by_koma": [
+      63,
+      545,
+      593
+    ],
+    "assigned": true
+  },
+  {
+    "id": 26,
+    "name": "No Freeze",
+    "description": "Grant immunity to Freeze effect.",
+    "mechanic": "Source: immune to Freeze",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 26,
+    "parameter_signed": 0,
+    "raw_hex": "00 1a 00 00",
+    "original_name": "No|Freeze",
+    "original_description_lines": [
+      "Grant|immunity|to|Freeze|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 7,
+    "used_by_koma": [
+      240,
+      262,
+      334,
+      351,
+      376,
+      612,
+      624
+    ],
+    "assigned": true
+  },
+  {
+    "id": 27,
+    "name": "No Burn",
+    "description": "Grant immunity to Burn effect.",
+    "mechanic": "Source: immune to Burn",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 27,
+    "parameter_signed": 0,
+    "raw_hex": "00 1b 00 00",
+    "original_name": "No|Burn",
+    "original_description_lines": [
+      "Grant|immunity|to|Burn|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 3,
+    "used_by_koma": [
+      449,
+      603,
+      805
+    ],
+    "assigned": true
+  },
+  {
+    "id": 28,
+    "name": "No Confusion",
+    "description": "Grant Immunity to Confusion effect.",
+    "mechanic": "Source: immune to Confusion",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 28,
+    "parameter_signed": 0,
+    "raw_hex": "00 1c 00 00",
+    "original_name": "No|Confusion",
+    "original_description_lines": [
+      "Grant|Immunity|to|Confusion",
+      "effect."
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      82,
+      113,
+      185,
+      270,
+      570,
+      578
+    ],
+    "assigned": true
+  },
+  {
+    "id": 29,
+    "name": "No Poison",
+    "description": "Grant Immunity to Poison effect.",
+    "mechanic": "Source: immune to Poison",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 29,
+    "parameter_signed": 0,
+    "raw_hex": "00 1d 00 00",
+    "original_name": "No|Poison",
+    "original_description_lines": [
+      "Grant|Immunity|to|Poison|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      154,
+      367,
+      397,
+      585,
+      666,
+      782
+    ],
+    "assigned": true
+  },
+  {
+    "id": 30,
+    "name": "No Judgment",
+    "description": "Grant Immunity to Judgment effect.",
+    "mechanic": "Source: immune to Judgment",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 30,
+    "parameter_signed": 0,
+    "raw_hex": "00 1e 00 00",
+    "original_name": "No|Judgment",
+    "original_description_lines": [
+      "Grant|Immunity|to|Judgment|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 8,
+    "used_by_koma": [
+      148,
+      206,
+      264,
+      348,
+      419,
+      442,
+      573,
+      577
+    ],
+    "assigned": true
+  },
+  {
+    "id": 31,
+    "name": "No Paralysis",
+    "description": "Grant Immunity to Paralysis effect.",
+    "mechanic": "Source: immune to Paralysis",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 31,
+    "parameter_signed": 0,
+    "raw_hex": "00 1f 00 00",
+    "original_name": "No|Paralysis",
+    "original_description_lines": [
+      "Grant|Immunity|to|Paralysis",
+      "effect."
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 2,
+    "used_by_koma": [
+      716,
+      722
+    ],
+    "assigned": true
+  },
+  {
+    "id": 32,
+    "name": "No Blindness",
+    "description": "Grant Immunity to Blindness effect.",
+    "mechanic": "Source: immune to Blindness",
+    "domains": [
+      "status",
+      "defense"
+    ],
+    "category": 0,
+    "subtype": 32,
+    "parameter_signed": 0,
+    "raw_hex": "00 20 00 00",
+    "original_name": "No|Blindness",
+    "original_description_lines": [
+      "Grant|Immunity|to|Blindness",
+      "effect."
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 4,
+    "used_by_koma": [
+      379,
+      529,
+      647,
+      654
+    ],
+    "assigned": true
+  },
+  {
+    "id": 33,
+    "name": "No Speed-down",
+    "description": "Grant Immunity to Speed-down effect.",
+    "mechanic": "Source: immune to Speed-down",
+    "domains": [
+      "status",
+      "movement"
+    ],
+    "category": 0,
+    "subtype": 33,
+    "parameter_signed": 0,
+    "raw_hex": "00 21 00 00",
+    "original_name": "No|Speed-down",
+    "original_description_lines": [
+      "Grant|Immunity|to|Speed-down",
+      "effect."
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 4,
+    "used_by_koma": [
+      182,
+      305,
+      731,
+      734
+    ],
+    "assigned": true
+  },
+  {
+    "id": 34,
+    "name": "No Seal",
+    "description": "Grant Immunity to Seal effect.",
+    "mechanic": "Source: immune to Seal",
+    "domains": [
+      "status",
+      "attack"
+    ],
+    "category": 0,
+    "subtype": 34,
+    "parameter_signed": 0,
+    "raw_hex": "00 22 00 00",
+    "original_name": "No|Seal",
+    "original_description_lines": [
+      "Grant|Immunity|to|Seal|effect.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 2,
+    "used_by_koma": [
+      304,
+      561
+    ],
+    "assigned": true
+  },
+  {
+    "id": 35,
+    "name": "See-through",
+    "description": "See invisible komas.",
+    "mechanic": "Source: can see invisible Koma",
+    "domains": [
+      "visibility"
+    ],
+    "category": 0,
+    "subtype": 35,
+    "parameter_signed": 0,
+    "raw_hex": "00 23 00 00",
+    "original_name": "See-through",
+    "original_description_lines": [
+      "See|invisible|komas.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 7,
+    "used_by_koma": [
+      31,
+      163,
+      188,
+      236,
+      289,
+      400,
+      729
+    ],
+    "assigned": true
+  },
+  {
+    "id": 36,
+    "name": "Positive Effects Disabled",
+    "description": "Beneficial passive abilities do not take effect",
+    "mechanic": "Source: beneficial abilities are suppressed",
+    "domains": [
+      "status",
+      "negative"
+    ],
+    "category": 0,
+    "subtype": 36,
+    "parameter_signed": 0,
+    "raw_hex": "00 24 00 00",
+    "original_name": "プラス効果無効",
+    "original_description_lines": [
+      "アビリティのプラス効果が得られなく",
+      "なるマイナス能力。"
+    ],
+    "code_addresses": [
+      "0x0215FB3C"
+    ],
+    "verification": "source description + native registration",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  },
+  {
+    "id": 37,
+    "name": "Unlimited Special Gauge",
+    "description": "SP-cost actions no longer consume SP",
+    "mechanic": "Sets infinite gauge flag; negative SP spending is suppressed",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 0,
+    "subtype": 37,
+    "parameter_signed": 0,
+    "raw_hex": "00 25 00 00",
+    "original_name": "必殺技無制限",
+    "original_description_lines": [
+      "必殺魂を使うアクションを行っても",
+      "必殺魂が減らなくなる能力。"
+    ],
+    "code_addresses": [
+      "0x0215FB3C",
+      "0x02157114",
+      "0x020781E4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 1,
+    "used_by_koma": [
+      888
+    ],
+    "assigned": true
+  },
+  {
+    "id": 38,
+    "name": "Assault",
+    "description": "Increases SP when attacking with or blocking a Battle Koma.",
+    "mechanic": "Event 5: increase outgoing and blocked-hit SP gains by exadd[5].A<<8",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 1,
+    "subtype": 5,
+    "parameter_signed": 0,
+    "raw_hex": "01 05 00 00",
+    "original_name": "Assault",
+    "original_description_lines": [
+      "Increases|SP|when|attacking|with|or",
+      "blocking|a|Battle|Koma."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FD00"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 11,
+    "used_by_koma": [
+      9,
+      69,
+      90,
+      122,
+      234,
+      370,
+      604,
+      618,
+      707,
+      787,
+      799
+    ],
+    "assigned": true
+  },
+  {
+    "id": 39,
+    "name": "Combo",
+    "description": "Increases SP when attacking or blocking chain attacks.",
+    "mechanic": "Event 6: increased hit/blocked-hit SP gain from combo count 3 onward",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 1,
+    "subtype": 6,
+    "parameter_signed": 0,
+    "raw_hex": "01 06 00 00",
+    "original_name": "Combo",
+    "original_description_lines": [
+      "Increases|SP|when|attacking|or",
+      "blocking|chain|attacks."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FD7C"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 8,
+    "used_by_koma": [
+      28,
+      151,
+      200,
+      318,
+      361,
+      630,
+      683,
+      717
+    ],
+    "assigned": true
+  },
+  {
+    "id": 40,
+    "name": "Deposition",
+    "description": "SP gauge increases when you don't move or attack.",
+    "mechanic": "Event 7: gain exadd[7].B per qualifying stand update after counter 0x121",
+    "domains": [
+      "gauge",
+      "movement"
+    ],
+    "category": 1,
+    "subtype": 7,
+    "parameter_signed": 0,
+    "raw_hex": "01 07 00 00",
+    "original_name": "Deposition",
+    "original_description_lines": [
+      "SP|gauge|increases|when|you|don't|move",
+      "or|attack."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FEAC"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 11,
+    "used_by_koma": [
+      32,
+      125,
+      131,
+      191,
+      199,
+      230,
+      391,
+      550,
+      655,
+      754,
+      817
+    ],
+    "assigned": true
+  },
+  {
+    "id": 41,
+    "name": "Fury",
+    "description": "Increases SP when multi-hitting.",
+    "mechanic": "Event 8: gain SP with incoming consecutive-hit counter >=3",
+    "domains": [
+      "gauge",
+      "defense"
+    ],
+    "category": 1,
+    "subtype": 8,
+    "parameter_signed": 0,
+    "raw_hex": "01 08 00 00",
+    "original_name": "Fury",
+    "original_description_lines": [
+      "Increases|SP|when|multi-hitting.",
+      ""
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FEE8"
+    ],
+    "verification": "conflict: inspect runtime trigger/damage direction",
+    "notes": "Original description says multi-hitting; handler reads incoming damage-hit counter.",
+    "assigned_count": 14,
+    "used_by_koma": [
+      15,
+      75,
+      128,
+      160,
+      173,
+      252,
+      416,
+      466,
+      482,
+      689,
+      721,
+      769,
+      813,
+      816
+    ],
+    "assigned": true
+  },
+  {
+    "id": 42,
+    "name": "Hunt",
+    "description": "Increases SP when breaking item boxes.",
+    "mechanic": "Event 9: gain exadd[9].A<<8 on qualifying collision events",
+    "domains": [
+      "gauge",
+      "item"
+    ],
+    "category": 1,
+    "subtype": 9,
+    "parameter_signed": 0,
+    "raw_hex": "01 09 00 00",
+    "original_name": "Hunt",
+    "original_description_lines": [
+      "Increases|SP|when|breaking",
+      "item|boxes."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x02158B20",
+      "0x0215FF4C"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 7,
+    "used_by_koma": [
+      23,
+      39,
+      54,
+      103,
+      165,
+      269,
+      836
+    ],
+    "assigned": true
+  },
+  {
+    "id": 43,
+    "name": "Counterattack",
+    "description": "Increases SP when attacking or blocking while your health is low.",
+    "mechanic": "Event 10: increase SP gained from attacks/blocks when HP <=25%",
+    "domains": [
+      "gauge",
+      "attack",
+      "defense"
+    ],
+    "category": 1,
+    "subtype": 10,
+    "parameter_signed": 0,
+    "raw_hex": "01 0a 00 00",
+    "original_name": "Counterattack",
+    "original_description_lines": [
+      "Increases|SP|when|attacking|or",
+      "blocking|while|your|health|is|low."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FE14"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 8,
+    "used_by_koma": [
+      221,
+      261,
+      298,
+      427,
+      459,
+      720,
+      748,
+      802
+    ],
+    "assigned": true
+  },
+  {
+    "id": 44,
+    "name": "Bravery",
+    "description": "SP Gauge increases if you don't switch komas or use supports.",
+    "mechanic": "Event 11: gain exadd[11].B after no-switch/support counter 0x2D1",
+    "domains": [
+      "gauge",
+      "support"
+    ],
+    "category": 1,
+    "subtype": 11,
+    "parameter_signed": 0,
+    "raw_hex": "01 0b 00 00",
+    "original_name": "Bravery",
+    "original_description_lines": [
+      "SP|Gauge|increases|if|you|don't",
+      "switch|komas|or|use|supports."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FF74"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 9,
+    "used_by_koma": [
+      26,
+      78,
+      157,
+      224,
+      258,
+      279,
+      403,
+      765,
+      777
+    ],
+    "assigned": true
+  },
+  {
+    "id": 45,
+    "name": "Soul Eater",
+    "description": "Increases SP when you KO an opponent.",
+    "mechanic": "Event 12: gain exadd[12].A<<8 SP on eligible KO event",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 1,
+    "subtype": 12,
+    "parameter_signed": 0,
+    "raw_hex": "01 0c 00 00",
+    "original_name": "Soul|Eater",
+    "original_description_lines": [
+      "Increases|SP|when|you|KO",
+      "an|opponent."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FF4C"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 8,
+    "used_by_koma": [
+      50,
+      164,
+      233,
+      345,
+      496,
+      642,
+      687,
+      751
+    ],
+    "assigned": true
+  },
+  {
+    "id": 46,
+    "name": "Cooperation",
+    "description": "Increases SP when attacking with or blocking a Support Koma.",
+    "mechanic": "Event 13: SP gain on qualified support-combat event",
+    "domains": [
+      "gauge",
+      "support"
+    ],
+    "category": 1,
+    "subtype": 13,
+    "parameter_signed": 0,
+    "raw_hex": "01 0d 00 00",
+    "original_name": "Cooperation",
+    "original_description_lines": [
+      "Increases|SP|when|attacking|with|or",
+      "blocking|a|Support|Koma."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FF64"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 10,
+    "used_by_koma": [
+      30,
+      56,
+      119,
+      194,
+      295,
+      355,
+      487,
+      656,
+      719,
+      869
+    ],
+    "assigned": true
+  },
+  {
+    "id": 47,
+    "name": "Intellectual",
+    "description": "Increases SP when attacking with or blocking a Koma of opposing nature.",
+    "mechanic": "Event 14: SP gain on qualified opposing-nature event",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 1,
+    "subtype": 14,
+    "parameter_signed": 0,
+    "raw_hex": "01 0e 00 00",
+    "original_name": "Intellectual",
+    "original_description_lines": [
+      "Increases|SP|when|attacking|with|or",
+      "blocking|a|Koma|of|opposing|nature."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FF64"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 11,
+    "used_by_koma": [
+      3,
+      55,
+      142,
+      201,
+      235,
+      373,
+      401,
+      404,
+      440,
+      537,
+      759
+    ],
+    "assigned": true
+  },
+  {
+    "id": 48,
+    "name": "Explosion",
+    "description": "Increase SP when using multiple Special Attacks in a short time.",
+    "mechanic": "Event 15: extra SP if its trigger repeats within 0x1B0 frames",
+    "domains": [
+      "gauge",
+      "attack"
+    ],
+    "category": 1,
+    "subtype": 15,
+    "parameter_signed": 0,
+    "raw_hex": "01 0f 00 00",
+    "original_name": "Explosion",
+    "original_description_lines": [
+      "Increase|SP|when|using|multiple",
+      "Special|Attacks|in|a|short|time."
+    ],
+    "code_addresses": [
+      "0x0215FB64",
+      "0x0215FC20",
+      "0x0215FE7C"
+    ],
+    "verification": "conflict: inspect runtime trigger/damage direction",
+    "notes": "Original description says rapid specials; handler enforces a 0x1B0-frame event interval. Full trigger chain is not proven.",
+    "assigned_count": 12,
+    "used_by_koma": [
+      29,
+      36,
+      47,
+      202,
+      265,
+      446,
+      471,
+      538,
+      663,
+      697,
+      718,
+      768
+    ],
+    "assigned": true
+  },
+  {
+    "id": 49,
+    "name": "Friendship Koma",
+    "description": "Together with Effort and Victory Koma, enables Super Tag",
+    "mechanic": "Friendship component of three-Koma Super Tag set; callback itself is empty",
+    "domains": [
+      "deck",
+      "special"
+    ],
+    "category": 2,
+    "subtype": 0,
+    "parameter_signed": 0,
+    "raw_hex": "02 00 00 00",
+    "original_name": "友情コマ",
+    "original_description_lines": [
+      "友情コマ、努力コマ、勝利コマを繋げると",
+      "スーパータッグが使用可能になる能力。"
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x0207793C"
+    ],
+    "verification": "source description; combo handler not proven",
+    "notes": "Super Tag combination is in source text; callback 0 does no direct effect.",
+    "assigned_count": 1,
+    "used_by_koma": [
+      870
+    ],
+    "assigned": true
+  },
+  {
+    "id": 50,
+    "name": "Effort Koma",
+    "description": "Together with Friendship and Victory Koma, enables Super Tag",
+    "mechanic": "Effort component of three-Koma Super Tag set; callback itself is empty",
+    "domains": [
+      "deck",
+      "special"
+    ],
+    "category": 2,
+    "subtype": 1,
+    "parameter_signed": 0,
+    "raw_hex": "02 01 00 00",
+    "original_name": "努力コマ",
+    "original_description_lines": [
+      "友情コマ、努力コマ、勝利コマを繋げると",
+      "スーパータッグが使用可能になる能力。"
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x0207793C"
+    ],
+    "verification": "source description; combo handler not proven",
+    "notes": "Super Tag combination is in source text; callback 1 does no direct effect.",
+    "assigned_count": 1,
+    "used_by_koma": [
+      871
+    ],
+    "assigned": true
+  },
+  {
+    "id": 51,
+    "name": "Victory Koma",
+    "description": "Together with Friendship and Effort Koma, enables Super Tag",
+    "mechanic": "Victory component of three-Koma Super Tag set; callback itself is empty",
+    "domains": [
+      "deck",
+      "special"
+    ],
+    "category": 2,
+    "subtype": 2,
+    "parameter_signed": 0,
+    "raw_hex": "02 02 00 00",
+    "original_name": "勝利コマ",
+    "original_description_lines": [
+      "友情コマ、努力コマ、勝利コマを繋げると",
+      "スーパータッグが使用可能になる能力。"
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x0207793C"
+    ],
+    "verification": "source description; combo handler not proven",
+    "notes": "Super Tag combination is in source text; callback 2 does no direct effect.",
+    "assigned_count": 1,
+    "used_by_koma": [
+      872
+    ],
+    "assigned": true
+  },
+  {
+    "id": 52,
+    "name": "J-Soul+",
+    "description": "Increases Max Health.",
+    "mechanic": "Increase max HP by 8*0x40 native units, capped at 0x4000",
+    "domains": [
+      "health"
+    ],
+    "category": 2,
+    "subtype": 3,
+    "parameter_signed": 8,
+    "raw_hex": "02 03 08 00",
+    "original_name": "J-Soul+",
+    "original_description_lines": [
+      "Increases|Max|Health.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x02077974"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 15,
+    "used_by_koma": [
+      33,
+      41,
+      81,
+      129,
+      179,
+      244,
+      321,
+      441,
+      576,
+      602,
+      688,
+      757,
+      770,
+      791,
+      818
+    ],
+    "assigned": true
+  },
+  {
+    "id": 53,
+    "name": "SP MAX+",
+    "description": "Increases Max Special Gauge by 1.",
+    "mechanic": "Increase maximum SP levels by 1, capped at 16",
+    "domains": [
+      "gauge"
+    ],
+    "category": 2,
+    "subtype": 4,
+    "parameter_signed": 0,
+    "raw_hex": "02 04 00 00",
+    "original_name": "SP|MAX+",
+    "original_description_lines": [
+      "Increases|Max|Special|Gauge|by|1.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x020779A4"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 11,
+    "used_by_koma": [
+      212,
+      301,
+      312,
+      343,
+      495,
+      527,
+      650,
+      651,
+      737,
+      812,
+      868
+    ],
+    "assigned": true
+  },
+  {
+    "id": 54,
+    "name": "Self-Healing",
+    "description": "J-Soul slowly regenerates.",
+    "mechanic": "Set periodic on-field health regeneration to +1 native unit",
+    "domains": [
+      "health"
+    ],
+    "category": 2,
+    "subtype": 5,
+    "parameter_signed": 1,
+    "raw_hex": "02 05 01 00",
+    "original_name": "Self-Healing",
+    "original_description_lines": [
+      "J-Soul|slowly|regenerates.",
+      ""
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x02077944",
+      "0x02077D40"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      83,
+      340,
+      477,
+      484,
+      530,
+      579
+    ],
+    "assigned": true
+  },
+  {
+    "id": 55,
+    "name": "Combative Spirit",
+    "description": "SP Gauge increases when you're on the field.",
+    "mechanic": "Set periodic on-field SP generation to +3 native units",
+    "domains": [
+      "gauge"
+    ],
+    "category": 2,
+    "subtype": 6,
+    "parameter_signed": 3,
+    "raw_hex": "02 06 03 00",
+    "original_name": "Combative|Spirit",
+    "original_description_lines": [
+      "SP|Gauge|increases|when|you're|on",
+      "the|field."
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x02077954",
+      "0x02077D40"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 6,
+    "used_by_koma": [
+      214,
+      237,
+      266,
+      539,
+      668,
+      771
+    ],
+    "assigned": true
+  },
+  {
+    "id": 56,
+    "name": "Gradual SP Drain",
+    "description": "Loses SP slowly while active",
+    "mechanic": "Set periodic on-field SP change to -3 native units; currently unassigned",
+    "domains": [
+      "gauge",
+      "negative"
+    ],
+    "category": 2,
+    "subtype": 7,
+    "parameter_signed": -3,
+    "raw_hex": "02 07 fd 00",
+    "original_name": "必殺ゲージジワジワ減少",
+    "original_description_lines": [
+      "ステージ（上画面）に出ている間、",
+      "必殺魂がジワジワ減少するマイナス能力?"
+    ],
+    "code_addresses": [
+      "0x02077768",
+      "0x02077964",
+      "0x02077D40"
+    ],
+    "verification": "direct native runtime path",
+    "notes": "",
+    "assigned_count": 0,
+    "used_by_koma": [],
+    "assigned": false
+  }
+]

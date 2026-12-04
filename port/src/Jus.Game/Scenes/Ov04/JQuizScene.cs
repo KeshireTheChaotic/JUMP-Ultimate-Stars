@@ -44,8 +44,10 @@ namespace Jus.Game.Scenes.Ov04;
 ///   0x02153BFC), result display (motion 2 = 0x3C, motion 3 = 0x28 frames, 0x02156F10). The one-frame task
 ///   hand-overs between those steps are not modelled (each step may be a frame later in the game).
 ///
+/// - Single result 0x0215AB94 → 0x0215ABA8: see JQuizScene.Result.cs (J Power slots, best record, music,
+///   buttons new round / top).
+///
 /// Not translated (unknown or not read; nothing is substituted):
-/// - The single result sub-scene 0x0215AB94 (not a function in the export): the scene stays there.
 /// - Battle mode (dispatch 5): its back button 0x0215E308 plays SE 0x78/1 and calls the communication
 ///   library FUN_020869EC, whose callbacks end the scene — not ported, so the scene stays.
 /// - Touch on the top items and pause items: their ALCollision boxes (0x02160B80, 0x02161214) are empty in
@@ -55,7 +57,7 @@ namespace Jus.Game.Scenes.Ov04;
 ///   focus group (not read; same as JArenaTopMenu).
 /// - Widget graphics (score, time gauge, pause menu, start plate, CommonInfo) and their palette animations.
 /// </summary>
-public sealed class JQuizScene : ISceneTask
+public sealed partial class JQuizScene : ISceneTask
 {
     private enum Sub { None, Top, Start, Main, Result, Rules }
     private enum Main
@@ -128,6 +130,7 @@ public sealed class JQuizScene : ISceneTask
         _mode = scene == SceneId.JQuiz31 ? 0 : scene == SceneId.JQuiz40 ? 1 : 2;
         _resources = new ResourceManager(game.Platform.Assets);
         _resources.Mount("jquiz/jquiz_pack.aar");
+        _resources.Mount("JArena/JArena.aar");                   // JQuizCommonWork_Create 0x0214EFB0 (FUN_020101f4)
         _data = new JQuizData(_resources.Read("jquiz/jquiz.bin"));
         _tables = JQuizTables.Load(game.Platform.Assets);
         _quizFont = AlftFont.Load(game.Platform.Assets, "font/jskfont_q.aft");
@@ -166,6 +169,7 @@ public sealed class JQuizScene : ISceneTask
         _frames = 0;
         _topBackground = _bottomBackground = null;
         _nativeActors.Clear();
+        ClearResult();
         _questionVisible = false;
         _illustration = null;
         switch (index)
@@ -173,10 +177,7 @@ public sealed class JQuizScene : ISceneTask
             case 1: StartTop(); break;
             case 2: StartSingleStart(); break;
             case 3: StartMain(); break;
-            case 4:
-                _sub = Sub.Result;
-                _game.Platform.Log("ov04: single result 0x0215AB94 not translated");
-                break;
+            case 4: StartResult(); break;
             case 5: StartRules(); break;
             case 9: StartStory(); break;
             default:
@@ -233,10 +234,11 @@ public sealed class JQuizScene : ISceneTask
                 case Sub.Start: UpdateStart(fadeDone); break;
                 case Sub.Main: UpdateMain(fadeDone); break;
                 case Sub.Rules: UpdateRules(); break;
-                case Sub.Result: break;                            // not translated
+                case Sub.Result: UpdateResult(fadeDone); break;
             }
         }
         foreach (var actor in _nativeActors) actor.Update();
+        foreach (var actor in _resultActors) actor.Update();
         if (!Finished) Draw();
     }
 
@@ -274,6 +276,7 @@ public sealed class JQuizScene : ISceneTask
             // 0x02151FF8
             _game.Platform.Sound.PlayEffect(0x78, 0);
             _topParam = _cursor + 1;                               // FUN_0214CE94(sel − 0x3F)
+            _item = _cursor;                                       // FUN_0214F518: work +0xC
             _roundLength = (ushort)_tables.QuestionCounts[_cursor]; // FUN_0214F518 → FUN_0214F568
             Close(2);                                              // FUN_0214CE74(2), 0x02152110
         }
@@ -638,6 +641,7 @@ public sealed class JQuizScene : ISceneTask
         _bottomBackground?.Draw(bottom);
         foreach (var actor in _nativeActors)
             actor.Draw(_nativeActorsOnBottom ? bottom : top);
+        if (_sub == Sub.Result) DrawResult(top, bottom);
         if (_sub == Sub.Main && _questionVisible && CurrentQuestion is not null)
         {
             _illustration?.Draw(top);                               // DTX at (8, 50), 0x021537A4

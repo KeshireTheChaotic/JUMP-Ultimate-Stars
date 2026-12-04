@@ -32,6 +32,7 @@ public sealed class BattleContact
 /// (+0x10), the display node it follows (+0x18) and the owner (+0x28, the battle collision object).</summary>
 public sealed class BattleColObj
 {
+    public short LatchedX, LatchedY; // native +0x34/+0x36, sampled by FUN_0207B414
     public required BattleHitObject Owner;                        // +0x28
     /// <summary>The display node position (20.12), FUN_0207AFDC.</summary>
     public required Func<(int X, int Y)> Position;
@@ -90,6 +91,31 @@ public sealed class BattleColManager
         FreeContactsOf(node);
     }
 
+    /// <summary>FUN_0207B000(man, obj) (from FUN_0207CB58, the object manager's release): the contacts of the object's
+    /// nodes go back to the pool (FUN_0207AD04 / FUN_0207BC2C), its nodes are freed, then the object.</summary>
+    public void RemoveObject(BattleColObj obj)
+    {
+        foreach (var n in obj.Works) { FreeContactsOf(n); n.Flags18 &= 0xDE; }
+        _free += obj.Contacts.Count;
+        obj.Contacts.Clear();
+        obj.Works.Clear();
+        obj.BodyNode = null;
+        Objects.Remove(obj);
+    }
+
+    /// <summary>FUN_0207B1C0(manager, node): only for a created node (+0x18 bit 0x20); its own callback +0x28 (the props
+    /// entry's 0x0207A068), the manager's +0x20 delete callback (the hit record), FUN_0207BC2C (its contacts back to the
+    /// pool) and FUN_0207AC70 (the node freed). The port drops the node from its object and its record from the
+    /// contact pairs (the owner's record list may keep the dead record; nothing pairs with it).</summary>
+    public void RemoveWork(BattleColObj obj, BattleColNode node)
+    {
+        if ((node.Flags18 & 0x20) == 0) return;
+        FreeContactsOf(node);
+        node.Flags18 &= 0xDE;
+        obj.Works.Remove(node);
+        if (obj.BodyNode == node) obj.BodyNode = null;
+    }
+
     /// <summary>FUN_0207BC2C: every contact with this node as A or B goes back to the pool.</summary>
     private void FreeContactsOf(BattleColNode node)
     {
@@ -128,6 +154,8 @@ public sealed class BattleColManager
         foreach (var obj in Objects)
         {
             var (wx, wy) = obj.Position();
+            obj.LatchedX = (short)Px(wx);
+            obj.LatchedY = (short)Px(wy);
             foreach (var n in obj.Works.ToArray())
             {
                 byte f = n.Flags18;
@@ -358,6 +386,34 @@ public sealed class BattleColProps
         PutRect(s);
     }
 
+    /// <summary>FUN_0207AA20 (from FUN_02083950, the facing change): every slot with a rect index puts its rect again
+    /// with the node's new flip (FUN_02079E40).</summary>
+    public void Reflip()
+    {
+        for (int s = 0; s < Slots; s++)
+            if (_init[s] && S6(_rect[s]) != -1) PutRect(s);
+    }
+
+    /// <summary>FUN_0207A878 (the props reset before a motion change: the characters' FUN_02157450, the items, gimmicks…): every slot off (+0xE bit 7),
+    /// its rect unset (+0xF bit 6) and no rect index (0x3F; the slot's binding gets vfunc 0xD8(0)); every work's rect count 0
+    /// (FUN_0207B274(node, 0)) and kept for eviction (0x8000). Not ported: FUN_0207B274's other branch (collision manager
+    /// +0x98 &amp; node +0x10 → the node is deleted with FUN_0207B1C0 and the entry's type becomes 0xFFFF).</summary>
+    public void Reset()
+    {
+        for (int s = 0; s < Slots; s++)
+        {
+            _on[s] = false;
+            _rectSet[s] = false;
+            _rect[s] = 0x3F;
+        }
+        for (int e = 0; e < Entries; e++)
+        {
+            if (_work[e] is not { } w) continue;
+            if ((w.Flags18 & 0x20) != 0) w.Count = 0;
+            _workCount[e] = 0x8000;
+        }
+    }
+
     /// <summary>The rect FUN_0207A658 compares the new key with (rect set and equal → no call).</summary>
     public bool RectEquals(int s, short l, short t, short r, short b) =>
         _rectSet[s] && _l[s] == l && _r[s] == r && _t[s] == t && _b[s] == b;
@@ -393,7 +449,11 @@ public sealed class BattleColProps
             {
                 if (empty == -1)
                 {
-                    if (evict == -1) throw new InvalidOperationException("collision work table full (not translated: FUN_0207B1C0 eviction)");
+                    // FUN_0207B1C0 on the last entry marked 0x8000 (the original indexes entry −1 when none is marked;
+                    // FUN_02157450's reset before every motion marks them all, so that does not happen in play)
+                    if (evict == -1) throw new InvalidOperationException("collision work table full and no entry marked for eviction");
+                    if (_work[evict] is { } evicted) _man.RemoveWork(_obj, evicted);
+                    _work[evict] = null;
                     empty = evict;
                 }
                 e = empty;

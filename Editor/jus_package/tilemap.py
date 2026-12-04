@@ -69,8 +69,6 @@ def render(m: altmmod.AltmFile, dsig: dsigmod.DsigFile, *, opaque_zero: bool = F
         # 8bpp: with more than 16 banks (>256 colours) the entry's bank bits pick a
         # 256-colour extended palette slot (DS BG extended palettes); otherwise slot 0.
         ext = (bank * 256) if (eight and dsig.banks > 16) else 0
-        if eight and ext + 256 > len(pal) and dsig.banks > 16:
-            problems.add(f'extended palette {bank} beyond {dsig.banks} banks')
         if not eight and bank >= dsig.banks:
             problems.add(f'palette bank {bank} beyond {dsig.banks} banks')
         px = bytearray(64 * 4)
@@ -79,9 +77,16 @@ def render(m: altmmod.AltmFile, dsig: dsigmod.DsigFile, *, opaque_zero: bool = F
             for x in range(8):
                 if eight:
                     ci = data[base + y * 8 + x]
-                    c = pal[ext + ci] if ext + ci < len(pal) else (255, 0, 255, 255)
+                    # Extended palette slots can end in a partial 256-colour
+                    # block. Validate the indices actually sampled by this tile.
+                    idx = ext + ci
                     if ci == 0 and not opaque_zero:
                         c = (0, 0, 0, 0)
+                    elif idx < len(pal):
+                        c = pal[idx]
+                    else:
+                        problems.add(f'extended palette {bank} colour {ci} beyond {dsig.banks} banks')
+                        c = (255, 0, 255, 255)
                 else:
                     b = data[base + y * 4 + (x >> 1)]
                     ci = (b >> ((x & 1) * 4)) & 15

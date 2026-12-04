@@ -35,8 +35,8 @@ public sealed class DirectorWork
     public bool AutoSavePending;
     /// <summary>+0x14..+0x18: flags shared between scene exits (meaning per use site).</summary>
     public byte Unk14, Unk15, Unk16, Unk17, Unk18;
-    /// <summary>+0x80 (0x020AFD30): battle kind; selects scene 12's bookkeeping.</summary>
-    public int BattleKind;
+    /// <summary>+0x80 (0x020AFD30): scene 12's argument is also the battle kind read at 0x0206ECEC.</summary>
+    public int BattleKind { get => Params[12].Arg; set => Params[12].Arg = value; }
     /// <summary>+0x138 (0x020AFDE8): communication error/menu code passed back to scene 35.</summary>
     public int CommuCode;
     /// <summary>+0x148 (0x020AFDF8): set by scene 4's exit.</summary>
@@ -56,6 +56,8 @@ public sealed class SessionWork
     public int Unk00;
     /// <summary>0x020AFE44: 6 ints, cleared to 0.</summary>
     public int[] Unk04 = new int[6];
+    // Native stock entries are pointers; id 0 is valid and cannot be used as a null sentinel.
+    public int[] EditorStock=Enumerable.Repeat(-1,6).ToArray();
     /// <summary>0x020AFE5C: 6 ints, cleared to -1.</summary>
     public int[] Unk1C = new int[6];
     /// <summary>0x020AFE74: 6 ints, cleared to 0.</summary>
@@ -69,6 +71,7 @@ public sealed class SessionWork
         for (int i = 0; i < 6; i++) { Unk1C[i] = -1; Unk34[i] = 0; }
         Unk4C = 0;
         for (int i = 0; i < 6; i++) Unk04[i] = 0;
+        Array.Fill(EditorStock,-1);
     }
 }
 
@@ -145,6 +148,19 @@ public sealed class SaveWork
         return LoadResult;
     }
 
+    /// <summary>Record::RecordSave: the fields this class mirrors live in the image in the original (+0x8D8, and
+    /// +0x24 of the current record), so they are written back first; a successful save clears 0x020B02AC and the
+    /// dirty ranges (DAT_020B02B4 / DAT_020B02B0).</summary>
+    public (bool Ok, int Frames) Save(ISaveStorage storage)
+    {
+        BitConverter.TryWriteBytes(Image.Data.AsSpan(SaveImage.ProgressFlagsOffset), ProgressFlags);
+        BitConverter.TryWriteBytes(Image.Data.AsSpan(SaveImage.RecordsOffset + Image.Record * SaveImage.RecordSize + 0x24), PlayFrames);
+        var r = Image.Save(storage);
+        if (r.Ok) AutoSaveRequested = false;
+        Dirty.Clear();
+        return r;
+    }
+
     /// <summary>Save +0x8D8 (0x020B0B90): progress/event flag bits.</summary>
     public uint ProgressFlags;
     /// <summary>0x020B02AC: save data changed; an autosave runs at the next scene change.</summary>
@@ -196,6 +212,35 @@ public sealed class SaveWork
     /// <summary>Save +0x3DCC (0x020B4084): one byte per J Galaxy mission, bit 0 = cleared.</summary>
     public bool MissionCleared(int mission) => (Image.Data[0x3DCC + mission] & 1) != 0;
 
+    /// <summary>Save +0x3DCC bit 6 of the planet's first mission: the J Galaxy planet reveal was shown.</summary>
+    public bool PlanetRevealShown(int mission) => (Image.Data[0x3DCC + mission] & 0x40) != 0;
+
+    /// <summary>FUN_02071B28(mission): set save +0x3DCC + mission bit 6; a new bit sets 0x020B02AC and marks
+    /// the byte dirty (FUN_02073114(offset, 1)).</summary>
+    public void MarkPlanetRevealShown(int mission)
+    {
+        if (PlanetRevealShown(mission)) return;
+        Image.Data[0x3DCC + mission] |= 0x40;
+        AutoSaveRequested = true;
+        Dirty.Add((0x3DCC + mission, 1));
+    }
+
+    /// <summary>Save +0xA1C (0x020B0CD4): bit array of J Galaxy demos already seen.</summary>
+    public bool DemoSeen(int n) => (BitConverter.ToUInt32(Image.Data, 0xA1C + (n >> 5) * 4) & (1u << (n & 31))) != 0;
+
+    /// <summary>FUN_020713F0(n): set demo bit <paramref name="n"/> at save +0xA1C; a new bit sets 0x020B02AC
+    /// and marks the word dirty (FUN_02073114(offset, 4)).</summary>
+    public void MarkDemoSeen(int n)
+    {
+        int word = 0xA1C + (n >> 5) * 4;
+        uint bit = 1u << (n & 31);
+        uint cur = BitConverter.ToUInt32(Image.Data, word);
+        if ((cur & bit) != 0) return;
+        BitConverter.TryWriteBytes(Image.Data.AsSpan(word), cur | bit);
+        AutoSaveRequested = true;
+        Dirty.Add((word, 4));
+    }
+
     /// <summary>Save +0xA7C (0x020B0D34): bit array read by the planet unlock kind 2.</summary>
     public bool UnlockBit(int n) => (BitConverter.ToUInt32(Image.Data, 0xA7C + ((n & 0xFF) >> 5) * 4) & (1u << (n & 31))) != 0;
 
@@ -226,6 +271,10 @@ public sealed class GameGlobals
     public BattleSetupWork Battle { get; private set; } = new();
     public StageWork Stage { get; private set; } = new();
     public SaveWork Save { get; private set; } = new();
+    /// <summary>The per-player 0x4C-byte records 0x020B0004 + p·0x4C (FUN_02070CDC).</summary>
+    public PlayerRecordWork PlayerRecords { get; private set; } = new();
+    /// <summary>Four tournament-active bytes cached by FUN_0207038C.</summary>
+    public byte[] ArenaTournamentStatus { get; } = new byte[4];
 
     /// <summary>OS_ResetSystem reboots the game: crt0 clears .bss, so every work block starts fresh (the
     /// save is read again from backup memory by the boot path).</summary>
@@ -237,5 +286,19 @@ public sealed class GameGlobals
         Battle = new();
         Stage = new();
         Save = new();
+        PlayerRecords = new();
+        Array.Clear(ArenaTournamentStatus);
     }
+}
+
+/// <summary>The per-player records 0x020B0004 + p·0x4C (4 × 0x4C bytes of main .bss, FUN_02070CDC(p)), the
+/// companions of the battle deck copies 0x020B0134 + p·0x5C. Filled by FUN_020708E4 (source 0: save +0xAB8
+/// FUN_02071F08; 2: save +0x1CFC + n·0x4C FUN_02072050; 1/7/8: <c>deck/&lt;folder&gt;/pNNN.bin</c> FUN_02070B5C) and
+/// at +0x34 by the mission setup FUN_0207538C (CPU players); +0x34 is the CPU personality index ov11 reads.</summary>
+public sealed class PlayerRecordWork
+{
+    public const int Size = 0x4C;
+    public readonly byte[] Raw = new byte[4 * Size];
+    /// <summary>FUN_02070CDC(p).</summary>
+    public Span<byte> Of(int player) => Raw.AsSpan(player * Size, Size);
 }

@@ -12,7 +12,8 @@ namespace Jus.Game.Scenes.Ov05;
 ///   +0xA7 while +0xA3 is clear. FUN_021bad10 (<see cref="Answer"/>): +0xA0.
 /// - Window task, one step per frame: FUN_021bad90 (build; +0xA7 = +0xA6 = 0; +0xA0 = 2 for kind 2 else 1;
 ///   layout) → FUN_021bb6dc (button setup, FUN_021bbe54) → FUN_021bb7f4 ×8 (slides in from the right,
-///   0x20 px per frame; the input lock DAT_021d5160 set by FUN_021b65bc is cleared by FUN_021b65cc at the end)
+///   0x20 px per frame; the input lock DAT_021d5160 (<see cref="AlWidgetState.InputLockAll"/>) set by FUN_021b65bc
+///   in FUN_021bad90 is cleared by FUN_021b65cc at the end, and again when the slide-out ends)
 ///   → kinds 1/2: FUN_021bbb18 (one frame) then FUN_021bbb48 waits for +0xA6; kinds 5/6: FUN_021bb9bc waits
 ///   for +0xA6; others: FUN_021bba0c waits for +0xA6 → FUN_021bbccc (one frame) → FUN_021bbd28 ×8 (slides
 ///   out to the left) → +0xA7 = 1.
@@ -29,8 +30,8 @@ namespace Jus.Game.Scenes.Ov05;
 ///   (8, (kinds 3/4/6..9 ? 0x10 : 8) + 0x10·i); buttons 0x40×0x18 at x = 0x38 + 0x50·i (kind 1) or
 ///   0x18 + 0x48·i (kind 2), y = height − 0x20 (FUN_021bbe54).
 ///
-/// Not translated (unknown here): the window art (common/win_c00.dig/.atm), button labels (FUN_021bcc28),
-/// the palette glows and the screen effect FUN_02073f24 (+0xA5); touch on the buttons (+0xAA = 0: focus
+/// Original tile art, button palette gradients and touch focus are translated. Remaining: screen effect
+/// FUN_02073f24 (+0xA5) and hardware composition; touch on the buttons (+0xAA = 0: focus
 /// first, then decide, FUN_021b6fe4); which touch phase (press 0x10000 or release 0x20000) decides the message
 /// widget — the port uses the touch-down frame. Whether keys reach the buttons during the slide-in is not
 /// resolved; the port takes input only once the window waits. The order of the window task and the scene
@@ -48,11 +49,23 @@ public sealed class Ov05MessageWindow
     private bool _requested;   // +0xA3
     private bool _decided;     // +0xA6
     private bool _closed;      // +0xA7
+    private int _dimFrame;
+    private readonly DsSurface _underlay=new(),_windowLayer=new();
+    public bool DimBackground{get;set;}=true;
+    public bool Animated{get;set;}=true;
+    public bool WaitIndicator{get;set;}
+    private int _initialFocus=-1;
+    private int _number;
+    private bool _closeRequested;
+    public int DimAmount=>DimBackground?_dimFrame*2:0;
+    // 021BAC28/78: caller-selected initial focus at +A1, numeric argument at +80.
+    public void SetInitialFocus(int focus)=>_initialFocus=focus;
+    public void ShowNumber(int id,int number){Show(id);_number=number;}
     private int _step;         // +0x9D
 
     /// <summary>FUN_021BACE0 (ov12): +0xA6 = 1, the same flag a decide sets; the window then closes as after a
     /// decide (used by callers that close a kind-5 message themselves, e.g. ov07 FUN_021516F0).</summary>
-    public void RequestClose() => _decided = true;
+    public void RequestClose() { _closeRequested=true;_decided=true; }
 
     public Ov05MessageWindow(JusGame game, CommWinMessages messages, AlftFont font)
     {
@@ -75,68 +88,170 @@ public sealed class Ov05MessageWindow
     public int Buttons => Kind switch { 1 => 2, 2 => 3, _ => 0 };
     /// <summary>The window waits for input (FUN_021bbb48 / FUN_021bba0c / FUN_021bb9bc).</summary>
     public bool Waiting => _state == State.Wait;
+    public bool Decided=>_decided;
 
-    /// <summary>FUN_021bac28.</summary>
+    /// <summary>FUN_021bac28 (+0xA8 = 0).</summary>
     public void Show(int id)
     {
+        _alreadyOwned=false;_closeRequested=false;_number=0;
         _id = id;
+        _rewardLines = null;
+        _param = null;
         _requested = true;
+    }
+
+    /// <summary>FUN_021bac78: like <see cref="Show(int)"/> with +0xA8 = 1 and a string copied to +0xAA. The kind
+    /// handler 0x021BB374 (table 0x021D3E98: kinds 0–3, 5, 6, 9) then builds each line with FUN_02074024, which
+    /// replaces every "％" (0x81 0x93, 0x021D3F94) of the template with that string. (Added 2026-11-17 for
+    /// TopMenu's galaxy announcement 0x0215505C.)</summary>
+    public void Show(int id, byte[] param)
+    {
+        _alreadyOwned=false;_closeRequested=false;_number=0;
+        _id = id;
+        _rewardLines = null;
+        _param = param.ToArray();
+        _alreadyOwned=false;
+        _requested = true;
+    }
+
+    private byte[][]? _rewardLines;
+    private bool _alreadyOwned;
+    public void ShowItem(int id,byte[] name,bool alreadyOwned)
+    { Show(id,name);_alreadyOwned=alreadyOwned; }
+    public int LineCount=>_rewardLines?.Length??Math.Max(0,_messages.LineCount(_id)-(Kind==7?1:0)+(Kind==4?1:0));
+    private DsigImage? _rewardWindowArt;
+    private PaletteAnimation[]? _buttonPulses;
+    
+    private int _previousFocus=-1,_promptFrame;
+    private void UpdateFocusPalette()
+    {
+        if(_rewardWindowArt is null||Buttons==0)return;
+        var a=_rewardWindowArt;
+        int[] starts=[0xF3,0xF5,0xF1];
+        if(_buttonPulses is null)
+        {
+            _buttonPulses=starts.Select(o=>new PaletteAnimation(a,o,2,5){P16=0x870,P18=0x8DF,P1A=30,Flags1C=3}).ToArray();
+        }
+        if(_previousFocus!=Answer)
+        {
+            for(int j=0;j<3;j++)
+            {
+                _buttonPulses[j].Reset();
+                if(j!=Answer)a.Palette555.AsSpan(starts[j],2).Clear();
+            }
+            a.Refresh();_previousFocus=Answer;
+        }
+        if(Answer>=0&&Answer<Buttons)_buttonPulses[Answer].Update();
+    }
+    /// <summary>FUN_021BB624, kind 8: build one line per nonzero J Power award.
+    /// Prefix pointers 021D3E80, digits 0209E740, suffix 021D3FA8.</summary>
+    public void ShowJPower(IReadOnlyList<int> rewards)
+    {
+        if(rewards.Count!=6)throw new ArgumentException("Six J Power channels required");
+        string[] prefixes=["817597cd817682f0","8175926d817682f0","81758fce817682f0","81759745817682f0","817596b2817682f0","81758269817682f0"];
+        var lines=new List<byte[]>();
+        for(int i=0;i<6;i++)
+        {
+            if(rewards[i]<=0)continue;
+            var line=new List<byte>(Convert.FromHexString(prefixes[i]));
+            foreach(char c in rewards[i].ToString()){line.Add(0x82);line.Add((byte)(0x4F+c-'0'));}
+            line.AddRange(Convert.FromHexString("8cc28ee882c993fc82ea82bd8149"));
+            lines.Add(line.ToArray());
+        }
+        Show(1);_rewardLines=lines.ToArray();
+        _rewardWindowArt??=DsigImage.Load(_game.Platform.Assets,"Common/win_c00.dig");
+    }
+
+    private byte[]? _param;                                      // +0xAA when +0xA8 is set
+
+    /// <summary>The line as drawn: FUN_02074024(template, param, "％") when a parameter was given and the kind
+    /// uses 0x021BB374, else the template.</summary>
+    public byte[] LineText(int line)
+    {
+        if(_rewardLines is not null)return _rewardLines[line];
+        if(Kind==4&&line==LineCount-1)
+        {
+            var b=new List<byte>(Convert.FromHexString("83478389815B8352815B83688146"));
+            // FUN_021BB40C: appended 5-digit decimal field; table 021D3F98 prefix.
+            foreach(char c in Math.Clamp(_number,0,99999).ToString("D5")){b.Add(0x82);b.Add((byte)(0x4f+c-'0'));}
+            return b.ToArray();
+        }
+        var t = _messages.Line(_id, Kind==7&&_alreadyOwned&&line==LineCount-1?line+1:line);
+        if (_param is null || Kind is 4 or 8 || Kind==7&&line==LineCount-1) return t;
+        if(Kind==7)return NativeMessageText.Substitute(t,_param,19);
+        var o = new List<byte>();
+        for (int i = 0; i < t.Length && t[i] != 0; i++)
+        {
+            if (t[i] == 0x81 && i + 1 < t.Length && t[i + 1] == 0x93)
+            {
+                i += 2;
+                foreach (byte b in _param) { if (b == 0) break; o.Add(b); }
+                if (i >= t.Length || t[i] == 0) break;          // (the original copies the terminator and stops)
+            }
+            o.Add(t[i]);
+        }
+        return [.. o];
     }
 
     /// <summary>FUN_021bad2c: +0xA7 once the window has slid out, 0 while a request is pending.</summary>
     public bool Closed => !_requested && _closed;
 
     /// <summary>One frame of the window task.</summary>
-    public void Update()
+    public void Update()=>Update(_game.Platform.Input);
+    public void Update(InputState input)
     {
         switch (_state)
         {
             case State.Idle:                                     // FUN_021bad90 waits for +0xA3
                 if (!_requested) return;
                 _requested = false;
+                AlWidgetState.InputLockAll = true;               // FUN_021b65bc
                 _closed = false;
-                _decided = false;
-                Answer = Kind == 2 ? 2 : 1;
-                _step = 0;
+                _decided = _closeRequested;
+                Answer = _initialFocus>=0&&_initialFocus<Buttons?_initialFocus:Kind == 2 ? 2 : 1;_initialFocus=-1;_previousFocus=-1;_promptFrame=0;
+                _step = 0;_dimFrame=0;
                 _state = State.Setup;
                 break;
             case State.Setup:                                    // FUN_021bb6dc
                 _state = State.SlideIn;
                 break;
             case State.SlideIn:                                  // FUN_021bb7f4
-                if (++_step < 8) return;
+                _dimFrame=Math.Min(4,_dimFrame+1);
+                if (++_step < 8&&Animated) return;
                 _step = 0;
-                _state = Kind is 1 or 2 ? State.PreWait : State.Wait;
+                AlWidgetState.InputLockAll = false;              // FUN_021b65cc
+                _state = State.Wait;
                 break;
-            case State.PreWait:                                  // FUN_021bbb18
+            case State.PreWait:                                  // FUN_021bbb18 (called by last slide frame)
                 _state = State.Wait;
                 break;
             case State.Wait:                                     // FUN_021bbb48 / FUN_021bba0c / FUN_021bb9bc
-                Input();
-                if (_decided) _state = State.PreClose;
+                ++_promptFrame;if(!_decided)Input(input);
+                if (_decided){AlWidgetState.InputLockAll=true;_state = State.PreClose;}
                 break;
             case State.PreClose:                                 // FUN_021bbccc
                 _state = State.SlideOut;
                 break;
             case State.SlideOut:                                 // FUN_021bbd28
-                if (++_step <= 7) return;
+                _dimFrame=Math.Max(0,_dimFrame-1);
+                if (++_step <= 7&&Animated) return;
                 _step = 0;
                 _closed = true;
+                AlWidgetState.InputLockAll = false;              // FUN_021b65cc
                 _state = State.Idle;
                 break;
         }
     }
 
-    private void Input()
+    private void Input(InputState input)
     {
-        var input = _game.Platform.Input;
         uint trg = (uint)input.Trigger;
         int kind = Kind;
         if (kind is 5 or 6) return;                              // set from outside only
         var snd = _game.Platform.Sound;
         if (kind is not (1 or 2))
         {
-            if ((trg & 0x10) != 0 || input.TouchTrigger)         // FUN_021bbaec
+            if ((trg & 0x10) != 0 || NativeTouch.Dispatch(input,input.TouchX>=0&&input.TouchX<=255&&input.TouchY>=0&&input.TouchY<=191,true,immediate:true)==TouchDispatch.Activate)         // FUN_021bbaec
             {
                 _decided = true;
                 snd.PlayEffect(0x78, 0);
@@ -148,6 +263,16 @@ public sealed class Ov05MessageWindow
             _decided = true;
             snd.PlayEffect(0x78, 0);
             return;
+        }
+        if(input.TouchEdge())
+        {
+            var (x,y,w,h)=Layout();
+            for(int b=0;b<Buttons;b++)
+            {
+                int bx=x+ButtonX(w,b,kind);
+                if(input.TouchX>=bx&&input.TouchX<bx+64&&input.TouchY>=y+h-32&&input.TouchY<y+h-8)
+                {if(NativeTouch.Dispatch(input,true,Answer==b)==TouchDispatch.Activate){_decided=true;snd.PlayEffect(0x78,0);}else{Answer=b;snd.PlayEffect(0x78,3);}return;}
+            }
         }
         if (trg == 0) return;
         // FUN_021b74bc: the links of the focused button, then the key handler FUN_021bbc20
@@ -167,34 +292,90 @@ public sealed class Ov05MessageWindow
         }
     }
 
-    /// <summary>Placeholder drawing (the window art is not ported): the translated layout as a plain panel.</summary>
+    private (int X,int Y,int W,int H) Layout()
+    {
+        int kind=Kind;bool buttons=kind is 1 or 2,tall=kind is 3 or 4 or >=6 and <=9;
+        int chars=_rewardLines is null?_messages.Width(_id):_rewardLines.Select(l=>l.Length/2).DefaultIfEmpty(8).Max();
+        if(kind==7||kind==4||_param is not null)for(int i=0;i<LineCount;i++)chars=Math.Max(chars,LineText(i).Length/2);
+        int w=(Math.Max(chars,buttons?18:8)*12+23)&~7;
+        int h=LineCount*16+16+(buttons?24:0)+(tall?8:0);
+        return (128-w/2,96-h/2,w,h);
+    }
+    private static int ButtonX(int w,int i,int kind)=>((w/8)/2-(kind==1?9:13)+(kind==1?10:9)*i)*8;
     public void Draw(IScreen screen)
     {
-        if (_state is State.Idle or State.Setup) return;
-        int kind = Kind;
-        bool buttons = kind is 1 or 2;
-        bool tall = kind is 3 or 4 or >= 6 and <= 9;
-        int w = Math.Max(_messages.Width(_id), buttons ? 0x12 : 8) * 0xC + 0x10;
-        w = (w + 7) & ~7;
-        int lines = _messages.LineCount(_id);
-        int h = lines * 0x10 + 0x10 + (buttons ? 0x18 : 0) + (tall ? 8 : 0);
-        int x0 = 0x80 - w / 2, y0 = 0x60 - h / 2;
-        if (_state == State.SlideIn) x0 += 0x100 - _step * 0x20;
-        else if (_state == State.SlideOut) x0 -= _step * 0x20;
-        Fill(screen, x0, y0, w, h, 0xFF101830);
+        if(_state is State.Idle or State.Setup)return;
+        int kind=Kind;bool tall=kind is 3 or 4 or >=6 and <=9;
+        var (x0,y0,w,h)=Layout();
+        int lines=LineCount;
+        if(_state==State.SlideIn&&Animated)x0+=256-_step*32;
+        else if(_state==State.SlideOut&&Animated)x0-=_step*32;
+        _rewardWindowArt??=DsigImage.Load(_game.Platform.Assets,"Common/win_c00.dig");
+        screen.Pixels.CopyTo(_underlay.Pixels);_windowLayer.Clear(0);
+        UpdateFocusPalette();
+        DrawRewardArt(_windowLayer,x0,y0,w/8,h/8);
         var canvas = new TextCanvas(_font, w, 16 * Math.Max(1, lines));
         for (int i = 0; i < lines; i++)
         {
             canvas.CursorX = 0;
             canvas.CursorY = i * 16;
-            canvas.Print(_messages.Line(_id, i));
+            canvas.Print(LineText(i));
         }
-        canvas.Draw(screen, x0 + 8, y0 + (tall ? 0x10 : 8));
-        for (int i = 0; i < Buttons; i++)
+        canvas.Draw(_windowLayer, x0 + 8, y0 + (tall ? 0x10 : 8));
+        // 021BA49C / 021BAD90: engine-1 BG0 excluded from target 0x3E.
+        var registers=DsScanline.Default with {Blend=DsBlendMode.Darken,First=(DsLayers)0x3e,Evy=DimAmount};
+        DsDisplay.Compose(screen,[new(DsLayers.Bg0,_windowLayer,0),new(DsLayers.Bg1,_underlay,1)],
+            0xFF000000,_=>registers);
+    }
+
+    // 021BC4C4: CommonWindow kind-8 border, palette 15, title strip 0x30.
+    private void DrawRewardArt(IScreen s,int x0,int y0,int w,int h)
+    {
+        var art=_rewardWindowArt!;
+        void Tile(int x,int y,int tile,bool fx=false,bool fy=false)
         {
-            int bx = x0 + (kind == 1 ? 0x38 + i * 0x50 : 0x18 + i * 0x48);
-            Fill(screen, bx, y0 + h - 0x20, 0x40, 0x18, i == Answer ? 0xFF6070C0 : 0xFF303850);
+            for(int py=0;py<8;py++)for(int px=0;px<8;px++)
+            {
+                int dx=x0+x*8+px,dy=y0+y*8+py;
+                if((uint)dx>=IScreen.Width||(uint)dy>=IScreen.Height)continue;
+                int c=art.Pixel(tile,fx?7-px:px,fy?7-py:py);
+                if(c!=0)s.Pixels[dy*IScreen.Width+dx]=art.Palette[15*16+c];
+            }
         }
+        int center=w/2-4;
+        bool tall=Kind is 3 or 4 or >=6 and <=9;
+        int title=Kind is 3 or 4 or 6?0x10:0x30;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+        {
+            bool right=x==w-1,edge=x==0||right;
+            int n=y==0?(edge?7:x==1||x==w-2?12:13):
+                  y==h-1?(edge?1:x==1||x==w-2?4:5):
+                  y==1?(edge?8:x==1||x==w-2?9:0xE):
+                  y==2?(edge?10:6):y==h-2?(edge?2:6):edge?3:6;
+            if(!tall)
+                n=y==0||y==h-1?(edge?1:x==1||x==w-2?4:5):edge?(y==1||y==h-2?2:3):6;
+            else if(y==0&&x>=center&&x<center+8)n=title+x-center;
+            else if(tall&&y==1&&x>=center&&x<center+8)n=title+8+x-center;
+            else if(tall&&y==1&&x>1&&x<w-2)n=0xE;
+            Tile(x,y,n,right||(x==w-2&&(y==0||y==h-1||(tall&&y==1))),y==h-1||(y==h-2&&edge));
+        }
+        if(Buttons>0)
+        {
+            for(int i=0;i<Buttons;i++)
+            {
+                int bx=ButtonX(w*8,i,Kind)/8;
+                for(int y=0;y<3;y++)for(int x=0;x<8;x++)
+                    Tile(bx+x,h-4+y,i==2?0x80+y*8+x:0x20+i*8+y*0x20+x);
+            }
+        }
+        else if(Kind is 5 or 6&&WaitIndicator)
+        {
+            int[] tiles=[0x5E,0x5F,0x7E,0x7F];int tile=tiles[(_promptFrame>>1)&3]; // 021D0130
+            if(tile!=0)Tile(w-3,h,tile);
+        }
+        else if(Kind is not(5 or 6))
+        {int prompt=w-10,baseTile=(_promptFrame&32)==0?0x50:0x59,count=baseTile==0x50?9:5;
+         for(int i=0;i<count;i++){Tile(prompt+i,h,baseTile+i);Tile(prompt+i,h+1,baseTile+0x20+i);}}
     }
 
     private static void Fill(IScreen s, int x, int y, int w, int h, uint c)

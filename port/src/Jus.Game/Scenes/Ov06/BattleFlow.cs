@@ -20,6 +20,9 @@ public interface IBattleFlowHost
     /// <summary>End of a hit-stop: FUN_020316E4(world, −1), FUN_02083810(0), FUN_02162D28, FUN_0216ACA0,
     /// FUN_02168CE0, FUN_02156F6C(chara, 0) for all, display +0x8F8 = 0 (FUN_0214E374).</summary>
     void LeaveHitStop();
+    /// <summary>FUN_0214E22C's FUN_0214E374(display 0x0203B3E4 +0x88, 6): the top display's master brightness during
+    /// the hit-stop (BattleDisplay.cs).</summary>
+    void HitStopDisplay(int value) { }
     /// <summary>0x0214DDBC per player FUN_0215911C(chara, 1) and (chara, 0), +0xF5 = 0, FUN_0215B460; the world task
     /// sleeps (FUN_020314C0); comic deck +0x1912 = 0; Wi-Fi pause off (FUN_0214F6AC).</summary>
     void FreezeForEnd();
@@ -58,6 +61,8 @@ public sealed class BattleDemo
     public bool Ready { get; private set; }
     public bool Done { get; private set; }
     public int Counter { get; private set; }
+    public int Kind { get; private set; }
+    public int Generation { get; private set; }
     /// <summary>The sprite shown (resource + cell), or −1.</summary>
     public int Sprite { get; private set; } = -1;
 
@@ -84,6 +89,8 @@ public sealed class BattleDemo
     public void Start(int kind)
     {
         Ready = Done = false;
+        Kind = kind;
+        Generation++;
         Counter = 0;
         var row = _t.Demo[kind];
         Show(row.Resource + row.Cell);
@@ -144,6 +151,7 @@ public sealed class BattleKoDemo
     public bool Done { get; private set; }
     private bool _awake = true;
     public bool KoVisible { get; private set; }
+    public int Generation { get; private set; }
     public readonly bool[] TagVisible = new bool[4];
     /// <summary>Tag x positions in pixels.</summary>
     public readonly int[] TagX = new int[4];
@@ -155,6 +163,7 @@ public sealed class BattleKoDemo
         Done = false;
         _awake = true;
         Timer = 0x5A;
+        Generation++;
         KoVisible = true;
         if (TagVisible[player]) return;                              // FUN_02152D30: tag node +0x10 bit 0x80 and bit 1 (the node was shown with vfunc 0xD8(1), as just below)
         TagVisible[player] = true;
@@ -233,7 +242,7 @@ public sealed class BattleFlow
     }
 
     /// <summary>FUN_0214E22C(frames, player): a hit-stop of <paramref name="frames"/>; <paramref name="player"/>
-    /// keeps moving. (It also sets the display's +0x8F8 = 6, the host's part.)</summary>
+    /// keeps moving, and the top display's +0x8F8 = 6 (<see cref="IBattleFlowHost.HitStopDisplay"/>).</summary>
     public void StartHitStop(int frames, int player)
     {
         HitStop = (short)frames;
@@ -241,15 +250,17 @@ public sealed class BattleFlow
         _hitStopFirst = true;
         _hitStopReset = true;
         Rules.HitStopResetPending = true;
+        _host.HitStopDisplay(6);                                             // FUN_0214E374(top display, 6)
     }
 
     /// <summary>The rule/demo part of the KO handler FUN_0215CE28 for <paramref name="victim"/>:
     /// <see cref="BattleRules.Ko"/>, then FUN_02153A18 (the KO demo) while the rules are active. Then, when the
     /// deck has no koma left, FUN_0215CCD4 → <see cref="BattleRules.Eliminate"/>. Returns the dropped points.</summary>
-    public int PlayerKo(int victim, ReadOnlySpan<(int Attacker, int Bonus)> attackers, bool fell, bool hasKomaLeft)
+    public int PlayerKo(int victim, ReadOnlySpan<(int Attacker, int Bonus)> attackers, bool fell, bool hasKomaLeft,
+        bool victimHit154C0 = false)
     {
         bool active = Rules.Active;
-        int dropped = Rules.Ko(victim, attackers, fell, hasKomaLeft);
+        int dropped = Rules.Ko(victim, attackers, fell, hasKomaLeft, victimHit154C0);
         if (active) KoDemo.Show(victim, _host.PlaySe);
         if (!hasKomaLeft) Rules.Eliminate(victim);
         return dropped;
@@ -344,10 +355,12 @@ public sealed class BattleFlow
                 CommCheck();
                 return;
             case State.EndWait:
-                // 0x0214DF64: FUN_02026FD0(task, 0x14) = task vfunc 0x54 (FUN_02028230): the task sleeps (+0x28 bit 2) and a
-                // wake message (class 0x0209455C, id 0x80020000) is queued with 0x14 at its +0xC (FUN_02028724 →
-                // FUN_0201B4D0). The queue's delivery (when the 0x14 runs out, ±1 frame) is not read; the port wakes the
-                // task after 0x14 frames.
+                // 0x0214DF64: FUN_02026FD0(task, 0x14) = task vfunc 0x54 (FUN_02028230): the task sleeps and a wake
+                // message (id 0x80020000) is queued with delay 0x14 (FUN_02028724 → FUN_0201B4D0). The task tick
+                // FUN_020284C0 lowers every delay by 1 per frame while the head's delay ≠ 0 (FUN_0201B564 /
+                // FUN_0201B544) and skips the sleeping update; when it reaches 0 the wake is popped (FUN_02028330) and
+                // the loop runs the update in that same frame. Posted on frame F → 0x0214DF88 runs on F + 0x15, which is
+                // what this state does (0x14 sleeping frames, then FadeOut on the next).
                 if (!_endWaitEntered) { _endWaitEntered = true; FrameCounter++; _sleep = 0x14; return; }
                 if (--_sleep > 0) return;
                 Current = State.FadeOut;

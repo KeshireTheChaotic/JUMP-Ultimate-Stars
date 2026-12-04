@@ -4,7 +4,14 @@ using System.Text;
 namespace Jus.Game.Assets;
 
 /// <summary>One file inside an "ALAR" archive.</summary>
-public sealed record AlarEntry(int Id, byte Kind, string Name, int Offset, int Size);
+public sealed record AlarEntry(int Id, byte Kind, string Name, int Offset, int Size)
+{
+    /// <summary>Version 2: how many ids from <see cref="Id"/> on the resource serves (entry +0xC &amp; 0xFFFFFF, the
+    /// archive class jus_Class_02095EA0::vfunc_15 0x0200FC40); 0 for version 3.</summary>
+    public int Range { get; init; }
+    /// <summary>The entry's first word as the archive reports it (vfunc_05 0x0200FB8C): kind &lt;&lt; 24 | id.</summary>
+    public uint Word => (uint)Kind << 24 | (uint)Id & 0xFFFFFF;
+}
 
 /// <summary>"ALAR" resource archive (.aar). Two layouts occur:
 /// version 3 (top-level, e.g. title/title.aar): +6 count, +0x10 u16 data start, +0x12 u16 entry
@@ -19,6 +26,10 @@ public sealed class AlarArchive
     private readonly byte[] _data;
     public int Version { get; }
     public IReadOnlyList<AlarEntry> Entries { get; }
+    /// <summary>Version 2 +8 / +0xC: the first and last id the archive serves (vfunc_16 0x0200FD00 / vfunc_17
+    /// 0x0200FD10).</summary>
+    public int FirstId { get; }
+    public int LastId { get; }
 
     public AlarArchive(byte[] data)
     {
@@ -44,8 +55,11 @@ public sealed class AlarArchive
                 int o = 0x10 + i * 0x10;
                 int id = data[o + 2] << 16 | BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(o));
                 list.Add(new AlarEntry(id, data[o + 3], "",
-                    BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o + 4)), BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o + 8))));
+                    BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o + 4)), BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o + 8)))
+                { Range = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(o + 0xC)) & 0xFFFFFF) });
             }
+            FirstId = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8));
+            LastId = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0xC));
         }
         else throw new NotSupportedException($"ALAR version {Version}");
         Entries = list;
@@ -85,6 +99,32 @@ public sealed class ResourceManager(IAssetSource files)
     }
 
     public byte[] Read(string path) => Dscp.Unpack(ReadRaw(path));
+
+    /// <summary>
+    /// FUN_02010644(cursor, kind &lt;&lt; 24 | id): the mounted archives' resources serving the id, in search order. A
+    /// version-2 archive (vfunc 0x38 = 1, jus_Class_02095EA0::vfunc_14 0x0204C1A0) is searched only when FirstId ≤ id ≤
+    /// LastId, and an entry serves it when entry word ≤ request &lt; entry word + Range; other archives need the exact
+    /// word. The engine walks its archive list from DAT_020A1E00 (+0x14 next) and resumes after a hit; the port walks
+    /// its mount order (the list's insertion order is not traced; it only matters when two archives serve one id).
+    /// </summary>
+    public IEnumerable<(AlarArchive Archive, AlarEntry Entry)> FindRanged(int id, byte kind)
+    {
+        uint req = (uint)kind << 24 | (uint)id & 0xFFFFFF;
+        foreach (var a in _mounted.ToArray())
+        {
+            if (a.Version == 2)
+            {
+                if ((uint)a.FirstId > (req & 0xFFFFFF) || (req & 0xFFFFFF) > (uint)a.LastId) continue;
+                foreach (var e in a.Entries)
+                    if (e.Word <= req && req < e.Word + (uint)e.Range) yield return (a, e);
+            }
+            else
+                foreach (var e in a.Entries)
+                    if (e.Word == req) yield return (a, e);
+        }
+    }
+
+    public byte[] Read(AlarArchive a, AlarEntry e) => a.Read(e);
 
     public byte[] Read(int id, byte kind)
     {

@@ -28,11 +28,9 @@ namespace Jus.Game.Scenes.Ov00;
 /// and visible only while −256 &lt; y &lt; 192; the part ends when no strip is visible any more (root task
 /// 0x0215FE4C, which runs before the strips each frame).
 ///
-/// Not translated (unknown): parts 0 (EndingPiece, ~55 KB of decompiled code: series pieces, sakuhin_chr,
-/// illust_00..13) and 1 (EndingStaffRoll: ending/StaffRoll.bin pages of up to 7 lines on both screens,
-/// 180-frame pages, staff_back00.. backgrounds moved with the 'D2' interpolator, which is not read yet).
-/// They show their name and only end through the skip task (the earlier "A ends the part" stand-in was
-/// not original behaviour and is removed), so without progress flag 8 they do not end.
+/// Part 1 (EndingStaffRoll) is translated in <see cref="EndingStaffRoll"/>; it asks for part 2 itself at the
+/// end of the roll (FUN_0214EC4C(owner, 2) from 0x0215F2B8).
+/// Part 0 reads the series unlocked in the save and requests part 1 at the end of its presentation.
 /// FUN_02041F7C(DAT_020a0f64, 1/0) around the scene is not identified.
 /// </summary>
 public sealed class EndingScene : ISceneTask
@@ -46,6 +44,9 @@ public sealed class EndingScene : ISceneTask
     private int _next;                       // +0x1A
     private bool _skipActive;
     private CopyrightPart? _copyright;
+    private EndingStaffRoll? _staffRoll;
+    public EndingPiece? Piece { get; private set; }
+    public EndingStaffRoll? StaffRoll => _staffRoll;
 
     /// <summary>+0x19: the current part (0 Piece, 1 StaffRoll, 2 Copyright).</summary>
     public int Part { get; private set; }
@@ -65,12 +66,24 @@ public sealed class EndingScene : ISceneTask
     public void Update()
     {
         if (Finished) return;
+        if (Part == 0 && Piece is { } piece)
+        {
+            piece.Update();
+            if (piece.RequestStaffRoll && !_changing) Request(1);           // FUN_0215DF38 / FUN_0215DD68
+        }
+        if (Part == 1 && _staffRoll is { } sr)
+        {
+            sr.Update();
+            if (sr.RequestCopyright && !_changing) { Request(2); _changing = true; }   // FUN_0214EC4C(owner, 2)
+        }
         bool fadeDone = _game.Fade.Step();
         switch (_step)
         {
             case Step.FadeIn:
                 if (!fadeDone) break;
                 if (Part == 2) _copyright!.Start();                         // FUN_0215FDA0
+                else if (Part == 1) _staffRoll?.Start();                     // 0x0215EBC4
+                else Piece!.Start();                                       // FUN_0215BDA0
                 _changing = false;
                 _skipActive = Part < 2;
                 _step = Step.Running;
@@ -86,6 +99,8 @@ public sealed class EndingScene : ISceneTask
                 break;
             case Step.FadeOut:
                 if (!fadeDone) break;                                        // task 0x0214EAC0
+                if (Part == 1) _staffRoll?.End();                            // FUN_0215ED2C
+                if (Part == 0) Piece = null;                                // FUN_0215BEB4
                 Part = _next;
                 if (Part == 3)
                 {
@@ -109,27 +124,39 @@ public sealed class EndingScene : ISceneTask
         _next = next;
         _step = Step.FadeOut;
         _skipActive = false;
+        _changing = true;
     }
 
     private void Create(int part)
     {
-        if (part == 2) _copyright = new CopyrightPart(_res);                 // ALNodeImp::Create 0x0215F6E4
-        else _game.Platform.Log($"Ending: part {part} ({(part == 0 ? "EndingPiece" : "EndingStaffRoll")}) is not translated (it ends only through the skip)");
+        if (part == 0) Piece = new EndingPiece(_game);                       // EndingPiece_Create 0x0215B084
+        else if (part == 2) _copyright = new CopyrightPart(_res);            // ALNodeImp::Create 0x0215F6E4
+        else if (part == 1 && EndingStaffRoll.ReadTables(_game.Tables) is { } t)
+            _staffRoll = new EndingStaffRoll(_res, _game.Platform.Assets, t.LineY, t.Backs);   // FUN_0215E2BC
+        else _game.Platform.Log("EndingStaffRoll requires the ending tables from jus extract");
     }
 
     private void Draw()
     {
         var top = _game.Platform.TopScreen;
         var bottom = _game.Platform.BottomScreen;
+        if (Part == 0 && Piece is not null)
+        {
+            Piece.Draw(top, bottom);
+            return;
+        }
         if (Part == 2 && _copyright is not null)
         {
             _copyright.Draw(top, bottom);
             return;
         }
+        if (Part == 1 && _staffRoll is not null)
+        {
+            _staffRoll.Draw(top, bottom);
+            return;
+        }
         top.Clear(0xFF000000);
         bottom.Clear(0xFF000000);
-        top.DrawText(8, 8, Part == 0 ? "EndingPiece (not translated)" : "EndingStaffRoll (not translated)");
-        bottom.DrawText(8, 8, "not translated");
     }
 
     /// <summary>EndingCopyright (EndingCopyright.cpp; work 0x24: +0 root, +4 hyouki_bg, +8 hyouki_galaxy,

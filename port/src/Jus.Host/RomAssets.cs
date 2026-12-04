@@ -27,4 +27,5 @@ internal sealed class LoggingSound(Action<string> log) : ISound
 {
     public void PlayEffect(int id, int arg) => log($"sound: effect 0x{id:X} ({arg})");
     public void PlayMusic(int id, int arg) => log($"sound: music {id} ({arg})");
+    public void PlayAuxiliarySequence(int id) => log($"sound: auxiliary sequence {id}");
 }

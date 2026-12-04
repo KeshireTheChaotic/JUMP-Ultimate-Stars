@@ -1,0 +1,129 @@
+using Jus.Game.Engine;
+
+namespace Jus.Game.Scenes.Ov06;
+
+/// <summary>
+/// The top screen's composition (<see cref="BattleTopCompositor"/>): the stage BG layers by their priorities, the
+/// characters as 2D OBJ, and one 3D layer holding every widget of display 0x0203B404 in draw-list order.
+///
+/// <list type="bullet">
+/// <item>Characters (OBJ): the current koma's CharaData SP01 node, DrawPrio 0xA2000 (FUN_0215F578 with the entry's
+/// +0x14 = 0xA2 from FUN_0215F3E0) → OBJ priority 2. Draw-list sequence: inserted at creation in player order
+/// (Battle_CharaCreate per player), re-inserted when shown again (FUN_0215F3C0 / FUN_0215F364 → vfunc 0xD8(1) →
+/// FUN_02014AE0, e.g. the invincibility blink of FUN_0215A978) and when the koma switch shows the new koma's node.</item>
+/// <item>3D layer: the HUD window and markers (Battle_WindowCreate 0x02153F68 / Battle_MarkerCreate 0x02167F20 on
+/// display 0x0203B404, DrawPrio 0x48 / 0x49 / 0x4C), the tutorial's top stage (Battle_TutorialCreate 0x02150FA0), the
+/// effects (<see cref="BattleEffects"/>), shots (0x8A000) and gimmick objects (0x89000). Object nodes whose DrawPrio
+/// is not traced (<see cref="IBattleObjNode.DrawPrio"/> null: grips, support objects) are drawn first, behind
+/// the ordered drawables — a port placement, not the original's order.</item>
+/// </list>
+/// Stage priority bands (FUN_02085314) feed the compositor by scanline.
+/// The characters' own Alpha / DrawPrio tracks on SP01 remain open.
+/// </summary>
+public sealed partial class BattleScene
+{
+    private readonly BattleTopCompositor _compositor = new();
+    private readonly Dictionary<Fighter, (Widget Order, Ov06CharaSprite Sprite, bool Shown)> _fighterOrder = [];
+    private readonly Dictionary<IBattleObjNode, (Widget Order, bool Shown)> _objectOrder = [];
+
+    /// <summary>The CharaData SP01 DrawPrio of a battle koma (FUN_0215F3E0: entry +0x14 = 0xA2).</summary>
+    public const int CharaDrawPrio = 0xA2 << 12;
+
+    private void DrawTop(IScreen top)
+    {
+        _wallSprites?.Sync();                                                       // FUN_02167E10's blocks into BG1 (BattleMapWallSprites.cs)
+        uint backdrop = _layers.Count > 0 && _layers[0].Bg.Image.Palette.Length > 0 ? _layers[0].Bg.Image.Palette[0] : 0xFF000000;
+        var layers = new List<BattleTopCompositor.BgLayer>();
+        foreach (var (bg, x, y, prio, index) in _layers)
+        {
+            var (sx, sy) = ToScreen(x, y);
+            var anims = _layerAnims?.Layer(index - 1);
+            var band = anims?.LastOrDefault(a => a.Record.Kind == 4);
+            layers.Add(new(index, band?.Priority ?? prio, s => DrawStageLayer(s, bg, index - 1, sx, sy, anims),
+                band?.PriorityLines));
+        }
+        _compositor.Compose(top, backdrop, layers, ObjDrawables(), GfxDrawables(), _display);
+    }
+
+    /// <summary>The characters in OAM order (back to front).</summary>
+    private IEnumerable<BattleTopCompositor.Drawable> ObjDrawables()
+    {
+        var list = new List<(Widget Order, BattleTopCompositor.Drawable D)>();
+        foreach (var f in _fighters)
+        {
+            if (f is null) continue;
+            if (!_fighterOrder.TryGetValue(f, out var o))
+                o = (new Widget { DrawPrio = CharaDrawPrio }, f.Sprite, f.Sprite.Visible);
+            bool shown = f.Sprite.Visible;
+            if (shown && (!o.Shown || !ReferenceEquals(o.Sprite, f.Sprite)))
+            {
+                o.Order.Visible = false;                                            // FUN_02014AE0 on the next show
+                o.Order.Visible = true;
+            }
+            _fighterOrder[f] = (o.Order, f.Sprite, shown);
+            if (!shown) continue;
+            var (sx, sy) = ToScreen(f.X >> 8, f.Y >> 8);
+            var sprite = f.Sprite;
+            list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy))));
+        }
+        return Sorted(list);
+    }
+
+    /// <summary>Every drawable of display 0x0203B404 in draw-list order (back to front).</summary>
+    private IEnumerable<BattleTopCompositor.Drawable> GfxDrawables()
+    {
+        var unordered = new List<BattleTopCompositor.Drawable>();
+        var list = new List<(Widget Order, BattleTopCompositor.Drawable D)>();
+        if (_objMan is not null)
+        {
+            var live = new HashSet<IBattleObjNode>();
+            foreach (var o in _objMan.Live)
+            {
+                if (o.Chara is not null || o.Node is not { } node || o.Move is not { } m) continue;
+                live.Add(node);
+                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                var d = new BattleTopCompositor.Drawable(node.DrawPrio ?? 0, 0xFF, s => node.Draw(s, sx, sy));
+                if (node.DrawPrio is not { } dp) { unordered.Add(d); continue; }
+                if (!_objectOrder.TryGetValue(node, out var e)) e = (new Widget { DrawPrio = dp }, node.Visible);
+                if (e.Order.DrawPrio != dp) e.Order.DrawPrio = dp;
+                if (node.Visible && !e.Shown) { e.Order.Visible = false; e.Order.Visible = true; }
+                _objectOrder[node] = (e.Order, node.Visible);
+                if (node.Visible) list.Add((e.Order, d));
+            }
+            foreach (var k in _objectOrder.Keys.Where(k => !live.Contains(k)).ToList()) _objectOrder.Remove(k);
+        }
+        foreach (var (order, d) in _effects.Drawables(ToScreen)) list.Add((order, d));
+        AddStage(_window?.Stage);
+        AddStage(_marker?.Stage);
+        AddStage(_tutorial?.TopStage);
+        AddStage(_battleOverlays?.Top);
+        AddStage(_statusIconStage);
+        foreach (var pursuer in _pursuers.Values)
+            if (pursuer.Node is { } node && pursuer.Order.Visible)
+            {
+                var (x, y) = ToScreen(pursuer.X >> 8, pursuer.Y >> 8);
+                list.Add((pursuer.Order, new(pursuer.Order.DrawPrio, 0xFF, s => node.Draw(s, x, y))));
+            }
+        return unordered.Concat(Sorted(list));
+
+        void AddStage(Stage? stage)
+        {
+            if (stage is null) return;
+            foreach (var w in stage.DrawOrder(0))
+            {
+                var widget = w;
+                list.Add((widget, new(widget.DrawPrio, BattleDrawable.Alpha8(widget.Alpha), s =>
+                {
+                    int a = widget.Alpha;                                           // the compositor applies the alpha
+                    widget.Alpha = 0x1000;
+                    widget.Draw(s);
+                    widget.Alpha = a;
+                })));
+            }
+        }
+    }
+
+    /// <summary>Draw-list order (FUN_02031EAC): higher DrawPrio &gt;&gt; 4 first, equal keys oldest insertion first.</summary>
+    private static IEnumerable<BattleTopCompositor.Drawable> Sorted(List<(Widget Order, BattleTopCompositor.Drawable D)> list) =>
+        list.OrderByDescending(x => x.Order.DrawPrio >> 4).ThenBy(x => x.Order.Sequence).Select(x => x.D);
+}

@@ -10,7 +10,7 @@
 port/Data/
 
 #Tests
-port/tests/
+/port/tests/Jus.Game.Tests/TmpSnapTests.cs
 Editor/tests/
 
 #Temp Tools

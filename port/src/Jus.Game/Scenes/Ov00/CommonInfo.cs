@@ -16,10 +16,10 @@ namespace Jus.Game.Scenes.Ov00;
 /// - Layers (sub engine): BG2 info/bg (32x32, scrolled (n&gt;&gt;2, −(n&gt;&gt;2)) by FUN_021BDA04 each frame),
 ///   BG1 info/win (starts at y −120), BG3 the character portrait info/chr/&lt;code&gt;.dig/.atm (FUN_021BDBD8,
 ///   a child of the window), BG0 three text lines (ALTextDS 0xE0×0x10 at (0x10, 0x80 + 16·i), palette 0).
-/// - Sprites: info/icon.aar 0x700000 + icon at (−8, 1.5) sliding right 21 px per frame to x = 10
+/// - Sprites: info/icon.aar 0x700000 + icon at (−128, 24) sliding right 21 px per frame to x = 10
 ///   (0x021BDA2C); info/mess.aar 0x701000 at (8, 12).
 /// - Slide-in task 0x021BD800: window y += 15, mess y −= 12 per frame until the window is below 0, then
-///   window y = 0, mess y = 6 and the message task 0x021BD8B8 starts.
+///   window y = 0, mess y = 96 and the message task 0x021BD8B8 starts.
 /// - Message task 0x021BD8B8: a new icon is placed and slid in; a new message (FUN_021BD730) first clears
 ///   the three lines, then prints one line per frame from bin/info/&lt;name&gt;.bin (in bin/InfoDeck.aar;
 ///   message m = three s32 offsets at m·0xC, each relative to itself).
@@ -30,7 +30,7 @@ namespace Jus.Game.Scenes.Ov00;
 /// from the exported JUS tables (<see cref="SeriesCode"/>, set by <see cref="JusGame"/>); character 0 uses the
 /// literal paths "jump"/"jp" of FUN_021BDA94 / FUN_021BDBD8. Character -1 picks a random owned helper with
 /// the engine RNG: FUN_02031070(*(0x020A0DA8)+4) % count (FUN_0200d338) = <see cref="JusGame.BattleRandom"/>.
-/// The "%" substitution (+0x8E/+0xA0, FUN_02074080) is not ported (Option never uses it).
+/// The 8193 substitution (+0x8E/+0xA0, FUN_02074080) uses NativeMessageText with the native 20-unit cap.
 /// </summary>
 public sealed class CommonInfo
 {
@@ -51,6 +51,8 @@ public sealed class CommonInfo
     private int _iconId, _iconShown = -1;          // +0x40, +0x44 (piVar1[0x11] = -1)
     private int _message = -1, _messageShown = -1; // +0x48, +0x4C
     private int _line = -1;                        // +0x58
+    private readonly int _engine;
+    private byte[]? _parameter;
     private int _counter;                          // +0x60
     private int _winY, _messY, _iconX;             // 20.12
     private bool _iconSliding, _sliding;
@@ -58,11 +60,12 @@ public sealed class CommonInfo
     /// <summary>+0x50: the character whose portrait and messages are shown.</summary>
     public int Character { get; private set; }
 
-    /// <summary>CommonInfo_Create(icon, -1, 1, character): <paramref name="character"/> = -1 takes the
-    /// save's +0x8DE.</summary>
-    public CommonInfo(JusGame game, int icon, int character = -1)
+    /// <summary>CommonInfo_Create(icon, title, 1, character): <paramref name="character"/> = -1 takes the
+    /// save's +0x8DE. Title -1 keeps the archive's original tile maps.</summary>
+    public CommonInfo(JusGame game, int icon, int character = -1, int title = -1, int engine = 1)
     {
         _game = game;
+        _engine=engine;
         _iconId = icon;
         Character = character == -1 ? (sbyte)game.Globals.Save.Image.Data[0x8DE] : character;
         _res = new ResourceManager(game.Platform.Assets);
@@ -70,6 +73,15 @@ public sealed class CommonInfo
         _res.Mount("info/info.aar");
         _bg = new TileBackground(DsigImage.Load(_res, "info/bg.dig"), AltmMap.Load(_res, "info/bg.atm"));
         _win = new TileBackground(DsigImage.Load(_res, "info/win.dig"), AltmMap.Load(_res, "info/win.atm"));
+        if (title >= 0)
+        {
+            if (game.Tables?.CommonInfoTitles is { } titles && title < titles.Background.Length / 0x1E && title < titles.Window.Length / 0x1E)
+            {
+                CopyTitle(_bg.Map, titles.Background, title, 0xD1);
+                CopyTitle(_win.Map, titles.Window, title, 0xE1);
+            }
+            else game.Platform.Log($"CommonInfo: title {title} unavailable (ov12 0x021D0140/0x021D019A); re-run jus extract");
+        }
         _font = new AlftFont(_res.Read("font/jskfont.aft"));
         for (int i = 0; i < 3; i++) _lines[i] = new TextCanvas(_font, 0xE0, 0x10) { PaletteIndex = 0 };  // vfunc 0xA8(0)
         _res.Mount("info/icon.aar");
@@ -83,6 +95,13 @@ public sealed class CommonInfo
         StartSlide();
     }
 
+    // CommonInfo_Create 0x021BCF1C calls FUN_02029C68 to copy 15 halfwords into each map.
+    private static void CopyTitle(AltmMap map, byte[] titles, int title, int start)
+    {
+        for (int i = 0; i < 15; i++)
+            map.Entries[start + i] = BinaryPrimitives.ReadUInt16LittleEndian(titles.AsSpan(title * 0x1E + i * 2, 2));
+    }
+
     /// <summary>The message currently requested (+0x48).</summary>
     public int Message => _message;
     /// <summary>The text of line <paramref name="i"/> as printed so far ("" while hidden).</summary>
@@ -91,10 +110,18 @@ public sealed class CommonInfo
     public bool SlidingIn => _sliding;
 
     /// <summary>FUN_021BD730(info, message, 0).</summary>
-    public void Show(int message)
+    public void SetScriptText(byte[] text)
+    {
+        _message = _messageShown = -1;
+        var lines = ShiftJis.Decode(text).Split('\n');
+        for(int i=0;i<3;i++){ClearLine(i);if(i<lines.Length){_lines[i].Print(lines[i]);_lineTexts[i]=lines[i];_lineVisible[i]=true;}}
+    }
+
+    public void Show(int message,byte[]? parameter=null)
     {
         if (_message == message) return;
         _message = message;
+        _parameter=parameter?.ToArray();
         _line = -1;
         _messageShown = -1;
     }
@@ -185,14 +212,14 @@ public sealed class CommonInfo
         _lineVisible[i] = false;
     }
 
-    private string MessageLine(int message, int line)
+    private byte[] MessageLine(int message, int line)
     {
         int o = message * 0xC + line * 4;
-        if (o + 4 > _messages.Length) return "";
+        if (o<0||o + 4 > _messages.Length) return [];
         o += BinaryPrimitives.ReadInt32LittleEndian(_messages.AsSpan(o));
-        if (o < 0 || o >= _messages.Length) return "";
+        if (o < 0 || o >= _messages.Length) return [];
         int end = Array.IndexOf(_messages, (byte)0, o);
-        return ShiftJis.Decode(_messages.AsSpan(o, (end < 0 ? _messages.Length : end) - o));
+        return _messages.AsSpan(o, (end < 0 ? _messages.Length : end) - o).ToArray();
     }
 
     /// <summary>One frame of the window's task (slide-in 0x021BD800 or messages 0x021BD8B8), then the
@@ -206,7 +233,7 @@ public sealed class CommonInfo
             if (_winY > 0)
             {
                 _winY = 0;
-                _messY = 0x6000;
+                _messY = 0x60000;
                 _sliding = false;
             }
         }
@@ -229,10 +256,11 @@ public sealed class CommonInfo
                 else
                 {
                     var t = MessageLine(_message, _line);
+                    if(_parameter is not null)t=NativeMessageText.Substitute(t,_parameter,20);
                     _lines[_line].Print(t);
-                    _lineTexts[_line] = t;
+                    _lineTexts[_line] = ShiftJis.Decode(t);
                     _lineVisible[_line] = true;
-                    if (++_line > 2) _messageShown = _message;
+                    if (++_line > 2){_messageShown = _message;_parameter=null;}
                 }
             }
         }
@@ -264,7 +292,7 @@ public sealed class CommonInfo
         _mess.Y = _messY >> 12;
         _mess.Draw(screen);
         for (int i = 0; i < 3; i++)
-            if (_lineVisible[i]) _lines[i].Draw(screen, 0x10, 0x80 + i * 16);
+            if (_lineVisible[i]) _lines[i].Draw(screen, _engine==0?0x14:0x10, (_engine==0?0x82:0x80) + i * 16);
         if (_icon is not null)
         {
             _icon.X = _iconX >> 12;

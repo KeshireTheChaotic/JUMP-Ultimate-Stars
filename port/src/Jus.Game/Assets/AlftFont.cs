@@ -17,7 +17,7 @@ namespace Jus.Game.Assets;
 /// entries) are never reached. Glyph i sits at ((i mod W/w)·w, (i div W/w)·h) in the image
 /// (ALFont_021d4f60::vfunc_07, the path without half-width glyphs).
 ///
-/// font/DSFont.aft (flags 1, fixed bounds) holds a Windows BMP instead of a DSIG and is not supported.
+/// font/DSFont.aft (flags 1, fixed bounds) holds a 1bpp BMP; it is expanded to the internal linear 4bpp representation.
 /// </summary>
 public sealed class AlftFont
 {
@@ -47,9 +47,11 @@ public sealed class AlftFont
         Ranges = ranges;
         int img = 0xE + 6 * n;
         if ((img & 3) == 2) img += 2;
-        if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(img)) != 0x47495344)
-            throw new NotSupportedException("ALFT glyph image is not a DSIG");
-        Image = new DsigImage(data[img..]);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(img)) == 0x47495344)
+            Image = new DsigImage(data[img..]);
+        else if ((Flags&1)!=0 && data.AsSpan(img,2).SequenceEqual("BM"u8))
+            Image = ExpandBmp(data.AsSpan(img));
+        else throw new NotSupportedException("Unsupported ALFT glyph image");
         if ((Flags & 4) != 0)
             foreach (var (first, last, _) in ranges)
             {
@@ -58,7 +60,47 @@ public sealed class AlftFont
             }
     }
 
+    // ALFont::MakeFixBounds 021CB33C uses the declared glyph columns (16 in DSFont).
+    // BMP is bottom-up with MSB-first 1bpp rows padded to 32 bits. Expand white
+    // source bits to ink index 2, preserving TextCanvas's reserved background index 1.
+    private static DsigImage ExpandBmp(ReadOnlySpan<byte> bmp)
+    {
+        if(bmp.Length<62||BinaryPrimitives.ReadInt32LittleEndian(bmp[14..])<40||
+           BinaryPrimitives.ReadUInt16LittleEndian(bmp[28..])!=1||BinaryPrimitives.ReadUInt32LittleEndian(bmp[30..])!=0)
+            throw new InvalidDataException("ALFT BMP must be uncompressed 1bpp");
+        int w=BinaryPrimitives.ReadInt32LittleEndian(bmp[18..]),signedH=BinaryPrimitives.ReadInt32LittleEndian(bmp[22..]);
+        if(w<=0||w>4096||signedH==0||signedH is < -4096 or >4096)throw new InvalidDataException("ALFT BMP dimensions");
+        int h=Math.Abs(signedH),stride=((w+31)/32)*4,off=BinaryPrimitives.ReadInt32LittleEndian(bmp[10..]);
+        if(off<62||off>bmp.Length-stride*h)throw new InvalidDataException("ALFT BMP pixels truncated");
+        byte[] raw=new byte[44+(w*h+1)/2];
+        "DSIG"u8.CopyTo(raw);raw[4]=1;raw[5]=0x20;raw[6]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(8),(ushort)w);
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(10),(ushort)h);
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(16),0x7fff);
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+        {
+            int src=off+(signedH>0?h-1-y:y)*stride+x/8;
+            if((bmp[src]&(0x80>>(x&7)))!=0)
+            {
+                int i=y*w+x;raw[44+i/2]|=(byte)(2<<((i&1)*4));
+            }
+        }
+        return new DsigImage(raw);
+    }
+
     public static AlftFont Load(IAssetSource assets, string path) => new(assets.Read(path));
+
+    /// <summary>A character drawn by a widget node instead of a glyph: FUN_021CB4D4(font, node, code, box) →
+    /// FUN_021CB798(font +0x1C, …) stores {s16 left, s16 top, s16 right, s16 bottom (FUN_0214DC98 order), node*, u16 code,
+    /// u8 1}; a code already present gets the new node and box.</summary>
+    public readonly record struct InlineGlyph(short Left, short Top, short Right, short Bottom, object? Node);
+
+    /// <summary>The font's inline-glyph table (font +0x1C, entry size +0x20).</summary>
+    public Dictionary<int, InlineGlyph> InlineGlyphs { get; } = [];
+
+    /// <summary>FUN_021CB4D4: registers <paramref name="node"/> for <paramref name="code"/> (see <see cref="InlineGlyph"/>).</summary>
+    public void RegisterInlineGlyph(int code, object? node, short left, short top, short right, short bottom)
+        => InlineGlyphs[code] = new InlineGlyph(left, top, right, bottom, node);
 
     /// <summary>ALFont_021d4ed0::vfunc_04: glyph index of a character code (0 when no range has it).</summary>
     public int GlyphIndex(int code)
@@ -74,7 +116,7 @@ public sealed class AlftFont
     /// <summary>Top-left corner of glyph <paramref name="index"/> in <see cref="Image"/>.</summary>
     public (int X, int Y) GlyphOrigin(int index)
     {
-        int cols = Image.Width / CellWidth;
+        int cols = (Flags&1)!=0 ? Columns : Image.Width / CellWidth;
         return (index % cols * CellWidth, index / cols * CellHeight);
     }
 

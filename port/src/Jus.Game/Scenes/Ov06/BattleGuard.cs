@@ -16,8 +16,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// UNKNOWN / not translated: the contact pairs themselves. The original walks each object's collision-node contact
 /// list (object +0x60 → +0x10, pairs {+8 own box, +0xC other box, +0x10 flags 1/4/0x20}); the engine code that builds
 /// those lists is not translated, so <see cref="Dispatch"/> takes them from the caller. Not modelled: the box records' +0x18 bit 2 (pair flag), stage
-/// objects (+0x14 bit 0x800, FUN_02080660), the joint check (+0x44 bit 2), the body-contact lists +0x50 / +0xA8 and
-/// the list +0xA0.
+/// objects (+0x14 bit 0x800, FUN_02080660), the list +0xA0 (grips, BattleMapGrip.cs). The joint check (+0x44 bit 2) is in Route. The body-contact
+/// lists +0x50 / +0xA8 and their passes FUN_020801FC / FUN_02080510 are translated (2026-11-17).
 /// </summary>
 public sealed partial class BattleHitResolver
 {
@@ -92,8 +92,19 @@ public sealed partial class BattleHitResolver
         var obj = a.Owner;
         uint fa = a.Flags14, fb = b.Flags14;
         if ((obj.Flags40 & 0x20000000) != 0 || (fb & 0x800) != 0) return;         // (B 0x800: stage objects, not modelled)
-        if ((fa & BattleHitBox.HurtBox) != 0 && (fb & BattleHitBox.HurtBox) != 0) return;   // body lists +0x50 / +0xA8
+        if ((fa & BattleHitBox.HurtBox) != 0 && (fb & BattleHitBox.HurtBox) != 0)
+        {
+            // two body boxes (0x0207FFxx, the else branch of the +0x14 bit 0x20000000 test)
+            if ((p.Flags & 4) != 0 || (b.Flags1C & 0x20000000) != 0) return;
+            if ((fa & 0xFF) != 0 && (fb & 0xFF) != 0 && (obj.Flags78 & 0x20) != 0) lists.BodySlow.Add(p);    // list +0x50
+            if ((fa & 0x500) != 0 && (fb & 0x500) != 0 && (a.Flags1C & 0x10000000) == 0 && (b.Flags1C & 0x10000000) == 0
+                && (obj.Flags38 & 0x800) == 0 && (b.Owner.Flags38 & 0x800) == 0) lists.BodyPush.Add(p);       // list +0xA8
+            return;
+        }
         if ((p.Flags & 4) != 0 || (obj.Flags40 & 0x8000000) != 0 || (obj.Flags40 & 0x80) != 0) return;
+        // 0x0207FF5C…0x02080080: an object with +0x44 bit 2 (held, BattleColJoint.cs) only goes on with a joint in its +0x28
+        // whose holder (+8) is B's owner
+        if ((a.Owner.Flags44 & 2) != 0 && !a.Owner.Joints.Exists(j => j.A == b.Owner)) return;
         if ((fa & 0x800000) != 0 && (b.Flags1C & 0x10000000) == 0 && (b.Owner.Flags40 & 0x18000000) == 0 && (a.Mask20 & fb) == 0)
         {
             // push box: the other object is pushed by this one's velocity
@@ -101,7 +112,7 @@ public sealed partial class BattleHitResolver
             return;
         }
         if ((p.Flags & 1) != 0) return;
-        if ((fa & 0x20000) != 0 && (fb & 0x10000) != 0) return;                       // list +0xA0 (not modelled)
+        if ((fa & 0x20000) != 0 && (fb & 0x10000) != 0) { lists.Grip.Add(p); return; }   // list +0xA0 (FUN_020826A0, BattleMapGrip.cs)
         byte ca = a.Data.Category, cb = b.Data.Category;
         if (ca == cb || (fb & 0x40000000) != 0) return;
         if ((obj.Flags44 & 4) == 0)
@@ -216,26 +227,91 @@ public sealed partial class BattleHitResolver
         }
     }
 
+    /// <summary>FUN_020801FC (list +0x50): A, moving towards B, is slowed: owner +0x40 |= 0x1000000; when A's vx points
+    /// at B, v = vx·0xC0 &gt;&gt; 8 (once more when |dx| &lt; 0x800) is taken off A's +0x30. Ended contacts (pair bit 0x20) skip.</summary>
+    public static void BodySlow(IEnumerable<BattleHitPair> pairs)
+    {
+        foreach (var p in pairs)
+        {
+            if ((p.Flags & 0x20) != 0) continue;
+            var a = p.A.Owner; var mb = p.B.Owner.Move; var ma = a.Move;
+            a.Flags40 |= 0x1000000;
+            int vx = ma.Vx, d;
+            bool toward;
+            if (mb.X < ma.X) { toward = vx < 0; d = ma.X - mb.X; }
+            else { toward = vx > 0; d = mb.X - ma.X; }
+            if (!toward) continue;
+            int v = vx * 0xC0 >> 8;
+            if (d < 0x800) v = v * 0xC0 >> 8;
+            ma.Ax = (short)(ma.Ax + (short)((uint)(v * -0x10000) >> 16));
+        }
+    }
+
+    /// <summary>FUN_02080510 (list +0xA8): two bodies push apart. Different positions: unless A's move +0x34 bit 0x200,
+    /// A's +0x30 += −0x80 / 0x80 (A left / right of B) and +0x32 += −0x80 / 0x60 (A above / not above B). Same position:
+    /// FUN_020804E8 puts A at x + 1 and B at x − 1 (previous position saved, +0x34 |= 0x100). Ended contacts skip.</summary>
+    public static void BodyPush(IEnumerable<BattleHitPair> pairs)
+    {
+        foreach (var p in pairs)
+        {
+            if ((p.Flags & 0x20) != 0) continue;
+            var ma = p.A.Owner.Move; var mb = p.B.Owner.Move;
+            if (ma.X != mb.X || ma.Y != mb.Y)
+            {
+                if ((ma.Flags & 0x200) != 0) continue;
+                ma.Ax = (short)(ma.Ax + (ma.X - mb.X < 0 ? -0x80 : 0x80));
+                ma.Ay = (short)(ma.Ay + (ma.Y - mb.Y < 0 ? -0x80 : 0x60));
+            }
+            else
+            {
+                SetPosition(ma, ma.X + 1, ma.Y);
+                SetPosition(mb, mb.X - 1, mb.Y);
+            }
+        }
+    }
+
+    /// <summary>FUN_020804E8(move, x, y).</summary>
+    private static void SetPosition(BattleMoveObject m, int x, int y)
+    {
+        m.PrevX = m.X; m.PrevY = m.Y;
+        m.X = x; m.Y = y;
+        m.Flags |= 0x100;
+    }
+
     /// <summary>
     /// The order of FUN_0207F480 after the reset: FUN_0207FBD0 (<paramref name="lists"/>, from <see cref="Dispatch"/>),
     /// FUN_02080C70, FUN_02080E5C, then FUN_02080C28: FUN_02080F14 (<see cref="Resolve"/>), FUN_02081B20, FUN_02081D68
-    /// (FUN_02081DDC on <see cref="Lists.Guard"/> is not translated). The sums (FUN_020821C4, <see cref="Sum"/>) and
+    /// and FUN_02081DDC on <see cref="Lists.Guard"/> (<see cref="DirectContacts"/>). The sums (FUN_020821C4, <see cref="Sum"/>) and
     /// <see cref="BattleHitObject.EndFrame"/> stay with the caller.
     /// </summary>
     public void ResolveAll(Lists lists)
     {
         ResolveClashes(lists);
+        BodySlow(lists.BodySlow);                                                    // FUN_020801FC
+        BodyPush(lists.BodyPush);                                                    // FUN_02080510
+        // FUN_020805E8 (list +0xD0) and FUN_020802D0 (list +0x80): objects standing on stage objects, not modelled
         Resolve(lists.Damage);
         ResolveGuarded(lists.Guarded);
         ResolveGuardBreak(lists.GuardBreak);
+        DirectContacts(lists.Guard, DirectGrab ?? (Joints is { } jm ? q => jm.Queue(q.A, q.B) : null));   // FUN_02081DDC (BattleDirectContact.cs)
     }
+
+    /// <summary>An override of FUN_02081AB0 for the grab pairs of FUN_02081DDC; null = <see cref="BattleColJoints.Queue"/>
+    /// on <see cref="Joints"/>.</summary>
+    public Action<BattleHitPair>? DirectGrab { get; set; }
 }
 
 /// <summary>An <see cref="IBattleHitEvents"/> from delegates (the scene's sound and effect calls).</summary>
-public sealed class BattleHitEventCallbacks(Action<int, int> se, Action<uint, int, int>? effect = null) : IBattleHitEvents
+public sealed class BattleHitEventCallbacks(Action<int, int> se, Action<uint, int, int>? effect = null, BattleEffects? effects = null) : IBattleHitEvents
 {
     public void PlaySe(int arc, int n) => se(arc, n);
-    public void SpawnEffect(uint id, int x, int y) => effect?.Invoke(id, x, y);
+    public void SpawnEffect(uint id, int x, int y) => SpawnEffect(id, x, y, false);
+    /// <summary>FUN_0206C7FC(id, x, y, 0) on the scene's <see cref="BattleEffects"/>, then the drawable flip.</summary>
+    public void SpawnEffect(uint id, int x, int y, bool flipped)
+    {
+        effect?.Invoke(id, x, y);
+        if (effects?.Spawn(id, x, y) is { } e) e.Flipped = flipped;
+    }
     public void HitReport(BattleHitObject attacker, int arg0, int arg1, int x, int y, bool facingLeft, byte e10, byte e11, int kind) { }
 }
 
@@ -257,6 +333,8 @@ public interface IBattleGuardHooks
     /// <summary>FUN_0215D6A0(CharaData +4, code): the character's colour flash (0x10 auto-guard, 0x11 guard nearly
     /// crushed); code −1 = FUN_0215EED8's reset (+0x5C = 0, +0x54 = −1). Display only.</summary>
     void Flash(BattleCharacter c, int code);
+    /// <summary>FUN_0206C650(**(chara +0x1A0)): the current koma's GN effects are destroyed.</summary>
+    void ResetGenerators(BattleCharacter c) { }
 }
 
 /// <summary>
@@ -266,8 +344,9 @@ public interface IBattleGuardHooks
 /// zeroes it on a guard-break hit): blocked damage adds (+0x13C &gt;&gt; 6); at +0x104 (0x41, or 0x82 with ability bit
 /// 0x400000) the guard is crushed (collision +0x40 bit 0x4000 for this frame's pass).
 ///
-/// Not translated (statistics / display): FUN_0215D82C(+0x1A4, 4) and the +0x1A4 +0x54 counter, the ability object
-/// FUN_0215FCD8 / FUN_0215FF3C, FUN_0206C650 (node reset on exit), the CharaData colour state beyond
+/// FUN_0215D82C(+0x1A4, 4) is counted (<see cref="BattleCharaInfo"/>); the ability object's guard gain
+/// FUN_0215FCD8 (entry) / FUN_0215FF3C (each blocked hit) goes to <see cref="BattleCharacter.Ability"/>. Not translated (statistics / display): the
+/// +0x1A4 +0x54 counter, FUN_0206C650 (node reset on exit), the CharaData colour state beyond
 /// <see cref="IBattleGuardHooks.Flash"/>.
 /// </summary>
 public sealed class BattleGuard
@@ -347,7 +426,9 @@ public sealed class BattleGuard
             ParryLatched = false;
             FlashTimer = 0;
             if (Frames > 0x1E) Frames = 0;
-            _col.Flags78 |= 0x4000000;                                                   // FUN_0215E900(obj, 1)
+            c.Info?.Count(4);                                                             // FUN_0215D82C(+0x1A4, 4)
+            c.Ability.ArmGuard();                                                         // FUN_0215FCD8(+0x130)
+            _col.Flags78 |= 0x4000000;                                                  // FUN_0215E900(obj, 1)
             InLag = false;
             _hooks.Flash(c, -1);                                                          // only when a flash is on (FUN_0215D6C0)
             Setup = true;
@@ -365,6 +446,7 @@ public sealed class BattleGuard
             _col.Move.Ay = (short)(_col.Move.Ay + _col.KnockY);
             Lag = (sbyte)(Lag + _col.GuardLag170);
             c.Counter102 = (short)(c.Counter102 + (short)(_col.GuardDamage13C >> 6));
+            c.Ability.PayGuard();                                                         // FUN_0215FF3C(+0x130)
             if ((c.AbilityBits & 0x20) != 0)
             {
                 bool directOnly = (_col.Flags44 & 0x100000) != 0 && (_col.Flags44 & 0x200000) == 0;
@@ -417,12 +499,13 @@ public sealed class BattleGuard
             return;
         }
         _col.Flags40 |= 0x8000;                                                           // parry window
-        // the +0x1A4 +0x54 statistics counter on a block: not translated
+        if (Blocked) c.Info?.Inc16(0x54);                                                 // 0x0215EAEC: FUN_0215EAD4 → info +0x54
     }
 
     /// <summary>The exit 0x0215EED8.</summary>
     private void Exit(BattleCharacter c)
     {
+        _hooks.ResetGenerators(c);                                                 // FUN_0206C650(**(chara +0x1A0))
         _col.Flags78 &= ~0x200000u;
         _col.Flags78 &= ~0x4000000u;
         _hooks.Flash(c, -1);

@@ -64,7 +64,10 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
 
     /// <summary>Draw the current cell, scaled around the actor's origin. Earlier parts have higher OBJ
     /// priority, so they are drawn last.</summary>
-    public void Draw(IScreen screen)
+    public void Draw(IScreen screen)=>DrawClipped(screen,0,0,IScreen.Width,IScreen.Height);
+
+    /// <summary>Render OBJ pixels only inside the native list window (exclusive right/bottom).</summary>
+    public void DrawClipped(IScreen screen,int left,int top,int right,int bottom)
     {
         if (!Visible || Scale <= 0 || Alpha <= 0) return;
         int cell = Cell;
@@ -77,14 +80,15 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
         // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
         // in that frame (FUN_0203F5C8 / FUN_0203F440)
         byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
-        var frameBase = new int[parts.Length];
-        if (frame is not null)
-            for (int k = 1; k < parts.Length; k++)
-            {
-                var (pw, ph) = DstxBank.Sizes[Math.Min(parts[k - 1].Size & 0xF, DstxBank.Sizes.Length - 1)];
-                frameBase[k] = frameBase[k - 1] + pw * ph / 64;
-            }
-        for (int k = parts.Length - 1; k >= 0; k--)
+        var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
+        // part order, the last part in front for both kinds:
+        // - OBJ cells (jus_TagSPD2::vfunc_07 0x0203F5C8) write their parts in ascending order into top-down OAM
+        //   entries (FUN_02041164 uploads entry i to slot i), so a later part has a lower OAM index;
+        // - 3D cells (jus_TagSPD3, ITCM 0x01FF804C) translate the node by z = display +0x4BC << 8 (MTX_TRANS at
+        //   0x01FF82B8..C8), emit the parts in ascending order with MTX_TRANS z += 0x100 after each (FUN_020661C4),
+        //   and add the part count to +0x4BC, so z grows along the draw walk; that walk draws the highest DrawPrio
+        //   (the back) first (FUN_02031EAC), so a larger z is further front.
+        for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
             // linear (3D, jus_TagSPD3) textures: size byte = size code | 0x10 h-flip | 0x20 v-flip |
@@ -100,11 +104,11 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             // destination rectangle of this part
             int x0 = (int)Math.Floor(X + part.X * s), y0 = (int)Math.Floor(Y + part.Y * s);
             int x1 = (int)Math.Ceiling(X + (part.X + w) * s), y1 = (int)Math.Ceiling(Y + (part.Y + h) * s);
-            for (int dy = Math.Max(0, y0); dy < Math.Min(IScreen.Height, y1); dy++)
+            for (int dy = Math.Max(Math.Max(0,top), y0); dy < Math.Min(Math.Min(IScreen.Height,bottom), y1); dy++)
             {
                 int y = (int)Math.Floor((dy + 0.5 - Y) / s) - part.Y;
                 if (y < 0 || y >= h) continue;
-                for (int dx = Math.Max(0, x0); dx < Math.Min(IScreen.Width, x1); dx++)
+                for (int dx = Math.Max(Math.Max(0,left), x0); dx < Math.Min(Math.Min(IScreen.Width,right), x1); dx++)
                 {
                     int x = (int)Math.Floor((dx + 0.5 - X) / s) - part.X;
                     if (x < 0 || x >= w) continue;
@@ -135,6 +139,24 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     {
         uint Ch(int shift) => (uint)((((src >> shift) & 0xFF) * a + ((dst >> shift) & 0xFF) * (256 - a)) >> 8);
         return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
+    }
+}
+
+/// <summary>Where the parts of an FFL4 / NFB4 / NFC4 frame lie in that frame (jus_TagSPD2::vfunc_07 0x0203F5C8): the frame is
+/// uploaded once (FUN_0203F440) and each part's OAM tile is r11 &gt;&gt; 6, r11 advancing by the part's tiles · 0x20 rounded up
+/// to 0x40, so every part starts on a 64-byte slot (an 8x8 part takes two tiles).</summary>
+public static class CharaFrameSlots
+{
+    /// <summary>The first 32-byte tile of each part in the frame.</summary>
+    public static int[] TileOffsets(IReadOnlyList<SpritePart> parts)
+    {
+        var r = new int[parts.Count];
+        for (int k = 1; k < parts.Count; k++)
+        {
+            var (pw, ph) = DstxBank.Sizes[Math.Min(parts[k - 1].Size & 0xF, DstxBank.Sizes.Length - 1)];
+            r[k] = r[k - 1] + ((pw * ph / 64 * 0x20 + 0x3F) >> 6 << 1);
+        }
+        return r;
     }
 }
 

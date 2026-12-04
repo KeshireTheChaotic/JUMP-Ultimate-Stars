@@ -17,11 +17,27 @@ namespace Jus.Game.Scenes.Ov00;
 /// stopped on 0x02155B28); d-pad moves along the links (up/down: +0xC, left: +0xD, right: +0xE);
 /// A / touch selects (0x02155B94: SE 0x78/0); B → result 8 (0x02155C00: SE 0x78/1); fades; exit code
 /// = cursor (+0x7C, cleanup 0x0215512C).
-/// Back button: widget 0x510000 (Common/button.aar) at (255, 191), touch box (−48, −16)–(0, 0), same as B.
-/// Not yet: the top-screen character display (TopMenu_CharaCreate) and its top_jp button 0x530000
-/// (record 0x02160024 at (240, 160); handler 0x02155C30 = SE 0x78/0 + FUN_02156180 on the character),
-/// the JGalaxy-unlock check with Secret. Galaxy objects 0x520000–0x520003 (FUN_02155334, display
-/// 0x0203B404, glow galaxy_obj.bin) orbit as children of one parent widget.</summary>
+/// Back button: widget 0x510000 (Common/button.aar) at (255, 191), touch box (−48, −16)–(0, 0), same as B;
+/// pressed motion 0x510001 (literal 0x02154CCC).
+/// The deck's characters and name (<see cref="TopMenuChara"/>, TopMenu_CharaCreate 0x02155CB4, created last)
+/// and the top_jp button 0x530000 (record 0x02160024 {240, 160, 0x530000}, draw priority 0x60, collision
+/// 0xD000; pressed motion 0x530001 (literal 0x02154CA8); start-of-press handler 0x02155C30 = SE 0x78/0 +
+/// FUN_02156180 = a change of deck/characters; end handler 0x02155B74 refocuses the menu group, which the
+/// port does not model). Galaxy objects 0x520000–0x520003 (FUN_02155334, display 0x0203B404, glow
+/// galaxy_obj.bin) orbit as children of one parent widget.
+/// Planes: the widgets on display 0x0203B3E4 (back, top_jp, characters, deck name) are drawn after the
+/// menu (display 0x0203B404, 3D) in their own plane, ordered by their draw priorities among themselves; the
+/// priority of the 2D OBJ layer against the 3D BG0 layer is not read (as before for the back button).
+/// Galaxy announcement (end of TopMenu_Add, with progress flag 8): Secret_Create (bin/secret.bin, 8-byte entries
+/// {s16 kind, u16 value, u16 id}); for entries 6..10 FUN_02075A0C gives an id when kind 1 and the current save
+/// record's u16 +6 (FUN_020727AC) ≥ value (kind 0 never does). A galaxy id whose save bit +0xA70 is clear gets
+/// it set (FUN_02071750: autosave request, dirty word) and is announced (+0x84 = 1, name copied to +0x85) when
+/// one of its missions (galaxy → planets → stages → missions of jgalaxy.bin) has +0xB &gt; 5, save +0x3DCC bit
+/// 0x20 clear, koma +0x76 ≠ −1 and that koma not owned (save +0x8F4). Then the menu group is not shown at
+/// once (vfunc 0x148(0x10) skipped); after the fade, task 0x0215500C switches to 0x0215505C: input locked,
+/// CommonWindow message 0xC with the galaxy name (FUN_021BAC78), SE 0x78/9, wait for FUN_021BAD2C, then the
+/// group is focused and shown. The port has no menu group, so the buttons stay visible during the message and
+/// only take input after it.</summary>
 public sealed class TopMenuScene : ISceneTask
 {
     /// <summary>Menu table 0x0216003C: x, y, unlock check, alt, links.</summary>
@@ -31,13 +47,13 @@ public sealed class TopMenuScene : ISceneTask
         (36, 102, 0x10, 0xA, 0, 7, 5), (92, 102, 0x10, 0xB, 1, 4, 6), (148, 102, 0, 0, 2, 5, 7), (204, 102, 0, 0, 3, 6, 4),
     ];
 
-    private enum Phase { FadeIn, Menu, FadeOut }
+    private enum Phase { FadeIn, Announce, Menu, FadeOut }
 
     private readonly JusGame _game;
     private readonly TileBackground _bg2, _bg3;
     private readonly List<PaletteAnimation> _bgAnims;
     /// <summary>Widget planes: the galaxy objects sit between the two BG maps, the menu above them.</summary>
-    private const int GalaxyPlane = 0, MenuPlane = 1;
+    private const int GalaxyPlane = 0, MenuPlane = 1, ObjPlane = 2;
     private readonly Stage _stage = new();
     private readonly SpriteWidget[] _buttons = new SpriteWidget[8], _labels = new SpriteWidget[8];
     private Tween? _pulseTween;
@@ -46,6 +62,11 @@ public sealed class TopMenuScene : ISceneTask
     /// (key 0x20); its handler 0x02155C00 is the B path (SE 0x78/1, result 8).</summary>
     private readonly SpriteWidget _back;
     public const int BackX = 255, BackY = 191;
+    /// <summary>top_jp 0x530000 (record 0x02160024).</summary>
+    private readonly SpriteWidget _topJp;
+    public const int TopJpX = 240, TopJpY = 160;
+    /// <summary>TopMenuChara (work +0x74).</summary>
+    public TopMenuChara Chara { get; }
 
     /// <summary>Galaxy objects 0x520000–0x520003 (FUN_02155334, bank 0x520000, draw priority 0xE0) as
     /// children of a parent node on the top_bg00 map; their offsets (20.12) from TopMenu_Add.</summary>
@@ -56,6 +77,10 @@ public sealed class TopMenuScene : ISceneTask
     private int _orbit = 0x2000;                // work +0x80 (TopMenu_Add: piVar6[0x20] = 0x2000)
     private readonly bool[] _unlocked = new bool[8];
     private Phase _phase = Phase.FadeIn;
+    /// <summary>+0x84 / +0x85: a galaxy to announce and its name.</summary>
+    public bool Announce { get; private set; }
+    public byte[]? AnnouncedName { get; private set; }
+    private readonly Scenes.Ov05.Ov05MessageWindow _window;      // CommonWindow_Create(0, 1, 1), +0x70
     private int _cursor;                    // +0x7C
 
     /// <summary>Focus pulse: 1.0 → 0x111E/4096 and back, 15 frames each way (30 frames, flags 0 halve it).</summary>
@@ -102,7 +127,7 @@ public sealed class TopMenuScene : ISceneTask
         _galaxyGlow = PaletteAnimation.Load(gBank.Texture, res.Read("topmenu/galaxy_obj.bin"));
         res.Mount("Common/button.aar");
         _back = _stage.Add(new SpriteWidget(new DstxBank(res.Read(0x510000, (byte)'@')), new AlmtMotionSet(res.Read(0x510000, (byte)'A')), 0x510000)
-            { Layer = MenuPlane, TouchBox = (-48, -16, 0, 0) });
+            { Layer = ObjPlane, DrawPrio = 0x61000, TouchBox = (-48, -16, 0, 0) });   // ALWidgetImp::Create(.., 0x61, 0x510000)
         _back.SetPixelPosition(BackX, BackY);
         // TopMenu_Add: states 4..7 → 0x510001 (FUN_021B3FC4), 0x10.. → 0x510000 (FUN_021B4034), +0xB1 = 1,
         // key B (FUN_021B77A8), flag-4-cleared handler 0x02155C00 (FUN_021B6760)
@@ -110,11 +135,22 @@ public sealed class TopMenuScene : ISceneTask
         _back.State.SetTouchMotion(0x510000);
         _back.State.LockAllOnPress = true;
         _back.State.OnEnd(4, BackDone);
+        res.Mount("topmenu/top_jp.aar");                                          // 4th of the five archives (table 0x02161084)
+        // top_jp: ALWidgetImp::Create(work, 0x530000, &0x02160024, group +0x2C, display 0x0203B3E4, 0x60, 0x530000);
+        // ALCollision 0xD000 like the buttons' 0x18000 (±24) → ±13
+        _topJp = _stage.Add(new SpriteWidget(new DstxBank(res.Read(0x530000, (byte)'@')), new AlmtMotionSet(res.Read(0x530000, (byte)'A')), 0x530000)
+            { Layer = ObjPlane, DrawPrio = 0x60000, TouchBox = (-13, -13, 13, 13) });
+        _topJp.SetPixelPosition(TopJpX, TopJpY);
+        _topJp.State.SetTouchMotion(0x530000);                                    // FUN_021B4034(record +8)
+        _topJp.State.SetPressedMotion(0x530001);                                  // FUN_021B3FC4(0x530001)
+        _topJp.State.OnStart(4, TopJpPressed);                                    // FUN_021B65E8(4, 0x02155C30)
         _cursor = Math.Clamp(cursor, 0, 7);
         StartPulse();
-        p.Log("TopMenu: character display (and its top_jp button) and the Secret/JGalaxy check are not translated yet");
         game.PlayMusic(2, 0);                                                     // FUN_020734e0(2), FUN_0207361c(2, 0)
         game.Fade.Start(FadeKind.FromBlack, 1);                                   // FUN_02073ebc(2, 1)
+        _window = new Scenes.Ov05.Ov05MessageWindow(game, CommWinMessages.Load(p.Assets), AlftFont.Load(p.Assets, "font/jskfont.aft"));
+        if ((game.Globals.Save.ProgressFlags & 8) != 0) CheckGalaxies(res);
+        Chara = new TopMenuChara(game, _stage, ObjPlane, res);                    // TopMenu_CharaCreate (last in TopMenu_Add)
     }
 
     public bool Finished { get; private set; }
@@ -128,7 +164,20 @@ public sealed class TopMenuScene : ISceneTask
         switch (_phase)
         {
             case Phase.FadeIn:
-                if (_game.Fade.Step()) _phase = Phase.Menu;
+                if (_game.Fade.Step())                                    // task 0x0215500C
+                {
+                    if (!Announce) _phase = Phase.Menu;
+                    else
+                    {
+                        _phase = Phase.Announce;                          // task 0x0215505C
+                        _window.Show(0xC, AnnouncedName!);                // FUN_021BAC78(window, 0xC, +0x85, 0…)
+                        _game.Platform.Sound.PlayEffect(0x78, 9);
+                    }
+                }
+                break;
+            case Phase.Announce:
+                _window.Update();
+                if (_window.Closed) _phase = Phase.Menu;                  // FUN_021BAD2C, then unlock + focus
                 break;
             case Phase.Menu:
                 HandleInput();
@@ -142,6 +191,7 @@ public sealed class TopMenuScene : ISceneTask
                 }
                 break;
         }
+        Chara.Update();
         _stage.Update();
         foreach (var a in _galaxyGlow) a.Update();
         Draw();
@@ -161,8 +211,10 @@ public sealed class TopMenuScene : ISceneTask
 
         if (input.TouchTrigger)
         {
+            var obj = _stage.HitTest(input.TouchX, input.TouchY, ObjPlane);
+            if (obj == _back) { Back(); return; }
+            if (obj == _topJp) { _topJp.State.SetState(_topJp, 4); return; }
             var hit = _stage.HitTest(input.TouchX, input.TouchY, MenuPlane);
-            if (hit == _back) { Back(); return; }
             int i = Array.IndexOf(_buttons, hit);
             if (i >= 0)
             {
@@ -187,6 +239,60 @@ public sealed class TopMenuScene : ISceneTask
         _game.Platform.Sound.PlayEffect(0x78, 1);
         _cursor = 8;
         Leave();
+    }
+
+    /// <summary>The galaxy check at the end of TopMenu_Add (see the class notes).</summary>
+    private void CheckGalaxies(ResourceManager res)
+    {
+        var save = _game.Globals.Save;
+        var data = save.Image.Data;
+        var secret = res.Read("bin/secret.bin");                                  // Secret_Create 0x020758F4
+        int rec = SaveImage.RecordsOffset + save.Image.Record * SaveImage.RecordSize;
+        int recordValue = BitConverter.ToUInt16(data, rec + 6);                  // FUN_020727AC
+        for (int i = 6; i <= 10; i++)
+        {
+            // FUN_02075A0C(secret, i, &id)
+            if (i * 8 + 6 > secret.Length) break;
+            short kind = BitConverter.ToInt16(secret, i * 8);
+            if (kind != 1 || recordValue < BitConverter.ToUInt16(secret, i * 8 + 2)) continue;
+            int id = BitConverter.ToUInt16(secret, i * 8 + 4);
+            int word = 0xA70 + (id >> 5) * 4;
+            uint bit = 1u << (id & 31);
+            uint cur = BitConverter.ToUInt32(data, word);
+            if ((cur & bit) != 0) continue;
+            BitConverter.TryWriteBytes(data.AsSpan(word), cur | bit);              // FUN_02071750
+            save.AutoSaveRequested = true;
+            save.Dirty.Add((word, 4));
+            res.Mount("jgalaxy/jgalaxy.aar");
+            var bin = res.Read("jgalaxy/jgalaxy.bin");
+            var g = new JGalaxyData(bin);
+            if (id >= g.Galaxies.Count) continue;
+            bool found = false;
+            foreach (int pl in g.Galaxies[id].Planets)
+            {
+                foreach (int st in g.Planets[pl].Stages)
+                    foreach (int m in g.Stages[st].Missions)
+                    {
+                        var mr = g.Missions[m].Raw;
+                        int koma = BitConverter.ToInt16(mr, 0x76);
+                        if (mr[0xB] > 5 && (data[0x3DCC + m] & 0x20) == 0 && koma != -1 && !save.KomaOwned(koma)) { found = true; break; }
+                    }
+                if (found) break;
+            }
+            if (!found) continue;
+            int gOff = BitConverter.ToInt32(bin, 8) + id * 0x3C;                   // galaxy record +0: the name
+            int len = Array.IndexOf(bin, (byte)0, gOff) - gOff;
+            AnnouncedName = bin.AsSpan(gOff, Math.Clamp(len, 0, 0x2C)).ToArray();   // thunk_FUN_0207400C(+0x85, galaxy)
+            Announce = true;                                                         // +0x84 = 1
+            break;
+        }
+    }
+
+    /// <summary>0x02155C30: SE 0x78/0, FUN_02156180 on the characters (work +0x74).</summary>
+    private void TopJpPressed()
+    {
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+        Chara.RequestChange();
     }
 
     /// <summary>Focus in (0x02155A24) on the new item, focus out (0x02155B28) on the old one.</summary>
@@ -265,6 +371,8 @@ public sealed class TopMenuScene : ISceneTask
         _stage.Draw(menu, GalaxyPlane);                  // on the top_bg00 map, under the top_bg01 frame
         _bg2.DrawAt(menu, 0, 0);
         _stage.Draw(menu, MenuPlane);
+        _stage.Draw(menu, ObjPlane);
+        if (_phase == Phase.Announce) _window.Draw(menu);
         p.TopScreen.Clear(0xFF000000);
     }
 }

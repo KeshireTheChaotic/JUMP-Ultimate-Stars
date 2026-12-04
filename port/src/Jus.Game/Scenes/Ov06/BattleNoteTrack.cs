@@ -105,12 +105,48 @@ public sealed class BattleNoteTrack
     /// <summary>+0x90 flags set by the notes (0x200000 gravity-off note seen, 0x1000000 sub 2, 0x800000 sub 6,
     /// 0x10000 / 0x40000 contact watches).</summary>
     public uint Flags { get; set; }
-    /// <summary>The notes of types 0, 2, 3 and 4 (not translated here: effects, sounds, attacks).</summary>
+    /// <summary>+0xA4 / +0xA6: the sound archives of note type 4 subs 1 / 2 (FUN_02157114: deck entry +0x2E / +0x30; 0 = silent,
+    /// the handlers' own zero test).</summary>
+    public short SeArcA4 { get; set; }
+    public short SeArcA6 { get; set; }
+    /// <summary>The notes of types 0, 2, 3 and 4 (<see cref="BattleNoteActions"/>, <see cref="BattleNoteCommands"/>).</summary>
     public event Action<BattleNote>? Note;
+    /// <summary>FUN_021554E0 on a motion change, with the old +0x90: bit 0x100000 shows the sprite again (vfunc 0xD8(1)),
+    /// 0x200000 clears the move object's no-gravity bit 2, 0x400000 FUN_0207CEC8(col, 0x20000000); 0x1000000
+    /// (FUN_02155604) and 0x800000 (FUN_0207D11C) are not ported.</summary>
+    public event Action<uint>? Reset;
+    /// <summary>+0x90 bit 0x10000000: the motion is over for the note track (set at the motion end, or by note type 3
+    /// sub 1, FUN_0215693C); FUN_02155620 reads it.</summary>
+    public const uint MotionStopped = 0x10000000;
+    /// <summary>The track's task (+0x8C, 0x86000) sleeps: FUN_02155674 = FUN_020282F4(track +0x8C +4) (from FUN_02156FB4,
+    /// sudden death); nothing wakes it again (no FUN_02028330 on +0x8C). The scene skips <see cref="Update"/> then.</summary>
+    public bool Asleep { get; set; }
+
+    /// <summary>Note type 0 (the motion branches, <see cref="BattleNoteBranch"/>); with <see cref="BranchWorld"/> set,
+    /// type-0 notes arm its slots instead of being raised through <see cref="Note"/>.</summary>
+    public BattleNoteBranch? Branch { get; set; }
+    public IBattleNoteBranchWorld? BranchWorld { get; set; }
+    /// <summary>The motion controller's vfunc 0xEC(target) (track +0x88 → +4 → +0x68): moves the sprite's motion time
+    /// and returns the jump, or null when the time does not change (<see cref="BattleNoteBranch.MarkerJump"/>).</summary>
+    public Func<int, BattleMotionJump?>? JumpToMarker { get; set; }
+    /// <summary>Track +0x7C, the object the type-1 sub 5 / sub 7 watches read (FUN_02155688 runs them only when it is
+    /// set); null = no watches.</summary>
+    public BattleNoteWatchHost? Watch { get; set; }
+
+    /// <summary>The motion time was moved from outside (the motion controller's vfunc 0xEC → 0x0201F9B8 sets the current and
+    /// previous time both): the next update reads the notes after <paramref name="frame"/>.</summary>
+    public void SyncFrame(int frame) => _lastFrame = frame;
 
     /// <summary>FUN_021554E0 on a motion change: load its notes and restart.</summary>
     public void SetMotion(int motionId)
     {
+        // FUN_021554E0: undo what the old motion's notes left on (the scene's part, <see cref="Reset"/>), then
+        // +0x90 = 0 and the held velocity off
+        uint old = Flags;
+        Flags = 0;
+        _holdFrames = 0; _holdVx = _holdVy = 0;
+        Reset?.Invoke(old);
+        Branch?.Reset();                                                         // slots +1 = −1, +0xA2 = 0, +0xA1 = 0
         MotionId = motionId;
         _notes = Read(_set, motionId);
         _lastFrame = -1;
@@ -123,10 +159,49 @@ public sealed class BattleNoteTrack
     /// </summary>
     public void Update(int frame, BattleMoveObject move, bool facingLeft)
     {
+        if ((Flags & MotionStopped) != 0) return;                                  // FUN_02155688: nothing while +0x90 bit 0x10000000
+        // the slot pass, then the jump through vfunc 0xEC (before the notes are read, so they come from the new time)
+        BattleMotionJump? jump = null;
+        if (Branch is { } b && BranchWorld is { } w)
+        {
+            int target = b.Evaluate(Flags, w);
+            if (target != -1) jump = JumpToMarker?.Invoke(target);
+        }
+        int prev = Math.Max(frame - 1, 0);                                         // controller +0x3C (the time before the last step)
+        if (jump is { } j) frame = j.Frame;
+        // the notes are read only when the time differs from +0x98 · 0x1000 (FUN_02155998)
         if (frame == _lastFrame) return;
-        foreach (var n in _notes)
-            if (n.Frame > _lastFrame && n.Frame <= frame) Dispatch(n, move, facingLeft);
+        if (jump is { CurrentOnly: true })
+        {
+            // current < previous (FUN_02020258 / FUN_02020064): the keys in [current, previous), newest first
+            for (int i = _notes.Count - 1; i >= 0; i--)
+                if (_notes[i].Frame >= frame && _notes[i].Frame < prev) Dispatch(_notes[i], move, facingLeft);
+        }
+        else if (jump is not null)
+        {
+            foreach (var n in _notes)                                              // current == previous: the keys at it
+                if (n.Frame == frame) Dispatch(n, move, facingLeft);
+        }
+        else
+            foreach (var n in _notes)
+                if (n.Frame > _lastFrame && n.Frame <= frame) Dispatch(n, move, facingLeft);
         _lastFrame = frame;
+        if (Watch is { } h)
+        {
+            // FUN_02155688 after the notes: sub 5's watch on the wall bits (+0x78 bits 4 / 8), sub 7's on the floor edge
+            // (FUN_020838C4(object, 0x400)); each fires FUN_021567E8 once until its condition goes away
+            if ((Flags & 0x10000) != 0)
+            {
+                uint c = h.Contact78();
+                if ((c & 4) == 0 && (c & 8) == 0) Flags &= 0xFFFDFFFF;
+                else if ((Flags & 0x20000) == 0) { Flags |= 0x20000; Turn(move, facingLeft, h); }
+            }
+            if ((Flags & 0x40000) != 0)
+            {
+                if (!h.EdgeWithin(0x400)) Flags &= 0xFFF7FFFF;
+                else if ((Flags & 0x80000) == 0) { Flags |= 0x80000; Turn(move, facingLeft, h); }
+            }
+        }
         if (_holdFrames != 0)
         {
             _holdFrames--;
@@ -135,8 +210,18 @@ public sealed class BattleNoteTrack
         }
     }
 
+    /// <summary>FUN_021567E8: the object's velocity +0x24 / +0x26 = 0, the held vx +0x9C negated, and the facing turned
+    /// round (FUN_02155C80 = the node's flip → FUN_02083950(object, flip == 0)).</summary>
+    private void Turn(BattleMoveObject move, bool facingLeft, BattleNoteWatchHost h)
+    {
+        move.Vx = move.Vy = 0;
+        _holdVx = (short)-_holdVx;
+        h.SetFacing(!facingLeft);
+    }
+
     private void Dispatch(BattleNote n, BattleMoveObject move, bool facingLeft)
     {
+        if (n.Type == 0 && Branch is { } b && BranchWorld is { } w) { b.Arm(n, w); return; }   // FUN_02156188
         if (n.Type != 1) { Note?.Invoke(n); return; }
         switch (n.Subtype)
         {
@@ -183,4 +268,13 @@ public sealed class BattleNoteTrack
                 break;
         }
     }
+}
+
+/// <summary>The note track's object (+0x7C) as the type-1 watches see it: collision +0x78, FUN_020838C4 and
+/// FUN_02083950.</summary>
+public sealed class BattleNoteWatchHost(Func<uint> contact78, Func<uint, bool> edgeWithin, Action<bool> setFacing)
+{
+    public Func<uint> Contact78 { get; } = contact78;
+    public Func<uint, bool> EdgeWithin { get; } = edgeWithin;
+    public Action<bool> SetFacing { get; } = setFacing;
 }

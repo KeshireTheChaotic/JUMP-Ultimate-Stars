@@ -121,16 +121,18 @@ def load(root: DataRoot) -> KomaCatalog:
 
 
 def match_series(cards: kshape.CardTable, art: dict[str, list]) -> dict[int, list[str]]:
+    """Infer candidates from the native (art_index, size) pairs, not file order.
+
+    In the original corpus the art indices happen to increase in Koma
+    record order. Appended mod cards can have new indices while their
+    character's older cards remain in place. The runtime loader 0x020790F0
+    reads each card's explicit art-index byte; matching by prefix order is
+    not a game rule. Candidates need not be unique for short series.
+    """
     out: dict[int, list[str]] = {}
+    indexed = {prefix: {number: panels for number, _, panels in files}
+               for prefix, files in art.items()}
     for sid, group in sorted(cards.by_series().items()):
-        expected = [c.size for c in group]
-        cands = []
-        for prefix, files in sorted(art.items()):
-            counts = [p for _, _, p in files]
-            if counts[:len(expected)] != expected:
-                continue
-            extra = len(counts) - len(expected)
-            if extra == 0 or (prefix == 'dt' and extra == 8):
-                cands.append(prefix)
-        out[sid] = cands
+        out[sid] = [prefix for prefix, by_number in sorted(indexed.items())
+                    if all(by_number.get(c.art_index) == c.size for c in group)]
     return out

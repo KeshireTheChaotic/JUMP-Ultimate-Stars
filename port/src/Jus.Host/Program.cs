@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Jus.Game;
 
@@ -26,11 +26,15 @@ internal static class Program
     private static Win32.WndProc? _wndProc;       // kept alive for the native callback
     private static nint _hwnd;
     private static bool _quit;
+    private static ControlsPanel? _controls;
+    private static GdiScreen? _controlsTop, _controlsBottom;
+    private static bool _scripted, _ignoreMouseUntilUp;
 
     [STAThread]
     private static int Main(string[] args)
     {
         var opt = Options.Parse(args);
+        _scripted = opt.Frames is not null;
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JUS");
         Directory.CreateDirectory(data);
         using var log = new StreamWriter(Path.Combine(data, "jus.log"), append: false) { AutoFlush = true };
@@ -52,11 +56,17 @@ internal static class Program
         nint dc = Win32.GetDC(_hwnd);
         using var top = new GdiScreen(dc);
         using var bottom = new GdiScreen(dc);
+        using var controlsTop = new GdiScreen(dc);
+        using var controlsBottom = new GdiScreen(dc);
+        _controlsTop = controlsTop; _controlsBottom = controlsBottom;
         Win32.ReleaseDC(_hwnd, dc);
+        _controls = new ControlsPanel(Path.Combine(data, "controls.json"), logLine);
+        var controller = new XInputController();
+        bool controllerNeedsNeutral = true;
 
         string? seed = opt.SaveSeed ?? (opt.Rom is { } rom
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rom))!, "JUS.sav") : null);
-        var save = new FileSave(Path.Combine(data, "JUS.sav"), seed);
+        var save = new FileSave(opt.SavePath ?? Path.Combine(data, "JUS.sav"), seed);
         // native SDAT player on the default output device; scripted runs (--frames) and --mute stay silent
         using var sound = opt.Frames is null && !opt.Mute ? HostSound.TryCreate(assets, output: true, logLine) : null;
         _platform = new HostPlatform(top, bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine);
@@ -64,7 +74,8 @@ internal static class Program
         _presenter = presenter;
         var game = new JusGame(_platform);
         game.Director.SceneCreated += id => Win32.SetWindowText(_hwnd,
-            id is { } s ? $"JUS — scene {(int)s:D2} {s}" : "JUS — saving");
+            id is { } s ? $"JUS - scene {(int)s:D2} {s} (F1: Controls)" : "JUS - saving (F1: Controls)");
+
         game.Start();
 
         Win32.timeBeginPeriod(1);
@@ -91,8 +102,23 @@ internal static class Program
                 }
                 next = Math.Max(next + FrameSeconds, now - FrameSeconds);   // don't spiral after a stall
 
+                bool focused = !_scripted && Win32.GetForegroundWindow() == _hwnd;
+                var physicalPad = _scripted ? new HashSet<ControllerButton>() : controller.Poll();
+                if (!focused) controllerNeedsNeutral = true;
+                if (focused && physicalPad.Count == 0) controllerNeedsNeutral = false;
+                var panelPad = focused && !controllerNeedsNeutral ? physicalPad : new HashSet<ControllerButton>();
+                bool wasOpen = _controls.Open;
+                _controls.Poll(panelPad);
+                if (wasOpen && !_controls.Open) _platform.SuppressUntilNeutral();
+                if (_controls.Open)
+                {
+                    _controls.Draw(controlsTop, controlsBottom, controller.Connected);
+                    Present();
+                    continue;
+                }
                 var injected = opt.Injected(frames);
-                _platform.BeginFrame(injected & ~TouchBit, (injected & TouchBit) != 0);
+                _platform.BeginFrame(injected & ~TouchBit, (injected & TouchBit) != 0,
+                    _controls.Bindings, physicalPad, focused);
                 game.Frame();
                 if (opt.Resizes.TryGetValue(frames, out var size)) Win32.SetClientSize(_hwnd, size.W, size.H);
                 if (opt.PresentCapture is { } cap && opt.Frames is { } last && frames == last - 1) _presenter.CaptureNext(cap);
@@ -161,7 +187,9 @@ internal static class Program
     private static void Present()
     {
         if (_platform is null || _presenter is null) return;
-        _presenter.Present(_platform.Top.Presented, _platform.Bottom.Presented);
+        if (_controls?.Open == true && _controlsTop is not null && _controlsBottom is not null)
+            _presenter.Present(_controlsTop.Presented, _controlsBottom.Presented);
+        else _presenter.Present(_platform.Top.Presented, _platform.Bottom.Presented);
     }
 
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
@@ -183,8 +211,31 @@ internal static class Program
                 Present();
                 return 0;
             case Win32.WM_KEYDOWN or Win32.WM_SYSKEYDOWN:
-                if ((int)wParam == 0x1B) { Win32.SendClose(hwnd); return 0; }   // Esc
-                _platform?.Key((int)wParam, true);
+                int vk = (int)wParam;
+                bool repeat = ((long)lParam & (1L << 30)) != 0;
+                if (_scripted) return 0;
+                if (vk == 0x70)
+                {
+                    if (!repeat && _controls is not null)
+                    {
+                        _controls.Toggle();
+                        _platform?.SuppressUntilNeutral();
+                        if (_controls.Open) _controls.Draw(_controlsTop!, _controlsBottom!, false);
+                    }
+                    return 0;
+                }
+                if (_controls?.Open == true)
+                {
+                    _platform?.Key(vk, true);
+                    if (!repeat)
+                    {
+                        _controls.Key(vk);
+                        if (!_controls.Open) _platform?.SuppressUntilNeutral();
+                    }
+                    return 0;
+                }
+                if (vk == 0x1B) { if (!repeat) Win32.SendClose(hwnd); return 0; }
+                _platform?.Key(vk, true);
                 return 0;
             case Win32.WM_KEYUP or Win32.WM_SYSKEYUP:
                 _platform?.Key((int)wParam, false);
@@ -200,6 +251,21 @@ internal static class Program
                     bool down = msg != Win32.WM_LBUTTONUP && ((long)wParam & 1) != 0;
                     int tx = (mx - x) * IScreen.Width / Math.Max(1, w), ty = (my - y - h) * IScreen.Height / Math.Max(1, h);
                     bool inside = tx is >= 0 and < IScreen.Width && ty is >= 0 and < IScreen.Height;
+                    if (_scripted) return 0;
+                    if (_ignoreMouseUntilUp)
+                    {
+                        if (msg == Win32.WM_LBUTTONUP || !down) _ignoreMouseUntilUp = false;
+                        return 0;
+                    }
+                    if (_controls?.Open == true)
+                    {
+                        if (msg == Win32.WM_LBUTTONDOWN && inside)
+                        {
+                            _controls.Click(tx, ty);
+                            if (!_controls.Open) { _platform.SuppressUntilNeutral(); _ignoreMouseUntilUp = true; }
+                        }
+                        return 0;
+                    }
                     _platform.Touch(down && inside, Math.Clamp(tx, 0, IScreen.Width - 1), Math.Clamp(ty, 0, IScreen.Height - 1));
                 }
                 return 0;
@@ -211,14 +277,14 @@ internal static class Program
 /// <summary>Command-line options for scripted runs.</summary>
 internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, PadButtons> Presses,
     HashSet<long> SnapshotFrames, string? Rom, string? Data, string? SaveSeed, bool Mute = false,
-    string? Renderer = null, string? PresentCapture = null)
+    string? Renderer = null, string? PresentCapture = null, string? SavePath = null)
 {
     /// <summary>--resize "WxH@frame,…": client-area sizes to set at given frames (0x0 = minimise).</summary>
     public Dictionary<long, (int W, int H)> Resizes { get; init; } = [];
 
     public static Options Parse(string[] args)
     {
-        long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null;
+        long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
         var resizes = new Dictionary<long, (int, int)>();
         var presses = new Dictionary<long, PadButtons>();
@@ -233,6 +299,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--rom": rom = args[++i]; break;
                 case "--data": data = args[++i]; break;
                 case "--save-seed": saveSeed = args[++i]; break;
+                case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
                 case "--renderer": renderer = args[++i]; break;
                 case "--present-capture": capture = args[++i]; break;
@@ -255,7 +322,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture) { Resizes = resizes };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

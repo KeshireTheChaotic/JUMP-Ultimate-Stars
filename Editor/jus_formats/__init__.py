@@ -1,7 +1,7 @@
 """Portable read/write data-structure libraries for Jump Ultimate Stars resources.
 
-One module per on-disk format; none of them import Tkinter, Pillow or the
-editor application, so other programs can use them directly::
+One module per on-disk format; structural readers do not require the
+editor application (font rendering uses Pillow and audio uses ndspy), so other programs can use them directly::
 
     from jus_formats import alar, almt, dstx, dsig, sprite
     arc = alar.Archive.parse(open('ChrArc.aar', 'rb').read())
@@ -21,9 +21,9 @@ Modules
     sprite   frame composition/decomposition, auto piece layout
     chrbin   ChrBin gameplay tables (record views)
 
-Every parser returns dataclasses with a ``build()`` method; see
+Many parsers provide a ``build()`` method; others expose read-only views; see
 ``docs/FORMATS.md`` for layouts and the evidence behind them.
 """
 
 __all__ = ['binary', 'hashes', 'alar', 'almt', 'notetrack', 'sdat', 'alod', 'dstx', 'dsig', 'sprite',
-           'chrbin']
+           'chrbin', 'mdf', 'vx', 'nitrofs', 'fixedtables', 'miscwire']

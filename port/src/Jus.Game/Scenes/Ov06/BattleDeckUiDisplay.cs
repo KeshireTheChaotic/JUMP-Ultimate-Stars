@@ -3,6 +3,24 @@ using Jus.Game.Engine;
 
 namespace Jus.Game.Scenes.Ov06;
 
+/// <summary>The koma panel display of the deck screen (ComicDeckDisp, ComicDeck_DispCreate main 0x02078CD4).</summary>
+public interface IComicDeckPanels
+{
+    /// One frame of the panel display task (FUN_02078F84 / successors).
+    void Update();
+    /// Draw the koma panels onto the bottom screen (back-most part of the deck screen).
+    void Draw(IScreen screen);
+}
+
+/// <summary>Optional: hide/show of the panel display, the calls FUN_020796C8(disp, v) + FUN_02079A0C(disp, v) that
+/// FUN_02152974 makes when the choice-mode BG appears (v = 0) or goes away (v = 1). When the panels object
+/// does not implement it, <see cref="BattleDeckUiDisplay.Draw"/> skips <see cref="IComicDeckPanels.Draw"/>
+/// while the panels are hidden.</summary>
+public interface IComicDeckPanelsVisibility
+{
+    void SetVisible(bool visible);
+}
+
 /// <summary>
 /// The local player's deck on the touch screen: BattleComicDeck.cpp, Battle_ComicDeckCreate ov06 0x02152110
 /// (work 0x284 bytes: 4 × 5 gauge widgets at +0, +0x50 hand, +0x68 the choice-mode BG, +0x94 deck, +0x98 the
@@ -18,12 +36,25 @@ namespace Jus.Game.Scenes.Ov06;
 /// 100/HP·100/(max/2)); support koma FUN_02152F74 (50/0 while they cannot be called).</item>
 /// <item>The hand cursor (<c>battle/hand.aar</c> 0x521000) at (deck +0x5F8 + 8, +0x5F9) while deck +0x5F7 ≠ 0,
 /// SE 0x78/2 once per touch; the red/white blink of current and switched koma (+0x280 bit 3).</item>
+/// <item>The choice-mode BG (+0x68): <c>battle/deck00.dig</c> (FUN_02035C90) with map 0x02171CF4[local]
+/// (<c>battle/deck1N.atm</c>, exported as <c>battleDeckMaps</c>) on sub BG3 at (0, 0), hidden at creation
+/// (vfunc 0xD8(0)). Palette setup in the create: for every other player i &lt; count the colour at index
+/// i·16 + 5 is kept (+0x26C index, +0x272 R/G/B); for every missing player i = count..3 entries i·16 + 2..7 are
+/// overwritten with the 6 colours of 0x02171040 (FUN_02029C68). FUN_02152974 choice branch (deck +0x5FB ≠ 0):
+/// shows the BG and hides the panels (FUN_020796C8 / FUN_02079A0C with 0) when the BG is hidden
+/// (FUN_02152D30), then the flash: counter +0x27B (s8) + 1; c &lt; 1 → t = −c; else c &gt; 10 stores −10 and
+/// t = the stored value (so one frame with t = −10, asm 0x021529EC…0x02152A10); each kept colour becomes
+/// (C + (31 − C)·t / 10) per channel (signed divide FUN_0200D12C), packed as R | G &lt;&lt; 5 | B &lt;&lt; 10 and stored
+/// as a halfword. The normal branch hides the BG again, shows the panels and clears +0x27B.</item>
+/// <item>The bottom display's backdrop: display +0x8B8 = FUN_0215262C(0, 0, 0, 1.0) = 0x8000 (black) with
+/// +0x8FC = 1, which jus_Class_0209737C::vfunc_23 0x0203BBC4 copies to BG palette entry 0.</item>
 /// </list>
-/// Not translated (display only; no game state depends on it): the koma panels themselves (ComicDeck_DispCreate main
-/// 0x02078CD4, ComicDeckDisp.cpp: a BG layer built from deckmake/deckmake.aar + deckmake/cdeck_obj.aar, task
-/// FUN_02078F84, with the CommonHSV tint and palette blink) and the choice mode's BG (deck +0x5FB:
-/// <c>battle/deck00.dig</c> + <c>deck1N.atm</c> and its palette flash). <see cref="Draw"/> marks the cells with flat
-/// debug colours and labels the choice mode so the deck state stays visible.
+/// Draw order (back to front), from the layer priorities: backdrop; the panels (ComicDeck_DispCreate(1, 0, 3, …)
+/// uses sub BG0, priority 2 from Battle_Add 0x0214CD20, or 3 when its own setup runs); the OBJs of this
+/// display (DrawPrio 0x5F000 → OBJ priority (0x5F00 &lt;&lt; 4) &gt;&gt; 18 = 1, the rule of FUN_0203F5C8); the choice BG
+/// (sub BG3, priority 0 from Battle_Add, so in front of priority-1 OBJs; colour 0 transparent).
+/// Not translated: the koma panels themselves (<see cref="IComicDeckPanels"/>, implemented elsewhere); when no
+/// panels object is attached <see cref="Draw"/> draws labelled flat debug cells instead (tests/headless only).
 /// </summary>
 public sealed class BattleDeckUiDisplay
 {
@@ -43,6 +74,13 @@ public sealed class BattleDeckUiDisplay
     private readonly Action<int, int>? _effect;
     private bool _buzzArmed;                                         // +0x27E
     private byte _blink;                                             // +0x280
+    private readonly TileBackground? _choiceBg;                      // +0x68
+    private readonly List<(int Index, int R, int G, int B)> _kept = []; // +0x26C / +0x272, count +0x268
+    private sbyte _flash;                                            // +0x27B
+    private bool _panelsShown = true;
+
+    /// <summary>The bottom display's backdrop (display +0x8B8 = 0x8000, black; see the class summary).</summary>
+    public const uint BackdropColour = 0xFF000000;
 
     public BattleDeck Deck { get; }
     public int LocalPlayer { get; }
@@ -50,13 +88,43 @@ public sealed class BattleDeckUiDisplay
     public Stage Stage => _stage;
     public SpriteWidget Hand => _hand;
     public SpriteWidget Gauge(int row, int segment) => _gauges[row, segment];
+    /// <summary>The choice-mode BG (sub BG3), or null when the tables file predates <c>battleDeckMaps</c>.</summary>
+    public TileBackground? ChoiceBackground => _choiceBg;
+    /// <summary>Whether the panel display is shown (FUN_020796C8 / FUN_02079A0C state).</summary>
+    public bool PanelsShown => _panelsShown;
+    /// <summary>The flash counter +0x27B.</summary>
+    public int FlashCounter => _flash;
 
-    public BattleDeckUiDisplay(IAssetSource assets, BattleDeck deck, int playerCount, int localPlayer, Action<int, int>? playEffect = null)
+    /// <summary>The koma panels (work +0x98, ComicDeckDisp); null = headless debug fallback in <see cref="Draw"/>.</summary>
+    public IComicDeckPanels? Panels { get; set; }
+
+    public BattleDeckUiDisplay(IAssetSource assets, BattleDeck deck, int playerCount, int localPlayer, Action<int, int>? playEffect = null,
+        IComicDeckPanels? panels = null)
     {
+        Panels = panels;
         Deck = deck;
         PlayerCount = playerCount;
         LocalPlayer = localPlayer;
         _effect = playEffect;
+        // the choice-mode BG (0x02152208…0x021523B8)
+        if (TryDeckMap(assets, localPlayer) is { } mapName)
+        {
+            var image = DsigImage.Load(assets, "battle/deck00.dig");
+            _choiceBg = new TileBackground(image, Ov06PackedMap.Load(Dscp.Unpack(assets.Read(mapName)))) { Visible = false };
+            var pal = image.Palette555;
+            int i = 0;
+            for (; i < playerCount; i++)
+            {
+                if (i == localPlayer) continue;
+                int index = (i << 4) + 5;
+                ushort c = pal[index];
+                _kept.Add((index, c & 0x1F, c >> 5 & 0x1F, c >> 10 & 0x1F));
+            }
+            var missing = BattleHudTables.TryLoad(assets)?.DeckPalette;
+            for (; i < 4 && missing is { Count: >= 6 }; i++)
+                for (int j = 0; j < 6; j++) pal[i * 16 + 2 + j] = missing[j];       // FUN_02029C68(pal, 0x02171040, i*16+2, 6)
+            image.Refresh();
+        }
         var res = new ResourceManager(assets);
         res.Mount("battle/hand.aar");
         _hand = _stage.Add(Sprite(res, 0x521000, 0x521000));
@@ -85,6 +153,18 @@ public sealed class BattleDeckUiDisplay
         }
     }
 
+    /// <summary>0x02171CF4[local] from the tables file (<c>battleDeckMaps</c>), or null in older data.</summary>
+    private static string? TryDeckMap(IAssetSource assets, int local)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(assets.Read(JusTables.FileName));
+            if (!doc.RootElement.TryGetProperty("battleDeckMaps", out var e) || (uint)local >= (uint)e.GetArrayLength()) return null;
+            return e[local].GetString();
+        }
+        catch (Exception) { return null; }
+    }
+
     private static SpriteWidget Sprite(ResourceManager res, int bank, int motion)
     {
         var b = new DstxBank(res.Read(bank, (byte)'@'), t => res.Read(t, (byte)'B'));
@@ -100,11 +180,27 @@ public sealed class BattleDeckUiDisplay
     public bool Highlighted(BattleDeckKoma k) =>
         (_blink >> 3 & 1) != 0 && ((k.Flags & BattleDeckKoma.FlagCurrent) != 0 || (k.Kind == 0 && (Deck.Mask & 1 << k.Index) != 0));
 
-    /// <summary>FUN_02152974, one frame (the normal branch), then the widgets.</summary>
+    /// <summary>The BGR555 colour FUN_02152974 writes to palette entry 1 of the koma's panel each normal frame
+    /// (FUN_02029C68(pal, &amp;c, 1, 1)): FUN_0215262C(1, 0, 0, 1) = 0x801F (red) when <see cref="Highlighted"/>,
+    /// else FUN_0215262C(1, 1, 1, 1) = 0xFFFF (white).</summary>
+    public ushort HighlightColour(BattleDeckKoma k) => Highlighted(k) ? (ushort)0x801F : (ushort)0xFFFF;
+
+    /// <summary>One frame. The panel task (FUN_02078F84, task priority 0x80000 in ComicDeck_DispCreate) runs
+    /// before this display's task (priority 0x98000; the run list is sorted ascending), then FUN_02152974, then
+    /// the widgets.</summary>
     public void Update()
     {
-        if (!Deck.ChoiceMode)
+        Panels?.Update();
+        if (Deck.ChoiceMode)
+            ChoiceFrame();
+        else
         {
+            if (_choiceBg is { Visible: true })                                   // FUN_02152D30
+            {
+                _choiceBg.Visible = false;
+                SetPanels(true);                                                  // FUN_020796C8 / FUN_02079A0C (1)
+            }
+            _flash = 0;                                                           // +0x27B
             if (Deck.Hand == 0)
             {
                 _buzzArmed = true;
@@ -129,6 +225,39 @@ public sealed class BattleDeckUiDisplay
             _blink++;
         }
         _stage.Update();
+    }
+
+    /// <summary>The choice branch of FUN_02152974 (deck +0x5FB ≠ 0): show the BG, hide the panels, flash the
+    /// other players' colours (see the class summary; asm 0x02152998…0x02152ABC).</summary>
+    private void ChoiceFrame()
+    {
+        if (_choiceBg is null) return;
+        if (!_choiceBg.Visible)
+        {
+            _choiceBg.Visible = true;
+            SetPanels(false);
+        }
+        _flash++;
+        int t;
+        if (_flash < 1) t = -_flash;
+        else
+        {
+            if (_flash > 10) _flash = -10;
+            t = _flash;
+        }
+        var pal = _choiceBg.Image.Palette555;
+        foreach (var (index, r, g, b) in _kept)
+        {
+            int db = (0x1F - b) * t / 10, dr = (0x1F - r) * t / 10, dg = (0x1F - g) * t / 10;   // FUN_0200D12C
+            pal[index] = (ushort)((r + dr) | (g + dg) << 5 | (b + db) << 10);
+        }
+        _choiceBg.Image.Refresh();
+    }
+
+    private void SetPanels(bool visible)
+    {
+        _panelsShown = visible;
+        (Panels as IComicDeckPanelsVisibility)?.SetVisible(visible);
     }
 
     /// <summary>FUN_02152D60.</summary>
@@ -163,10 +292,26 @@ public sealed class BattleDeckUiDisplay
         _effect?.Invoke(0x7A, 8);
     }
 
-    /// <summary>The bottom screen: debug cells for the untranslated panels (see the class summary), then the sprites.</summary>
-    public void Draw(IScreen bottom)
+    /// <summary>The bottom screen in layer order (see the class summary): backdrop, panels (or the debug
+    /// fallback when none are attached), this display's OBJs, the choice-mode BG.</summary>
+    public void Draw(IScreen bottom, bool showWidgets = true)
     {
-        bottom.Clear(0xFF101018);
+        bottom.Clear(BackdropColour);
+        if (Panels is not null)
+        {
+            if (_panelsShown || Panels is IComicDeckPanelsVisibility) Panels.Draw(bottom);
+        }
+        else if (_panelsShown) DrawDebugCells(bottom);
+        if (showWidgets) _stage.Draw(bottom);                                       // FUN_02152738 hides the deck widgets
+        _choiceBg?.DrawAt(bottom, 0, 0);
+        if (Deck.ChoiceMode && _choiceBg is null) bottom.DrawText(8, 176, "choice BG: tables lack battleDeckMaps", 0xFFFFD166);
+    }
+
+    /// <summary>Debug only (no panels object attached, e.g. headless tests): flat cells at the panel positions
+    /// (display offset (8, 0), FUN_0207903C), tinted by <see cref="Tint"/>, edged by <see cref="Highlighted"/>.
+    /// Not the original's look.</summary>
+    private void DrawDebugCells(IScreen bottom)
+    {
         var px = bottom.Pixels;
         for (int y = 0; y < 4; y++)
             for (int x = 0; x < 5; x++)
@@ -183,8 +328,7 @@ public sealed class BattleDeckUiDisplay
                         px[(y * 48 + yy) * IScreen.Width + 8 + x * 48 + xx] = edge ? (hi ? 0xFFFF2020 : 0xFFFFFFFF) : c;
                     }
             }
-        if (Deck.ChoiceMode) bottom.DrawText(8, 176, "choice mode (not translated)", 0xFFFFD166);
-        _stage.Draw(bottom);
+        bottom.DrawText(8, 180, "debug: koma panels not attached", 0xFFFFD166);
     }
 
     private static uint Scale(uint c, int pct)

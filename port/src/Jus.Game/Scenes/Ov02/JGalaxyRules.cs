@@ -16,6 +16,7 @@ public sealed class JGalaxyRules(JGalaxyData data, SaveWork save, JGalaxyTables?
 
     public JGalaxyData Data => data;
     public JGalaxyTables? Tables => tables;
+    public SaveWork Save => save;
 
     /// <summary>0x0215AFE0[galaxy]: the BGM of a galaxy (FUN_0214D394).</summary>
     public int Music(int galaxy) => (tables ?? throw new InvalidOperationException("JGalaxyRules built without JGalaxyTables")).Music[galaxy];

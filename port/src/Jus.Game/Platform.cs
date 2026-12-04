@@ -18,8 +18,13 @@ public enum PadButtons : uint
 public readonly record struct InputState(PadButtons Held, PadButtons Trigger, PadButtons Release,
     bool Touching, bool TouchTrigger, int TouchX, int TouchY)
 {
+    public bool TouchRelease {get;init;}
+    public uint TouchEvents => (TouchTrigger?0x10000u:0)|(TouchRelease?0x20000u:0);
+    public bool TouchEdge(bool onRelease=false)=>(TouchEvents&(onRelease?0x20000u:0x10000u))!=0;
     public static InputState Next(InputState previous, PadButtons held, bool touching, int x, int y) =>
-        new(held, held & ~previous.Held, previous.Held & ~held, touching, touching && !previous.Touching, x, y);
+        new(held, held & ~previous.Held, previous.Held & ~held, touching, touching && !previous.Touching,
+            touching?Math.Clamp(x,0,255):previous.TouchX,touching?Math.Clamp(y,0,191):previous.TouchY)
+        {TouchRelease=!touching&&previous.Touching};
 }
 
 /// <summary>A 256x192 screen. The original's 2D/3D engines are replaced by native drawing.</summary>
@@ -58,6 +63,10 @@ public interface ISound
     void PlayEffect(int id, int arg);
     /// <summary>FUN_020734e0 + FUN_0207361c(id, arg): start background music (sequence <paramref name="id"/>).</summary>
     void PlayMusic(int id, int arg) { }
+    /// <summary>FUN_0205B944: pause or resume the sequences currently playing.</summary>
+    void PauseSequences(bool paused) { }
+    /// <summary>FUN_020736E4: play a standalone secondary sequence without changing primary BGM ownership.</summary>
+    void PlayAuxiliarySequence(int id) { }
     /// <summary>FUN_0207367c(frames): fade the music out.</summary>
     void FadeOutMusic(int frames) { }
     /// <summary>FUN_02073410: stop all sound at once (soft reset).</summary>

@@ -50,9 +50,7 @@ def _owners(frame, source, rect):
     """Frame pixel → index of the piece that is visible there (compose order)."""
     l, t, r, b = rect
     owner = {}
-    order = list(range(len(frame.pieces)))
-    if source.is_obj:
-        order.reverse()
+    order = list(range(len(frame.pieces)))     # compose order: last piece on top
     slots = sprite.charstream_slots(frame) if source.mode == sprite.MODE_CHARSTREAM else None
     for k in order:
         p = frame.pieces[k]
@@ -128,9 +126,7 @@ def apply_sheet(root: DataRoot, dtx_path: str, frames: dict[int, str], report: d
                 for x in range(w):
                     owner.setdefault((p.x + x, p.y + y), None)
         cover = {}
-        order = list(range(len(fr.pieces)))
-        if source.is_obj:
-            order.reverse()
+        order = list(range(len(fr.pieces)))     # compose order: last piece on top
         for k in order:
             p = fr.pieces[k]
             w, h = p.size

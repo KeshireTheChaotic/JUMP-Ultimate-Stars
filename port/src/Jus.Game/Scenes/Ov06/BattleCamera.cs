@@ -14,7 +14,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// Battle_Add with FUN_02151FF4), +0x1C current target, +0x20/+0x24 camera position (24.8 px), +0x28 quake
 /// length, +0x2A quake frames left, +0x2C/+0x2D quake amplitude x/y (px), +0x2E flags (bit 0 = hold: the
 /// position is not updated; set and cleared by character states 0x0215C360 / 0x0215C488 / 0x0215C5D4 /
-/// 0x0215C664 / 0x0215C824 / 0x0215F744 when they belong to the followed player), +0x30 followed player.
+/// 0x0215C664 / 0x0215C824 when they belong to the followed player), +0x30 followed player (also read by the KO
+/// pop-ups FUN_0215F744, which only show for that player; they do not touch +0x2E).
 ///
 /// There is no stage-bounds clamp in the camera: it follows the target position directly; the target
 /// itself is kept inside the world by the collision pass (the generic world clamp 0x0207D9AC). The

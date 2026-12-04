@@ -161,7 +161,8 @@ public sealed class BattleMapMoveFloors
     public IReadOnlyList<BattleMoveFloor> Floors { get; }
 
     /// <summary>"Something stands on the floor": the floor's collision object +0x78 bit 0
-    /// (FUN_020862E8). It is set by the collision pass (not part of this area); the default is false.</summary>
+    /// (FUN_020862E8), set by FUN_020802D0 when a character lands on it (<see cref="BattleMapFloorCollision"/>
+    /// installs this); the default is false.</summary>
     public Func<BattleMoveFloor, bool> TopContact { get; set; } = _ => false;
     /// <summary>The floor sprite's motion has ended (mode 1 tests the motion's vfunc 0x68). Not translated
     /// here (the floor sprites are not played yet); the default is false.</summary>
@@ -187,14 +188,27 @@ public sealed class BattleMapMoveFloors
     /// irrelevant, they have flag 2).</summary>
     public void Update(bool stepMoves = true)
     {
+        Callbacks();
+        if (stepMoves) StepMoves();
+        SyncRecords();
+    }
+
+    /// <summary>The per-object callbacks, registered by FUN_02083B74(obj, cb, 0) in the object manager's list +0x74,
+    /// which its task FUN_02083F94 runs at priority 0x9F000 (after the hit pass 0x9E000).</summary>
+    public void Callbacks()
+    {
         foreach (var f in Floors)
         {
             if (GimmicksOn) Behave(f);                       // callback FUN_0208608C
             else SyncRecord(f);                              // callback FUN_020865B8 (the gimmicks are off)
         }
-        if (stepMoves) foreach (var f in Floors) f.Move.Step(0);
-        foreach (var f in Floors) SyncRecord(f);             // task FUN_020860C0
     }
+
+    /// <summary>The floors' part of the move step (task 0xA1000).</summary>
+    public void StepMoves() { foreach (var f in Floors) f.Move.Step(0); }
+
+    /// <summary>The floor manager task FUN_020860C0 (0xA4000).</summary>
+    public void SyncRecords() { foreach (var f in Floors) SyncRecord(f); }
 
     /// <summary>FUN_0208608C: unless the move object is frozen (+0x34 bit 0x200, FUN_020856E8), run the
     /// mode's function (0x020A00A8).</summary>

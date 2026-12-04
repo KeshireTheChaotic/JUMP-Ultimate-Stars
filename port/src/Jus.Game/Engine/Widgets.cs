@@ -16,11 +16,16 @@ namespace Jus.Game.Engine;
 /// - "DrawPrio" (jus_Prop_DrawPrio, vtable 0x020989A8) ranges 1.0 (vfunc_02 = 0x1000) … 254.0 (vfunc_03 =
 ///   0xFE000) and is stored as a float depth (vfunc_09: value · 4096.0f). A higher value is further back:
 ///   TopMenu's galaxy objects (0xE0) sit behind the menu sprites. Equal priorities: the display's draw list
-///   (screen +0x8C; insert FUN_0201CCA0, remove FUN_0201CDB4) is sorted by DrawPrio &gt;&gt; 4 (drawable +6) with
-///   one bucket head per integer priority, and a new node goes in front of the existing nodes of its priority
-///   (it becomes the bucket head). The function that walks the list for drawing was not found, so the
-///   resulting front/back order of equal priorities is unknown; the port keeps creation order, later in
-///   front.
+///   (screen +0x8C; insert FUN_0201CCA0, remove FUN_0201CDB4) is sorted ascending by DrawPrio &gt;&gt; 4 (drawable
+///   +6), and a node goes in front of the existing nodes of its key. The draw walk FUN_02031EAC (display base
+///   vtable slot 6) starts at the list's tail sentinel (+0x94) and follows the prev links, calling each
+///   drawable's vfunc 0x1C, so the highest key is drawn first. The OBJ writer (jus_TagSPD2::vfunc_07
+///   0x0203F5C8) takes OAM entries from the top down (count display +0x4A4, starting at 0x80, decremented), and
+///   the upload FUN_02041164 copies entry i to OAM slot i, so what is drawn later has a lower OAM index and is
+///   in front. Result: a higher DrawPrio is further back, and among equal keys the drawable inserted last is in
+///   front. A drawable is (re)inserted when its DrawPrio changes (FUN_02014DC4) and when it becomes visible
+///   (FUN_02014AE0); <see cref="Sequence"/> follows those insertions. Not modelled: the order in which a parent's
+///   visibility change re-inserts its descendants.
 /// - <see cref="Layer"/> is the 2D plane the widget belongs to, so scenes can interleave hardware BG maps
 ///   (drawn by <see cref="TileBackground"/>) with widgets: <see cref="Stage.Draw(IScreen, int)"/> draws
 ///   one plane.
@@ -30,9 +35,12 @@ public class Widget
     private static long _sequence;
     private readonly List<Widget> _children = [];
     private readonly List<Tween> _controllers = [];
+    private int _drawPrio = 0x1000;
+    private bool _visible = true;
 
-    /// <summary>Creation order, the tie-break for equal draw priority.</summary>
-    public long Sequence { get; } = Interlocked.Increment(ref _sequence);
+    /// <summary>Insertion order into the display's draw list, the tie-break for equal draw priority: set at
+    /// creation, again when DrawPrio changes (FUN_02014DC4) and when the widget becomes visible (FUN_02014AE0).</summary>
+    public long Sequence { get; private set; } = Interlocked.Increment(ref _sequence);
     public Widget? Parent { get; private set; }
     public IReadOnlyList<Widget> Children => _children;
     public IReadOnlyList<Tween> Controllers => _controllers;
@@ -44,8 +52,25 @@ public class Widget
     public int Scale { get; set; } = 0x1000;
     /// <summary>Opacity, 20.12 (widget vfunc 0xF8).</summary>
     public int Alpha { get; set; } = 0x1000;
-    public int DrawPrio { get; set; } = 0x1000;
-    public bool Visible { get; set; } = true;
+    public int DrawPrio
+    {
+        get => _drawPrio;
+        set
+        {
+            if (value == _drawPrio) return;                                         // FUN_02014DC4 returns when equal
+            _drawPrio = value;
+            if (_visible) Sequence = Interlocked.Increment(ref _sequence);
+        }
+    }
+    public bool Visible
+    {
+        get => _visible;
+        set
+        {
+            if (value && !_visible) Sequence = Interlocked.Increment(ref _sequence);   // FUN_02014AE0 re-inserts
+            _visible = value;
+        }
+    }
     public int Layer { get; set; }
     /// <summary>Touch box relative to the widget's world position, in pixels, inclusive (ALCollision box).</summary>
     public (int X0, int Y0, int X1, int Y1)? TouchBox { get; set; }
@@ -291,8 +316,8 @@ public sealed class Stage
 
     public void Update() => Root.Tick();
 
-    /// <summary>All visible widgets of one plane in drawing order: higher DrawPrio first (further back),
-    /// equal priority by creation order.</summary>
+    /// <summary>All visible widgets of one plane in drawing order (FUN_02031EAC): higher DrawPrio &gt;&gt; 4 first
+    /// (further back), equal keys oldest insertion first (the last inserted is in front).</summary>
     public List<Widget> DrawOrder(int layer)
     {
         var list = new List<Widget>();
@@ -303,7 +328,7 @@ public sealed class Stage
             foreach (var c in w.Children) Walk(c);
         }
         Walk(Root);
-        return [.. list.OrderByDescending(w => w.DrawPrio).ThenBy(w => w.Sequence)];
+        return [.. list.OrderByDescending(w => w.DrawPrio >> 4).ThenBy(w => w.Sequence)];
     }
 
     public void Draw(IScreen screen, int layer = 0)
@@ -319,7 +344,7 @@ public sealed class Stage
         {
             if (!w.Visible || w.Destroyed) return;
             if ((layer is null || w.Layer == layer) && w.Contains(x, y)
-                && (hit is null || w.DrawPrio < hit.DrawPrio || (w.DrawPrio == hit.DrawPrio && w.Sequence > hit.Sequence)))
+                && (hit is null || (w.DrawPrio >> 4) < (hit.DrawPrio >> 4) || ((w.DrawPrio >> 4) == (hit.DrawPrio >> 4) && w.Sequence > hit.Sequence)))
                 hit = w;
             foreach (var c in w.Children) Walk(c);
         }

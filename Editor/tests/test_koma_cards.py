@@ -101,11 +101,18 @@ class JPowerNative(unittest.TestCase):
         table = jpower.parse(root.read(jpower.PATH))
         cat = komacards.load(root)
         self.assertEqual(table.build(), root.read(jpower.PATH))
-        self.assertEqual(len(table.rows), 311)
+        # The shipped dataset is 311 rows; the append-only dt_b_04 native
+        # replacement experiment adds one cloned seven-card progression row.
+        self.assertIn(len(table.rows), (311, 312))
+        extra = len(table.rows) - 311
         unlocks = [cell for row in table.rows for cell in row.koma_targets]
-        self.assertEqual(len(unlocks), 565)
-        self.assertEqual(len({row.root_card for row in table.rows}), 311)
-        self.assertEqual(len({cell.target_id for cell in unlocks}), 565)
+        self.assertEqual(len(unlocks), 565 + 6 * extra)
+        self.assertEqual(len({row.root_card for row in table.rows}), len(table.rows))
+        self.assertEqual(len({cell.target_id for cell in unlocks}), len(unlocks))
+        if extra:
+            self.assertEqual(table.rows[-1].root_card, 890)
+            self.assertEqual({c.target_id for c in table.rows[-1].koma_targets},
+                             {887, 891, 892, 893, 894, 895})
         self.assertEqual(table.validate_cards(cat.cards.cards), [])
         self.assertEqual(table.family(0).index, 0)
         self.assertEqual(table.family(1).index, 0)
@@ -123,7 +130,15 @@ class RealCards(unittest.TestCase):
     def test_tables(self):
         self.assertEqual([len(g) for g in self.cat.shapes.groups], [1, 2, 6, 12, 14, 14, 13, 4])
         self.assertEqual(self.cat.shapes.build(), (DATA / 'bin/kshape.bin').read_bytes())
-        self.assertEqual(len(self.cat.cards.cards), 890)
+        # 890 original cards, or 896 with the six new dt_b_04 cards appended.
+        self.assertIn(len(self.cat.cards.cards), (890, 896))
+        if len(self.cat.cards.cards) == 896:
+            self.assertEqual([c.index for c in self.cat.cards.cards[890:]],
+                             [890, 891, 892, 893, 894, 895])
+            self.assertEqual(self.cat.cards.cards[887].size, 4)
+            self.assertEqual([self.cat.cards.cards[i].size
+                              for i in (890, 891, 892, 893, 894, 895)],
+                             [1, 2, 3, 5, 5, 6])
         self.assertEqual(self.cat.cards.build(), (DATA / 'bin/koma.bin').read_bytes())
 
     def test_known_anomaly_is_reported_not_fixed(self):

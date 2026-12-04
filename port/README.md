@@ -10,10 +10,11 @@ From this directory:
 dotnet run --project src/Jus.Host -- --data "D:\Library\Development\JUS\data"
 ```
 
-Data selection order is `--data <directory>`, then `JUS_DATA`, then `Data` beside
-`JUS.exe`. Explicit relative paths resolve against the working directory.
+Data selection order is `--data <directory>`, then `Data` beside `JUS.exe` if
+that directory exists, then `JUS_DATA_ROOT`. Use `--data` to override bundled data.
+Explicit relative paths resolve against the working directory.
 Missing directories/files are errors; there is no automatic ROM fallback.
-`--rom <file>` explicitly selects the old ROM provider, ignoring `JUS_DATA`.
+`--rom <file>` explicitly selects the ROM provider, ignoring `JUS_DATA_ROOT`.
 Combining `--rom` and `--data` is an error. `JUS_ROM` and ancestor ROM discovery
 are no longer used by the game host. The separate ROM tooling retains its discovery.
 
@@ -23,7 +24,8 @@ To extract your own ROM to a **new** directory (the extractor overwrites existin
 dotnet run --project src/Jus.Port -- extract "D:\JUS-Data" "D:\MyGames\JUS.nds"
 ```
 
-Saves and logs remain at `%LOCALAPPDATA%\JUS`. Use `--save-seed <JUS.sav>` to
+Saves and logs default to `%LOCALAPPDATA%\JUS`. Use `--save <path>` to select a
+different save file. Use `--save-seed <JUS.sav>` to
 seed a first run from an existing save. An existing local save takes precedence;
 the seed is never written. External mode does not search for a ROM or save.
 Explicit ROM mode retains the adjacent `JUS.sav` seed when no seed is specified.
@@ -44,3 +46,29 @@ Synthetic source-selection and path tests need no assets. Existing integration
 tests and the extraction/parity test use your local `JUS.nds` (ancestor lookup or
 `JUS_ROOT`); some existing save tests also need `JUS.sav`. The parity test extracts
 to a temporary directory and compares every named file and Copyright rendering.
+
+## Host controls
+
+Press F1 anywhere during normal play to open the host-only controls overlay.
+The translated game frame loop pauses while it is open. Select a DS button in
+the left (keyboard) or right (controller) column using the arrow keys, D-pad,
+or mouse. Enter / physical controller A begins capture; click a binding to
+capture directly. Release controller inputs before pressing the new control.
+Esc cancels capture (or closes the panel); F1 closes; F2 restores defaults.
+Changes save immediately to %LOCALAPPDATA%\JUS\controls.json, independently of
+the cartridge save. Assigning a control already in use swaps the assignments.
+
+Keyboard defaults remain arrows, X/Z/S/A for DS A/B/X/Y, Q/W for L/R,
+Backspace for Select and Enter for Start. XInput defaults preserve Nintendo
+face-button positions: Xbox B/A/Y/X for DS A/B/X/Y, D-pad or left stick for
+directions, LB/RB for L/R, Back/View and Start/Menu for Select and Start.
+Triggers, stick clicks and left-stick directions can also be bound. An
+explicit stick-direction binding takes precedence over the D-pad alias.
+The first connected XInput controller is used; reconnecting is automatic.
+Native non-XInput devices require a compatible XInput mapping layer.
+Mouse input remains the DS touchscreen. No virtual touch cursor is provided.
+Scripted --frames runs accept only injected input, independent of live devices
+and physical remappings.
+
+The host translates only physical controls into the existing PadButtons word
+(0x0203A610); battle input interpretation remains FUN_02161148.

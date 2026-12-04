@@ -8,7 +8,13 @@ namespace Jus.Game.Assets;
 /// +0 u16 id; +2 u16 person id (FUN_02078814 forbids two koma with the same +2 in one deck; FUN_0214e654
 /// searches by it); +4 series (index into the series-prefix table 0x0209E840 used for the art file name
 /// "koma/xx_NN.dtx", FUN_0214d064); +5 number in the series; +6 kind (0 battle, 1 support, 2 help;
-/// FUN_02077610); +7 character id; +8 shape group, +9 shape index (FUN_02076d00 → kshape.bin);
+/// FUN_02077610); +7 character id; +8 shape group, +9 shape index (FUN_02076d00 → kshape.bin).
+/// +8 is one signed byte with two readers and no conflict: the koma's size class. kshape.bin group g holds
+/// the shapes of g + 1 cells (its 16-word header = the 8 group starts {0, 1, 3, 9, 21, 35, 49, 62}, then the
+/// 8 group sizes; checked on the ROM), and koma.bin has +8 = 0 for every help koma, 1–2 for support koma and
+/// 3–7 for battle koma (all 890 records). ov06 passes the same byte to CharaData as its "type" (FUN_0215F3E0 →
+/// FUN_0215F540 entry +0x15 → CharaData_Create's first argument and the BattlePrmData table 0x021714A4[type],
+/// FUN_0215F578), so a battle character's variant follows its koma's size;
 /// +0xA anchor cell value (FUN_02076e38 +0x47/+0x48); +0xB low nibble → deck node +0x12, high nibble →
 /// node +0x13 unless 3 (FUN_02076e38; FUN_02078cb8 tests high != 3).</summary>
 public readonly record struct KomaRecord(int Index, int Id, int Person, int Series, int Number, int Kind,
@@ -83,6 +89,9 @@ public sealed class KomaText
     }
 
     public int Value8(int index) => BinaryPrimitives.ReadUInt16LittleEndian(_data.AsSpan(index * 0xC + 8));
+
+    /// <summary>The 0xC-byte record of a koma (the KomaList sort builder FUN_0214D7B8 reads bytes +4, +5, +6).</summary>
+    public byte[] Record(int index) => _data.AsSpan(index * 0xC, 0xC).ToArray();
 }
 
 /// <summary>Messages of the ov12 CommonWindow, <c>bin/commwin.bin</c> (CommonWindow_Create 0x021BA49C loads it;

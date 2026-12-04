@@ -51,8 +51,12 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         _reaction = new BattleHitReaction(this, stunByState, reactionMotions, heavierReaction);
         // the slot compares states by identity (function pointers in the original), so the delegates are cached
         _attackRun = _ => _attack.Run(Combat);
-        _attackExit = _ => BattleAttack.Exit(Combat);
-        _damageRun = _ => _reaction.RunDamage(Combat);
+        _attackExit = _ => { ShotSlotsClear?.Invoke(); BattleAttack.Exit(Combat); };   // 0x0215A6AC: FUN_021585B8 first
+        _damageRun = _ =>
+        {
+            if ((Chara.Slot.StateFlags & 1) == 0) ClearStatusIf(0, 0x11);       // 0x0215AF34 first frame: FUN_021590FC(chara, 0, 0x11)
+            _reaction.RunDamage(Combat);
+        };
         _damageExit = _ => _reaction.ExitDamage(Combat);
         InitKoStates();
         if (deck is not null) deck.Hook = this;
@@ -79,6 +83,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         Combat.AirCount = c.AirCount;
         Combat.Received106 = (ushort)c.Value106;                                 // chara +0x106 (cleared by FUN_0215D53C)
         Combat.GuardGauge = c.Counter102;                                        // chara +0x102
+        LinkAbility();                                                           // chara +0x130 (BattleFighterLink.Ability.cs)
     }
 
     private void SyncOut()
@@ -99,21 +104,52 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     }
     public bool TryDropThrough(BattleCharacter c) => false;
     public bool TryGuard(BattleCharacter c) => GuardState.TryStart();
-    public bool TryGrip(BattleCharacter c) => false;
-    public bool TryWall(BattleCharacter c) => false;
-    public void AbilityEvent(BattleCharacter c, int n) { }
-    public void Effect(BattleCharacter c, int id, int flag) { }
+    public bool TryGrip(BattleCharacter c) => TryBounce();                         // FUN_0215E470 (BattleFighterLink.Grip.cs)
+    public bool TryWall(BattleCharacter c) => TryHang();                           // FUN_0215E534 (BattleFighterLink.Grip.cs)
+    public void AbilityEvent(BattleCharacter c, int n) => c.Ability.Fire(n);         // FUN_0215FC78(chara +0x130, n)
+    public void Effect(BattleCharacter c, int id, int flag) => SpawnEffect((uint)id, flag != 0);           // FUN_0215F6E4
 
     /// <summary>FUN_02156DDC before the states: FUN_0215C278 (state 0x15) / FUN_0215C360 (pit) / FUN_0215A978 (damage).
-    /// (FUN_02158B20 and the FUN_0206C650 node reset of FUN_0215C278 are not translated.)</summary>
+    /// (FUN_0215C278 / FUN_0215C360 call FUN_0206C650 first: <see cref="ResetGenerators()"/>.)</summary>
     public void BeforeStates(BattleCharacter c)
     {
+        // FUN_02156DDC (state ≠ 0x1B): deck +0x5F3 / +0x5F5 / +0x5F6 = chara +0x76 / +0x74 / +0x75 (the controller's touch,
+        // so a CPU's virtual pointer too), then FUN_02077BB4 by chara +0x6C bit 0x4000 (1) / 0x8000 (2)
+        _deck?.ApplyInput(c.Input.TouchHeld, c.Input.TouchX, c.Input.TouchY, (int)c.Input.Bits);
         SyncIn();
+        StatusStarts();                                                          // FUN_02158B20: FUN_02158ED0 from collision +0x173 / +0x172
+        AbilityFrameStart();                                                     // FUN_02158B20: event 9, status ticks, rate +0x184 / +0x186
+        GaugeLevelFeedback();                                                    // FUN_02158B20 (gauge level, event 0xB, +0x142, +0xE0)
         _reaction.Check15(Combat, (Combat.Col.Flags78 & 0x10000000) != 0);   // FUN_0215C2E0
         _reaction.CheckPit(Combat);
         _reaction.Update(Combat, hitStop: false);
         SyncOut();
     }
+    /// <summary>chara +0xDF: the gauge level seen last frame (FUN_02158B20; the chara work starts zeroed).</summary>
+    private byte _gaugeLevelSeen;
+
+    /// <summary>The gauge-level part of FUN_02158B20: when deck +0x5CD rose above chara +0xDF, effect 0x220008 on the
+    /// character (FUN_0215F6E4(chara, id, 1)) and SE 0x7A/10; then +0xDF = the level (FUN_021607C0 records it in the
+    /// BattleCharaInfo statistics). The ability events and the attack rate are in
+    /// BattleFighterLink.Ability.cs; the status starts and ticks and the item heal/gauge of collision +0x40 bit 0x800
+    /// (+0xE8 / +0x130) belong to the status / item systems that are not ported.</summary>
+    private void GaugeLevelFeedback()
+    {
+        if (_deck is not null)
+        {
+            byte level = (byte)_deck.GaugeLevel;
+            if (_gaugeLevelSeen < level)
+            {
+                SpawnEffect(0x220008, attached: true);
+                _se(0x7A, 10);
+            }
+            _gaugeLevelSeen = level;
+            Chara.Info?.ComboLevel(level);                                       // FUN_021607C0(+0x1A4, +0xDF)
+        }
+        AbilityFrameEnd();                                                       // event 0xB, +0x142 + 1
+        if (_buzzE0 != 0) _buzzE0--;                                             // FUN_02158B20 end: +0xE0 − 1
+    }
+
     public void SetEntryLock(BattleCharacter c, bool locked) { }
     /// <summary>FUN_0215D2E4 with +0x1E6 == 3: the motion object's vfunc 0xFC (0x0201C06C, jump to the next "Marker"
     /// key with value &amp; 0xFFF0 == 0xFF80). The sprite's marker track belongs to the scene: it is called through
@@ -134,6 +170,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
                 Chara.Request(id, _koDown!, null, 0x10);
                 break;
             case BattleFighterState.Pit:                                         // FUN_0215C360
+                ResetGenerators();                                               // FUN_0206C650(**(chara +0x1A0)) first
                 EnterKo();
                 if (World?.BattleActive == true) Chara.Request(id, _pit!, _pitExit, 0x10);
                 else Chara.Request(id, _pitNoRules!, _pitExit, 0x10);
@@ -142,15 +179,20 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
             case BattleFighterState.Status20: Chara.Request(id, _status20, _status20Exit, 0x10); break;
             case BattleFighterState.HeldHit: Chara.Request(id, _held, _heldExit, 0x10); break;
             case BattleFighterState.State15:                                     // FUN_0215C278
+                ResetGenerators();                                               // FUN_0206C650 before the request
                 Chara.Request(id, _state15, _state15Exit, 0x10);
                 break;
         }
     }
     public void RestartState(BattleFighterCombat c) => Chara.Slot.StateFlags = 0;
+    /// <summary>FUN_021585B8 → FUN_0215857C on the character's note track (the scene's shot slots).</summary>
+    public Action? ShotSlotsClear { get; set; }
+    public void ClearShotSlots(BattleFighterCombat c) => ShotSlotsClear?.Invoke();
     public bool FirstFrame(BattleFighterCombat c) => Chara.Slot.FirstFrame();
     public void SetMotion(BattleFighterCombat c, uint motion) => Chara.SetMotion((int)motion);
     public bool MotionEnded(BattleFighterCombat c) => _f.NoteTrackMotionEnded;
     public bool MotionPlaying(BattleFighterCombat c) => !_f.NodeMotionFinished;
+    public byte NoteInputFlags(BattleFighterCombat c) => _f.Notes.Branch?.InputFlags ?? 0;   // note track +0xA1
     public bool TryFall(BattleFighterCombat c) => Chara.CheckFall();
     public void Stand(BattleFighterCombat c) => Chara.Land();
     public void Walk(BattleFighterCombat c) => Chara.Move(Chara.CurrentWalkSpeed(), true);
@@ -178,13 +220,23 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         return k.Hp != 0;
     }
     public void DeckGauge(BattleFighterCombat c, int delta) => _deck?.AddGauge(delta);
+    /// <summary>FUN_020783CC → FUN_02078488(current koma, delta).</summary>
+    public void DeckHeal(BattleFighterCombat c, int delta)
+    {
+        if (_deck?.Current is not { } k) return;
+        k.Hp = Math.Min(Math.Max(0, k.Hp + delta), k.MaxHp);
+    }
     public void PlaySe(int arc, int n) => _se(arc, n);
 
     // ---- IBattleGuardHooks ----
     public void DeckGauge(int delta) => _deck?.AddGauge(delta);                                            // FUN_020781E4
     public bool DeckCanAfford(int delta) => _deck is { } d && (d.Gauge + delta >= 0 || (sbyte)d.GaugeLevel >= 1);   // FUN_020782AC / FUN_020782F4
-    public void Effect(BattleCharacter c, uint id) { }
+    public void Effect(BattleCharacter c, uint id) => SpawnEffect(id, true);                               // FUN_0215F6E4(chara, id, 1)
     public void Flash(BattleCharacter c, int code) { if (code < 0) _f.ClearHsv(); else _f.SetHsv(code); }  // FUN_0215D6A0 (display only)
+    public void ResetGenerators(BattleCharacter c) => ResetGenerators();
+    public void ResetGenerators(BattleFighterCombat c) => ResetGenerators();
+    /// <summary>FUN_0206C650(**(chara +0x1A0)): the scene destroys the current koma's GN effects.</summary>
+    private void ResetGenerators() => World?.ResetGenerators(Player);
 
     /// <summary>FUN_02156F48: the character task while another player's hit-stop freezes this one.</summary>
     public void HitStopFrame()
@@ -194,28 +246,69 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         _reaction.Update(Combat, hitStop: true);
         SyncOut();
     }
-    public void Effect(BattleFighterCombat c, uint id) { }
+    public void Effect(BattleFighterCombat c, uint id) => SpawnEffect(id, true);                           // FUN_0215F6E4(chara, id, 1)
+    public void Effect(BattleFighterCombat c, uint id, bool attached) => SpawnEffect(id, attached);        // FUN_0215F6E4(chara, id, flag)
 
     // ---- IBattleDeckHook: FUN_021574CC (deck +0x5E8 with the chara at +0x5EC) ----
-    /// <summary>Code 1 (switched to a koma): FUN_02157328 swaps the character (the scene's
-    /// <see cref="IBattleKoWorld.SwapCharacter"/>), SE 0x7A/0x36 unless in state 0xB, +0x1CC = index. Code 4
-    /// (re-selected): +0xD1 = 1 (not modelled), +0x1CC = index. Code 2 (may switch) is accepted: its checks
-    /// (+0xDE bit 0, FUN_02159950) are not translated. Other codes keep the deck's default (accepted).</summary>
+    /// <summary>The deck callback FUN_021574CC. Its result starts at 1 (uVar10) and only codes 2, 8, 0xB and 0xC can
+    /// return 0. Code 1 (switched to a koma): FUN_02157328 swaps the character (the scene's
+    /// <see cref="IBattleKoWorld.SwapCharacter"/>), SE 0x7A/0x36 unless in state 0xB, +0x1CC = index. Code 2: 1 when chara
+    /// +0xDE bit 0 or status slot 1 = 0x18 (FUN_02159950), else 0. Code 4 (re-selected): +0xD1 = 1 (not modelled),
+    /// +0x1CC = index. Code 7 (support call): the statistics counter 0x1C and the support object (BattleFighterLink.Support.cs).
+    /// Code 8: 1 when +0xDE bit 1, status 0x19 (FUN_02159970), state &gt; 0x16, airborne with a support whose data +0x1B
+    /// ≠ 2, a support object (+0x1AC) or help object (+0x1B0, never set); else 0. Code 10: the support's target. Code 0xB: 0 unless
+    /// chara +0x1EB (Battle_CharaCreate argument word 7 = player == local); then the buzzer SE 0x78/2 at most every
+    /// 0x10 frames (+0xE0). Code 0xC: 0 in states 8 / 0x17 / 0x18 / 0x19, else 1 — this gates the in-play HP regain
+    /// and gauge of FUN_02077D40. All other codes return 1. (Corrected 2026-11-18: unhandled codes returned 0, so the
+    /// koma in play never regained HP or gauge.)</summary>
     public int Request(BattleDeck deck, int code, BattleDeckKoma? koma, int a, int b)
     {
         switch (code)
         {
             case 1:
                 if (koma is not null) World?.SwapCharacter(Player, koma);
+                foreach (short st in (ReadOnlySpan<short>)[0xC, 0xE, 0xF, 0x23, 0x24]) ClearStatusIf(0, st);   // FUN_02157328 0x02157370..0x021573B0
+                Chara.Info?.Count(0x1B);                                         // FUN_02157908(+0x1A4, 0x1B)
+                if (b != 0) Chara.Info?.Inc16(0x3E);                             // param_5 ≠ 0 → info +0x3E
+                if (a == 0) Chara.Info?.Inc16(0x52);                             // index 0 → info +0x52
+                Chara.Ability.ResetNoSwitch();                                   // FUN_0215FCAC(+0x130)
                 if (Chara.Slot.Id != 0xB) _se(0x7A, 0x36);
                 KomaIndex = a;
                 return 1;
             case 4:
                 KomaIndex = a;
                 return 1;
+            case 2:
+                if ((GuardState.Flags0DE & 1) != 0) return 1;
+                return Chara.Status1 == 0x18 ? 1 : 0;                            // FUN_02159950
+            case 7:                                                              // support koma called
+                Chara.Ability.ResetNoSwitch();                                   // FUN_0215FCAC(+0x130), first in case 7
+                Chara.Info?.Count(0x1C);                                         // FUN_02157908(+0x1A4, 0x1C)
+                CallSupport(koma, a, b);                                         // FUN_02168CF4 … (BattleFighterLink.Support.cs)
+                return 1;                                                        // uVar10 = 1 (the caller ignores it)
+            case 8:
+                if ((GuardState.Flags0DE & 2) != 0) return 1;
+                if (Chara.Status1 == 0x19) return 1;                             // FUN_02159970
+                if ((sbyte)Chara.Slot.Id > 0x16) return 1;
+                return SupportRefusal(koma);                                     // data +0x1B / +0x1AC / +0x1B0 (Support.cs)
+            case 10:
+                SupportTarget(a);                                                // chara +0x1E5 / support +0x33
+                return 1;
+            case 9:
+                Chara.Ability.ResetNoSwitch();                                   // FUN_0215FCAC(+0x130)
+                return 1;
+            case 0xB:
+                if (Chara.Info is null) return 0;                                // chara +0x1EB: the same "local" byte as +0x1E
+                if (_buzzE0 < 1) { _buzzE0 = 0x10; _se(0x78, 2); }
+                return 1;
+            case 0xC:
+                return Chara.Slot.Id is 8 or 0x17 or 0x18 or 0x19 ? 0 : 1;
         }
-        return 0;
+        return 1;
     }
+
+    /// <summary>chara +0xE0: the deck buzzer's cooldown (set by code 0xB, counted down at the end of FUN_02158B20).</summary>
+    private sbyte _buzzE0;
 
     // ---- states 0x11 / 0x12 / 0x14 / 0x15 (ov06) ----
 
@@ -227,16 +320,8 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         _f.Sprite.Visible = shown;
     }
 
-    /// <summary>FUN_021590FC(chara, 1, id) → FUN_0215911C(chara, 1) when status slot 1 (+0xA0) holds <paramref name="id"/>:
-    /// the slot's ids +0xA0/+0xA2 = 0 and chara +0x78 = 0 (the controller's Left/Right swap). Not translated (the status
-    /// slots +0x7C/+0x94 are not ported): the slot object's node vfunc 0xD8 and, for a local player (+0x1EB),
-    /// FUN_0214E2F4(0x1FFF) / FUN_0214E30C.</summary>
-    private void ClearStatus1(short id)
-    {
-        if (Chara.Status1 != id) return;
-        Chara.Status1 = 0;
-        Chara.Input.SwapLeftRight = false;
-    }
+    /// <summary>FUN_021590FC(chara, 1, id) (see <see cref="ClearStatusIf"/>).</summary>
+    private void ClearStatus1(short id) => ClearStatusIf(1, id);
 
     /// <summary>State 0x11, 0x0215BDF0 (requested after damage while status 1 = 0x12, motion 0xB): stays while
     /// FUN_021598F0 (+0xA0 == 0x12), then fall (FUN_0215DEC8) or stand (FUN_0215D2E4).</summary>
@@ -315,12 +400,16 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         SetShown(true);
     }
 
-    /// <summary>State 0x15, 0x0215C2F8: entry motion 0xB (FUN_0207D180 first when collision +0x40 has bits 6; it does
-    /// nothing without an attached object at +0x64, which is not modelled); stays while FUN_0215C2E0 (collision +0x78
-    /// bit 0x10000000), then fall or stand. Exit 0x0215C35C does nothing.</summary>
+    /// <summary>State 0x15, 0x0215C2F8: entry motion 0xB (FUN_0207D180 first when collision +0x40 has bits 6: the grip's
+    /// kind-2 joint, BattleMapGrip.cs); stays while FUN_0215C2E0 (collision +0x78 bit 0x10000000), then fall or stand.
+    /// Exit 0x0215C35C does nothing.</summary>
     private void State15()
     {
-        if (Chara.Slot.FirstFrame()) Chara.SetMotion(0xB);
+        if (Chara.Slot.FirstFrame())
+        {
+            if ((Combat.Col.Flags40 & 6) != 0) Joints?.Detach(Combat.Col);        // FUN_0207D180
+            Chara.SetMotion(0xB);
+        }
         if ((Combat.Col.Flags78 & 0x10000000) != 0) return;
         if (!Chara.CheckFall()) Chara.Land();
     }

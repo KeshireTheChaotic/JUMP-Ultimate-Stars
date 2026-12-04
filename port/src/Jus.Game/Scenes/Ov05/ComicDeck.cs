@@ -199,6 +199,15 @@ public sealed class ComicDeck
         return node.Koma;
     }
 
+    /// <summary>FUN_02077508: direction 1 down, 2 left, 3 up, 4 right (arm9 0x02092E2C/34).</summary>
+    public bool AssignHelp(int x,int y,int direction)
+    {
+        var n=At(x,y);
+        if(n is null||n.Kind!=2||direction is <1 or >4)return false;
+        n.Flags=(n.Flags&0xf0)|direction;
+        Recompute();return true;
+    }
+
     private static readonly int[] SealBits = [0x10, 0x20, 0x40];   // 0x02092E28
 
     /// <summary>FUN_020773ac(deck, seal, x, y): put seal 0 (leader, battle koma only), 1 (0x20) or 2 (0x40) on

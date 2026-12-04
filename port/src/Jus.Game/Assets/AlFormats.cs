@@ -187,6 +187,8 @@ public sealed class AltmMap
 public sealed class TileBackground(DsigImage image, AltmMap map)
 {
     public DsigImage Image => image;
+    /// <summary>The map drawn (its entries may be rewritten, e.g. the battle's wall blocks on BG1).</summary>
+    public AltmMap Map => map;
     public int ScrollX { get; set; }
     public int ScrollY { get; set; }
     public bool Visible { get; set; } = true;
@@ -195,36 +197,84 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     /// <summary>Draw as a full-screen, wrapping layer; colour 0 shows <see cref="Backdrop"/>.</summary>
     public void Draw(IScreen screen) => Render(screen, wrap: true, opaque: true, 0, 0);
 
+    /// <summary>Draw as a full-screen, wrapping layer over what is below (colour 0 transparent): a BG layer
+    /// that is not the backmost.</summary>
+    public void DrawOver(IScreen screen) => Render(screen, wrap: true, opaque: false, 0, 0);
+
     /// <summary>Draw the map once with its top-left at (x, y); colour 0 leaves what is below.</summary>
     public void DrawAt(IScreen screen, int x, int y) => Render(screen, wrap: false, opaque: false, x, y);
 
-    private void Render(IScreen screen, bool wrap, bool opaque, int ox, int oy)
+    /// <summary><see cref="DrawAt(IScreen, int, int)"/> limited to screen lines <paramref name="y0"/> ≤ y &lt;
+    /// <paramref name="y1"/> (a window that hides the layer outside it).</summary>
+    public void DrawAt(IScreen screen, int x, int y, int y0, int y1) => Render(screen, wrap: false, opaque: false, x, y, y0, y1);
+
+    /// <summary>Draw scanlines of a wrapping map with its origin at (x, y).</summary>
+    public void DrawWrappedAt(IScreen screen, int x, int y, int y0, int y1) =>
+        Render(screen, wrap: true, opaque: false, x, y, y0, y1);
+
+    private void Render(IScreen screen, bool wrap, bool opaque, int ox, int oy, int y0 = 0, int y1 = IScreen.Height)
     {
         if (!Visible) return;
         var px = screen.Pixels;
         int mapW = map.Width * 8, mapH = map.Height * 8;
-        for (int y = 0; y < IScreen.Height; y++)
+        for (int y = Math.Max(0, y0); y < Math.Min(IScreen.Height, y1); y++)
         {
-            int sy = wrap ? ((y + ScrollY) % mapH + mapH) % mapH : y - oy;
+            int sy = wrap ? ((y + ScrollY - oy) % mapH + mapH) % mapH : y - oy;
             if (sy < 0 || sy >= mapH) continue;
             for (int x = 0; x < IScreen.Width; x++)
             {
-                int sx = wrap ? ((x + ScrollX) % mapW + mapW) % mapW : x - ox;
+                int sx = wrap ? ((x + ScrollX - ox) % mapW + mapW) % mapW : x - ox;
                 if (sx < 0 || sx >= mapW) continue;
-                ushort e = map.Entries[(sy >> 3) * map.Width + (sx >> 3)];
-                int tx = sx & 7, ty = sy & 7;
-                if ((e & 0x400) != 0) tx = 7 - tx;
-                if ((e & 0x800) != 0) ty = 7 - ty;
-                int c = image.Pixel(e & 0x3FF, tx, ty);
-                if (c == 0)
+                if (Sample(sx, sy, out uint colour)) px[y * IScreen.Width + x] = colour;
+                else if (opaque) px[y * IScreen.Width + x] = Backdrop;
+            }
+        }
+    }
+
+    /// <summary>The colour of map pixel (<paramref name="sx"/>, <paramref name="sy"/>); false for colour 0.</summary>
+    private bool Sample(int sx, int sy, out uint colour)
+    {
+        ushort e = map.Entries[(sy >> 3) * map.Width + (sx >> 3)];
+        int tx = sx & 7, ty = sy & 7;
+        if ((e & 0x400) != 0) tx = 7 - tx;
+        if ((e & 0x800) != 0) ty = 7 - ty;
+        int c = image.Pixel(e & 0x3FF, tx, ty);
+        colour = 0;
+        if (c == 0) return false;
+        // 8bpp maps use extended palettes (entry bits 12-15 pick a 256-colour bank);
+        // 4bpp maps pick a 16-colour palette
+        int index = image.Is8Bpp ? (e >> 12) * 256 + c : ((e >> 12) % Math.Max(1, image.PaletteCount)) * 16 + c;
+        colour = index < image.Palette.Length ? image.Palette[index] : 0xFF000000;
+        return true;
+    }
+
+    /// <summary>
+    /// Draw as a DS affine (rotation/scaling) BG over what is below: reference point (<paramref name="refX"/>,
+    /// <paramref name="refY"/>) in 20.8 (BGxX/BGxY, the low 28 bits sign-extended) and the 8.8 parameters PA..PD.
+    /// Screen pixel (x, y) samples the map at ((refX + PB·y + PA·x) &gt;&gt; 8, (refY + PD·y + PC·x) &gt;&gt; 8): the
+    /// hardware adds PB / PD to its internal reference once per line and PA / PC once per dot. Outside the map the
+    /// pixel is transparent unless <paramref name="wrap"/> (the area-overflow bit, BGxCNT bit 13) repeats it.
+    /// </summary>
+    public void DrawAffine(IScreen screen, int refX, int refY, short pa, short pb, short pc, short pd, bool wrap)
+    {
+        if (!Visible) return;
+        var px = screen.Pixels;
+        int mapW = map.Width * 8, mapH = map.Height * 8;
+        refX = refX << 4 >> 4;
+        refY = refY << 4 >> 4;
+        for (int y = 0; y < IScreen.Height; y++)
+        {
+            int lx = refX + pb * y, ly = refY + pd * y;
+            for (int x = 0; x < IScreen.Width; x++)
+            {
+                int sx = (lx + pa * x) >> 8, sy = (ly + pc * x) >> 8;
+                if (wrap)
                 {
-                    if (opaque) px[y * IScreen.Width + x] = Backdrop;
-                    continue;
+                    sx = (sx % mapW + mapW) % mapW;
+                    sy = (sy % mapH + mapH) % mapH;
                 }
-                // 8bpp maps use extended palettes (entry bits 12-15 pick a 256-colour bank);
-                // 4bpp maps pick a 16-colour palette
-                int index = image.Is8Bpp ? (e >> 12) * 256 + c : ((e >> 12) % Math.Max(1, image.PaletteCount)) * 16 + c;
-                px[y * IScreen.Width + x] = index < image.Palette.Length ? image.Palette[index] : 0xFF000000;
+                else if (sx < 0 || sy < 0 || sx >= mapW || sy >= mapH) continue;
+                if (Sample(sx, sy, out uint colour)) px[y * IScreen.Width + x] = colour;
             }
         }
     }

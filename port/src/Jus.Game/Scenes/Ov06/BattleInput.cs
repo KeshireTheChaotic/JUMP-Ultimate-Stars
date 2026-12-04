@@ -4,7 +4,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// The battle character's controller (chara +0x1C, 0x60 bytes): FUN_021610D4 init, FUN_02161134 update
 /// (calls the callback at +8), the pad callback FUN_02161148, and the history queries FUN_021613C4 /
 /// FUN_02161440. Battle_Add step 12 gives it the pad pair FUN_02028920(i) (pad device 0x020A1EFC[i]) /
-/// FUN_020208EC(i) (pointer device 0x020A1EBC[i]); the wireless (FUN_020875B0/D8) and CPU (ov10
+/// FUN_020208EC(i) (pointer device 0x020A1EBC[i]); the wireless (FUN_020875B0/D8) and CPU (ov11
 /// 0x02173004/14) controllers fill the same +0x50 word their own way and are not translated here.
 ///
 /// Field map (relative to the controller, chara offset in brackets):

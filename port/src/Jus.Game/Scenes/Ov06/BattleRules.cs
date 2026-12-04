@@ -60,7 +60,8 @@ public interface IBattleRuleWorld
     /// <summary>Battle work +0x13C (tutorial) → +0x3C ≠ 0 (rule 0xC check FUN_021506EC).</summary>
     bool TutorialFinished { get; }
     /// <summary>Rule 8 (training) FUN_02150E74: <c>*(0x0214BE10)</c> +0x184 + 0x188 + 0x190 + 0x194 for
-    /// <paramref name="which"/> 0, +0x18C for 1 (what the collision manager accumulates there is not read; the host supplies it).</summary>
+    /// <paramref name="which"/> 0, +0x18C for 1: record (0, 1) of the collision manager's per-pair statistics
+    /// (BattleHitStats.cs).</summary>
     int TrainingDamage(int which);
     /// <summary>Rule 8: FUN_020783CC(deck, 0x80) and FUN_020781E4(deck, 0x200).</summary>
     void RefillDeck(int player);
@@ -69,7 +70,7 @@ public interface IBattleRuleWorld
     /// <summary>FUN_0215041C's first call: FUN_02160A48(chara 0 +0x1A4), the "bin/clear.bin" condition check that
     /// fills 0x020AFF28.</summary>
     void MissionClearCheck();
-    /// <summary>Rule 0xC init with ov10 controllers (+0x16E): ov10 0x021731F0(+0x130) and 0x0217329C(+0x130, −1, 1).</summary>
+    /// <summary>Rule 0xC init with the CPU (+0x16E): ov11 0x021731F0(+0x130, 1) and 0x0217329C(+0x130, −1, 1).</summary>
     void TutorialCpuSetup();
 }
 
@@ -251,24 +252,43 @@ public sealed class BattleRules
     /// <summary>FUN_0215CC2C(work, player, delta): +0x3C, only while active and in mode 0.</summary>
     public void AddScoreB(int player, int delta) { if (Active && Mode == 0) ScoreB[player] += delta; }
 
+    /// <summary>FUN_02157FD8(work, player, delta): +0x2C (<see cref="KoPoints"/>), only while active and in mode 0
+    /// (note command 0xC of FUN_02157A44 and FUN_0215807C).</summary>
+    public void AddKoPoints(int player, int delta) { if (Active && Mode == 0) KoPoints[player] += delta; }
+
+    /// <summary>The KO pop-ups' condition at every FUN_0215F744 call site: work +0xC8 (<see cref="Active"/>) and +0xCB
+    /// (<see cref="KoPopups"/>).</summary>
+    public bool KoPopupsShown => Active && KoPopups;
+
     /// <summary>The rule bookkeeping of the KO handler FUN_0215CE28(chara, fell) for one KO'd player. Per attacker
     /// (chara +0x106/+0x108 bits): FUN_0215CC04(attacker, bonus + 1) and, while active in mode 0, +0x2C += bonus + 1
     /// (bonus = 1 when the KO'd character's data +0x174 → +0x19 is 0 and the hit was direct, computed by the caller).
     /// Then the victim: FUN_0215CC04/0215CC2C(victim, −1); FUN_0215D1F4 → <see cref="DropPoints"/>(victim, no koma
-    /// left); and +0x6C[victim]++ unless <paramref name="fell"/>. Returns the dropped points (FUN_0215D1F4 spawns
+    /// left). When player 0 is one of the attackers (the loop's i == 0 branch, 0x0215CFA0…): +0x6C[victim]++, or
+    /// +0x9C[victim]++ when <paramref name="fell"/>, and +0x8C[victim]++ when the victim's collision +0x154 has 0x40 or
+    /// 0x80 (FUN_0215AF04 / FUN_0215AF1C, <paramref name="victimHit154C0"/>). (Corrected 2026-11-26: +0x6C was counted
+    /// for every non-fall KO and +0x8C / +0x9C never.) Returns the dropped points (FUN_0215D1F4 spawns
     /// that many 0xC0 effects when <paramref name="fell"/> is false). The popups (FUN_0215F744 while
-    /// <see cref="KoPopups"/>), the per-attacker-0 stats and the KO demo call are the caller's.</summary>
-    public int Ko(int victim, ReadOnlySpan<(int Attacker, int Bonus)> attackers, bool fell, bool victimHasKomaLeft)
+    /// <see cref="KoPopups"/>), chara 0's BattleCharaInfo counters and the KO demo call are the caller's.</summary>
+    public int Ko(int victim, ReadOnlySpan<(int Attacker, int Bonus)> attackers, bool fell, bool victimHasKomaLeft,
+        bool victimHit154C0 = false)
     {
+        bool byPlayer0 = false;
         foreach (var (a, bonus) in attackers)
         {
             AddScore(a, bonus + 1);
             if (Active && Mode == 0) KoPoints[a] += bonus + 1;
+            if (a == 0) byPlayer0 = true;
+        }
+        if (byPlayer0)
+        {
+            if (!fell) Stat6C[victim]++;
+            else Stat9C[victim]++;
+            if (victimHit154C0) Stat8C[victim]++;
         }
         AddScore(victim, -1);
         AddScoreB(victim, -1);
         int dropped = DropPoints(victim, !victimHasKomaLeft);
-        if (!fell) Stat6C[victim]++;
         return dropped;
     }
 
@@ -373,7 +393,7 @@ public sealed class BattleRules
                 _world.MapFlags |= 1;
                 Mode = 6;
                 _world.SetCharaFlag11D(0, true);
-                _world.TutorialCpuSetup();                                             // only with ov10 controllers (+0x16E)
+                _world.TutorialCpuSetup();                                             // only with the CPU (+0x16E)
                 break;
             case 0xD: case 0x1A:                                                       // 0x0215071C / 0x02150774
                 CountdownSe = false;

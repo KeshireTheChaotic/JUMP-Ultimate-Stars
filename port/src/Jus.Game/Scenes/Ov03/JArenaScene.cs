@@ -13,24 +13,23 @@ public interface IJArenaJob
 /// J Arena (overlay 3), JArena.cpp. Scenes 15 is VsCall; scenes 21, 23, 24, 26 and 27 all enter the same job
 /// host <c>JArena::JArena_AddJob</c> 0x0214CD5C through the overlay veneers 0x0214CD20/2C/38/44/50, with
 /// one argument: low byte = job (+0x1C), byte 1 = cursor (+0x1D).
-/// - Scene 21 (jus_Scene21_Create 0x0206F3CC): Params[21].Arg as it is (TopMenu passes 0 → job 0; the exit
+/// - Scene 21 (jus_Scene21_Create 0x0206F3CC): Params[21].Arg as it is (TopMenu passes 0 Ã¢â€ â€™ job 0; the exit
 ///   0x0206F3E4 stores the job's exit code back into Params[21].Arg, so returning lands on job 0 with the
 ///   cursor in byte 1).
-/// - Scene 23 (0x0206F90C): byte table 0x02092424[Params[23].Arg] (jobs 5–8).
-/// - Scene 24 (0x0206F930): byte table 0x02092428[Params[24].Arg] (jobs 9–0xC).
-/// - Scene 26 (0x0206F9B8): Params[26].Arg &amp; 0xFF (jobs 0x11–0x13 from the exits' story/arena chains).
-/// - Scene 27 (0x0206FAA8): byte table 0x0209242C[Params[27].Arg] (jobs 0x1B–0x1E).
+/// - Scene 23 (0x0206F90C): byte table 0x02092424[Params[23].Arg] (jobs 5Ã¢â‚¬â€œ8).
+/// - Scene 24 (0x0206F930): byte table 0x02092428[Params[24].Arg] (jobs 9Ã¢â‚¬â€œ0xC).
+/// - Scene 26 (0x0206F9B8): Params[26].Arg &amp; 0xFF (jobs 0x11Ã¢â‚¬â€œ0x13 from the exits' story/arena chains).
+/// - Scene 27 (0x0206FAA8): byte table 0x0209242C[Params[27].Arg] (jobs 0x1BÃ¢â‚¬â€œ0x1E).
 ///
 /// Job functions (table 0x0215D2AC, by job): 0 <c>JArenaTopMenu::JATopMenu_Add</c> 0x0214D958,
-/// 1 <c>JARankMenu_Add</c> 0x0214EE54, 5–8 0x021503A0.., 9–0xC 0x0215178C.., 0xD <c>JARBAftLstAll_Add</c>
+/// 1 <c>JARankMenu_Add</c> 0x0214EE54, 5Ã¢â‚¬â€œ8 0x021503A0.., 9Ã¢â‚¬â€œ0xC 0x0215178C.., 0xD <c>JARBAftLstAll_Add</c>
 /// 0x0215261C, 0xE <c>JARBAftLstSel_Add</c> 0x02155940, 0xF <c>JAGetJPower_Add</c> 0x0215B44C,
-/// 0x11–0x13 0x02158A84.., 0x1B–0x1E 0x02159D1C..; the others are empty.
+/// 0x11Ã¢â‚¬â€œ0x13 0x02158A84.., 0x1BÃ¢â‚¬â€œ0x1E 0x02159D1C..; the others are empty.
 ///
 /// Translated here (the host): AddJob's set-up (music, the "flag 0x40" bit), the first-frame job start
 /// FUN_0214CFF8, the job switch / exit code FUN_0214D28C, and the teardown (music stop). Job 0 is translated
-/// in <see cref="JArenaTopMenu"/>; every other job is not translated (<see cref="JArenaStandInJob"/> only labels it).
-/// Not translated: FUN_0214D1DC (per-group unique-index table for the ranking jobs, from FUN_02072244),
-/// the job-5..8 sound call FUN_0207367C(8), the SE hook table registered with 0x021B7260 is applied by the
+/// in <see cref="JArenaTopMenu"/>; job 1, 5..8 and 0x11..0x13 are implemented in JArenaRankMenuJob, JArenaRankBeforeJob and JArenaAfterSelectJob. Jobs 9..0xF and 0x1B..0x1E implement the post-battle results, rewards and championship presentations. Every non-null job in the original table is registered.
+/// FUN_0214D1DC builds the per-group slot-order ordinal table; the SE hook table registered with 0x021B7260 is applied by the
 /// jobs themselves (see <see cref="JArenaTopMenu"/>).
 /// </summary>
 public sealed class JArenaScene : ISceneTask
@@ -39,8 +38,8 @@ public sealed class JArenaScene : ISceneTask
     /// FUN_0214D28C searches it; any other id is started inside the scene.</summary>
     public static bool LeavesScene(int job) => job is 2 or 3 or 4 or 0x19 or 0x10 or (>= 0x14 and <= 0x18) or 0x1F or 0x20;
 
-    /// <summary>Music per job, table 0x0215D334 ({s32 check, s32 sequence} × job): jobs 0–2 have
-    /// {0x34, 0x34}, all others −1 (no change). Summarised as a rule, not copied as a table.</summary>
+    /// <summary>Music per job, table 0x0215D334 ({s32 check, s32 sequence} Ãƒâ€” job): jobs 0Ã¢â‚¬â€œ2 have
+    /// {0x34, 0x34}, all others Ã¢Ë†â€™1 (no change). Summarised as a rule, not copied as a table.</summary>
     public static int JobMusic(int job) => job is >= 0 and <= 2 ? 0x34 : -1;
 
     private readonly JusGame _game;
@@ -52,10 +51,12 @@ public sealed class JArenaScene : ISceneTask
         _game = game;
         Job = arg & 0xFF;                                  // +0x1C
         Cursor = (arg >> 8) & 0xFF;                        // +0x1D
+        SlotOrdinals = ArenaTournamentWork.BuildSlotOrdinals(game.Globals); // FUN_0214D1DC
+        if (Job is >= 5 and <= 8) game.Platform.Sound.FadeOutMusic(8);
         int music = JobMusic(Job);
         if (music >= 0) game.PlayMusic(music, 0);          // FUN_020734e0(+0) + FUN_0207361c(+4, 0)
         if ((game.Globals.Save.Image.Data[SaveImage.ProgressFlagsOffset] & 0x40) != 0)
-            Flags |= 1;                                    // DAT_020b0b90 & 0x40 → +0x18 |= 1
+            Flags |= 1;                                    // DAT_020b0b90 & 0x40 Ã¢â€ â€™ +0x18 |= 1
         Font = AlftFont.Load(game.Platform.Assets, "font/jskfont.aft");   // func_0x021caa0c("font/jskfont.aft")
     }
 
@@ -66,11 +67,15 @@ public sealed class JArenaScene : ISceneTask
     public int Cursor { get; private set; }
     /// <summary>+0x18: bit 0 = progress flag 0x40, bit 2 = keep the music on exit.</summary>
     public int Flags { get; private set; }
-    /// <summary>+0x1F: "direct" mode (set by no code read so far; 0).</summary>
+    /// <summary>+0x1F: "direct" mode (set by the post-battle selection jobs).</summary>
     public int Direct { get; private set; }
+    public int TournamentGroup { get; internal set; }
+    public ArenaTournamentResult.RoundResult? TournamentResult { get; internal set; }
     /// <summary>+0xC: the scene's font (jskfont).</summary>
     public AlftFont Font { get; }
     public IJArenaJob? CurrentJob => _job;
+    /// <summary>Original JArena work +0x24: four groups, twenty slot-order ordinals (not sorted list ranks).</summary>
+    public byte[][] SlotOrdinals { get; }
     public bool Finished { get; private set; }
 
     public void Update()
@@ -103,9 +108,25 @@ public sealed class JArenaScene : ISceneTask
     private IJArenaJob? CreateJob(int job) => job switch
     {
         0 => new JArenaTopMenu(this),
-        1 or (>= 5 and <= 0xF) or (>= 0x11 and <= 0x13) or (>= 0x1B and <= 0x1E) => new JArenaStandInJob(this, job),
+        >= 0x11 and <= 0x13 => new JArenaAfterSelectJob(this, job),
+        1 => new JArenaRankMenuJob(this),
+        >= 5 and <= 8 => new JArenaRankBeforeJob(this, job),
+        >= 9 and <= 0xC => new JArenaRankAfterJob(this, job),
+        0xD => new JArenaRankResultsJob(this),
+        0xE => new JArenaPersonalResultsJob(this),
+        0xF => new JArenaJPowerJob(this),
+        >= 0x1B and <= 0x1E => new JArenaCongratsJob(this, job),
         _ => null,
     };
+
+    /// <summary>FUN_02159B08: write direct byte, then EndJob(self, 0x21, 0).
+    /// When the byte is zero, 0x21 is an empty job, so finish with the ordinary back path.</summary>
+    public void EndDirectJob(int self,int direct)
+    {
+        Direct = direct;
+        if(direct==0) _game.Globals.Director.ExitCode=0;
+        EndJob(self,0x21,0);
+    }
 
     /// <summary>FUN_0214D28C(task, self, next, cursor): a job ends. A next job from the leave list
     /// (<see cref="LeavesScene"/>) or +0x1F set ends the scene with exit code
@@ -177,7 +198,7 @@ public sealed class JArenaScene : ISceneTask
 }
 
 /// <summary>A J Arena job that is not translated yet (everything but job 0): it shows the job id and
-/// does nothing else. Its exits are not known without translating the job, so none is invented — the
+/// does nothing else. Its exits are not known without translating the job, so none is invented Ã¢â‚¬â€ the
 /// scene stays on this job. (The class keeps its old name for compatibility.)</summary>
 public sealed class JArenaStandInJob(JArenaScene host, int job) : IJArenaJob
 {
@@ -195,3 +216,5 @@ public sealed class JArenaStandInJob(JArenaScene host, int job) : IJArenaJob
         p.BottomScreen.DrawText(8, 8, $"J ARENA job 0x{job:X2} (not translated)");
     }
 }
+
+

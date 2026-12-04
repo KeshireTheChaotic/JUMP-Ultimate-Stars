@@ -18,8 +18,12 @@ How a piece's ``index`` addresses pixels depends on the DSIG mode:
   Both formats use ``(index & 31) * 8, (index >> 5) * 8`` as their UV origin.
   See ARM9 ``0x02044774``, ``0x0203ef0c`` and ITCM ``0x01ff804c``.
 
-Pieces are drawn so that the *first* piece in the list is on top for OBJ
-sources (DS OAM priority) and the *last* piece is on top for atlas sources.
+Pieces are drawn in list order, so the *last* piece is on top, for both OBJ
+and atlas sources. OBJ: ARM9 ``0x0203f5c8`` writes the pieces in ascending
+order while taking OAM entries from the top down (display +0x4A4 is
+decremented per piece), and ``0x02041164`` uploads entry i to OAM slot i, so a
+later piece gets the lower OAM index and is in front. Atlas: ITCM ``0x01ff804c``
+emits the pieces in ascending order, stepping MTX_TRANS z by 0x100 per piece.
 """
 from __future__ import annotations
 
@@ -284,9 +288,7 @@ def compose(frame: Frame, source: SpriteSource, bank_override: int | None = None
     rect = canvas or frame_rect(frame) or (0, 0, 1, 1)
     l, t, r, b = rect
     img = IndexedImage(max(r - l, 1), max(b - t, 1), l, t)
-    order = list(range(len(frame.pieces)))
-    if source.is_obj:
-        order.reverse()                  # first piece ends on top
+    order = list(range(len(frame.pieces)))     # last piece ends on top (see module notes)
     slots = charstream_slots(frame) if source.mode == MODE_CHARSTREAM else None
     banks = source.dsig.banks
     for k in order:

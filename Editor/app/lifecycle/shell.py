@@ -59,6 +59,10 @@ def build_menu(editor):
     v.add_command(label='Roster Koma editor', accelerator='Ctrl+4', command=lambda: editor.show_workspace('koma'))
     v.add_command(label='Level & mission editor', accelerator='Ctrl+5', command=lambda: editor.show_workspace('level'))
     v.add_command(label='Screen editor', accelerator='Ctrl+6', command=lambda: editor.show_workspace('screen'))
+    def demo_inspector():
+        from app.inspectors.mdf import open_inspector
+        open_inspector(editor)
+    v.add_command(label='MDF demonstration inspector', command=demo_inspector)
     v.add_separator()
     v.add_checkbutton(label='Collision boxes', variable=editor.show_collision, command=editor.redraw_view)
     v.add_checkbutton(label='Spawned effects (GenerateID)', variable=editor.show_spawns, command=editor.redraw_view)

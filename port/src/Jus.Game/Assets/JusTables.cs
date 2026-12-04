@@ -14,10 +14,17 @@ public sealed class JusTables
     public required int[] SeriesSort { get; init; }
     public required (string Name, int Music, int Seq)[] Stages { get; init; }
     public required string[] DeckFolders { get; init; }
+    /// <summary>CharaData name/base tables: battle 0x020924B0 (74), help 0x02092700 (193); null in older data.</summary>
+    public (string Name, uint Base)[]? BattleCharaNames { get; init; }
+    public (string Name, uint Base)[]? HelpCharaNames { get; init; }
     public required int[][] JArenaJobs { get; init; }
     public required string DefaultDeckName { get; init; }
     public required string CommonInfoRandom { get; init; }
     public required string OptionClose { get; init; }
+    public (int[] Left, int[] Right)? CommuTopInfo { get; init; }
+    public (byte[] Background, byte[] Window)? CommonInfoTitles { get; init; }
+    // ov12 0x021D0118/0x021D0120 (words), 0x021D0128 (halfwords).
+    public int[]? CommonWindowTiles { get; init; }
     /// <summary>Battle stage collision tables (ov06 0x02171528…, corner order 0x021714E8, masks 0x02171524,
     /// default body box 0x02092E50); null in data extracted before they were added.</summary>
     public BattleCollisionTables? BattleCollision { get; init; }
@@ -25,6 +32,21 @@ public sealed class JusTables
     /// <summary>Battle hit/attack tables: raw byte ranges by start address (see JusTablesExport "battleHit");
     /// empty in older data.</summary>
     public IReadOnlyDictionary<uint, byte[]> BattleHitRanges { get; init; } = new Dictionary<uint, byte[]>();
+
+    /// <summary>ov05 KomaList tables as raw byte ranges by start address (see JusTablesExport "ov05"); kept apart
+    /// from the other ranges because overlay addresses overlap between overlays. Empty in older data.</summary>
+    public IReadOnlyDictionary<uint, byte[]> Ov05Ranges { get; init; } = new Dictionary<uint, byte[]>();
+    /// <summary>ov05 0x0216F504: the 9 KomaList name pad strings (Shift-JIS bytes); null in older data.</summary>
+    public byte[][]? Ov05PadStrings { get; init; }
+
+    /// <summary>Bytes [address, address + n) of an exported ov05 range, or null when not exported.</summary>
+    public byte[]? ReadOv05(uint address, int n)
+    {
+        foreach (var (start, bytes) in Ov05Ranges)
+            if (address >= start && address + (uint)n <= start + (uint)bytes.Length)
+                return bytes.AsSpan((int)(address - start), n).ToArray();
+        return null;
+    }
 
     /// <summary>Bytes [address, address + n) from an exported range that contains them (for readers written as
     /// <c>Func&lt;uint, int, byte[]&gt;</c>, e.g. BattleHitTables.FromArm9).</summary>
@@ -55,6 +77,8 @@ public sealed class JusTables
         using var doc = JsonDocument.Parse(json);
         var r = doc.RootElement;
         string[] Strings(string n) => [.. r.GetProperty(n).EnumerateArray().Select(e => e.GetString() ?? "")];
+        static (string, uint)[] Names(JsonElement a) => [.. a.EnumerateArray().Select(e =>
+            (e.GetProperty("name").GetString() ?? "", e.GetProperty("base").GetUInt32()))];
         return new JusTables
         {
             SeriesCodes = Strings("seriesCodes"),
@@ -62,10 +86,23 @@ public sealed class JusTables
             Stages = [.. r.GetProperty("stages").EnumerateArray().Select(e =>
                 (e.GetProperty("name").GetString() ?? "", e.GetProperty("music").GetInt32(), e.GetProperty("seq").GetInt32()))],
             DeckFolders = Strings("deckFolders"),
+            BattleCharaNames = r.TryGetProperty("charaNames", out var cn) ? Names(cn.GetProperty("battle")) : null,
+            HelpCharaNames = r.TryGetProperty("charaNames", out var cn2) ? Names(cn2.GetProperty("help")) : null,
             JArenaJobs = [.. r.GetProperty("jarenaJobs").EnumerateArray().Select(a => a.EnumerateArray().Select(e => e.GetInt32()).ToArray())],
             DefaultDeckName = r.GetProperty("defaultDeckName").GetString() ?? "",
             CommonInfoRandom = r.GetProperty("strings").GetProperty("commonInfoRandom").GetString() ?? "",
             OptionClose = r.GetProperty("strings").GetProperty("optionClose").GetString() ?? "",
+            CommuTopInfo = r.TryGetProperty("commuTopInfo", out var cti) ? (Ints(cti, "left"), Ints(cti, "right")) : null,
+            CommonWindowTiles = r.TryGetProperty("commonWindowTiles", out var cwt) ? cwt.EnumerateArray().Select(e => e.GetInt32()).ToArray() : null,
+            CommonInfoTitles = r.TryGetProperty("commonInfoTitles", out var cit)
+                ? (Convert.FromHexString(cit.GetProperty("background").GetString() ?? ""),
+                   Convert.FromHexString(cit.GetProperty("window").GetString() ?? "")) : null,
+            Ov05Ranges = r.TryGetProperty("ov05", out var o5)
+                ? o5.GetProperty("ranges").EnumerateObject().ToDictionary(x => Convert.ToUInt32(x.Name, 16), x => Convert.FromHexString(x.Value.GetString() ?? ""))
+                : new Dictionary<uint, byte[]>(),
+            Ov05PadStrings = r.TryGetProperty("ov05", out var o5p)
+                ? [.. o5p.GetProperty("padStrings").EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))]
+                : null,
             BattleHitRanges = r.TryGetProperty("battleHit", out var bh)
                 ? bh.EnumerateObject().ToDictionary(x => Convert.ToUInt32(x.Name, 16), x => Convert.FromHexString(x.Value.GetString() ?? ""))
                 : new Dictionary<uint, byte[]>(),

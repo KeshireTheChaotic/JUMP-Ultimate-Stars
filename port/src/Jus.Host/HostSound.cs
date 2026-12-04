@@ -18,7 +18,7 @@ internal sealed partial class HostSound : ISound, IDisposable, Jus.Game.Engine.I
     private readonly Action<string> _log;
     private readonly Thread? _thread;
     private volatile bool _stop;
-    private int _musicPlayer = -1;
+    private int _musicSequence = -1;
 
     private HostSound(SdatArchive sdat, SoundTables tables, bool output, Action<string> log)
     {
@@ -48,21 +48,26 @@ internal sealed partial class HostSound : ISound, IDisposable, Jus.Game.Engine.I
     }
 
     public void PlayEffect(int id, int arg) => _engine.StartSequenceArchive(id, arg);
+    public void PauseSequences(bool paused) => _engine.PauseSequences(paused);
 
     public void PlayMusic(int id, int arg)
     {
-        if (id >= 0 && id < _sdat.Sequences.Count && _sdat.Sequences[id] is { } info) _musicPlayer = info.Player;
+        if (id >= 0 && id < _sdat.Sequences.Count && _sdat.Sequences[id] is not null) _musicSequence = id;
         _engine.StartSequence(id);
     }
 
     /// <summary>Fade over <paramref name="frames"/> display frames (≈3.2 sound frames each); 0 = stop now.</summary>
+    public void PlayAuxiliarySequence(int id) => _engine.StartSequence(id);
+
     public void FadeOutMusic(int frames)
     {
-        if (_musicPlayer >= 0) _engine.Stop(_musicPlayer, frames * 192 / 60);
+        if (_musicSequence >= 0) _engine.StopSequence(_musicSequence, frames * 192 / 60);
+        _musicSequence = -1;
     }
 
     public void StopAll()
     {
+        _musicSequence = -1;
         _engine.Stop();
         _engine.StopStream();
     }

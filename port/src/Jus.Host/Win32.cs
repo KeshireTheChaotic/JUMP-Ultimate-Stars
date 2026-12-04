@@ -101,6 +101,9 @@ internal static partial class Win32
     public static partial bool GetClientRect(nint hwnd, out RECT rect);
 
     [LibraryImport("user32.dll")]
+    public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool AdjustWindowRect(ref RECT rect, uint style, [MarshalAs(UnmanagedType.Bool)] bool menu);
 

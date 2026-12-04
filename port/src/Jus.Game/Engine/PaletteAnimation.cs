@@ -21,13 +21,14 @@ public sealed class PaletteAnimation
     public ushort P18;                       // +0x18 (steps for kind 3, colour for kind 5, phase for kind 2)
     public sbyte Dir19 = 1;                  // +0x19
     public byte P1A;                         // +0x1A (steps for kind 5)
+    public byte P1B; // kind 6: repeat limit
     public sbyte Dir1B = 1;                  // +0x1B
     public byte Flags1C;                     // +0x1C (kind 5: bit0 animate first end, bit1 last end)
 
     /// <summary>CommonPaletteAnime_Create(palette, start, count, kind, rate).</summary>
     public PaletteAnimation(DsigImage target, int start, int count, int kind)
     {
-        if (kind is not (0 or 1 or 2 or 3 or 5)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
+        if (kind is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 9)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
         _target = target;
         Start = start;
         Count = count;
@@ -74,13 +75,60 @@ public sealed class PaletteAnimation
                 else Dir19 = -1;
                 Counter = (byte)(Counter + Dir19);
                 break;
+            case 4:                                                                          // FUN_0206B304
+                if ((byte)P16 >= Count) return;
+                RotateRight(pal);
+                break;
             case 5:                                                                          // 0x0206B500
                 Gradient(pal);
                 if (Counter < P1A) { if (Counter == 0) Dir1B = 1; }
                 else Dir1B = -1;
                 Counter = (byte)(Counter + Dir1B);
                 break;
+            case 6: // FUN_0206B694: finite triangular colour interpolation.
+                if (Stopped) return;
+                for (int i=0;i<Count;i++) pal[i]=Lerp(_saved[i],P16,Counter,(byte)P18);
+                if(Counter<(byte)P18)
+                {
+                    if(Counter==0)
+                    {
+                        if(Dir19==-1 && ++P1A>=P1B)Stopped=true;
+                        Dir19=1;
+                    }
+                }
+                else Dir19=-1;
+                Counter=(byte)(Counter+Dir19);
+                break;
+            case 9:                                                                          // 0x0206B7CC
+                if (Stopped) return;
+                for (int i = 0; i < Count; i++) pal[i] = Lerp(_saved[i], P16, Counter, (byte)P18);   // FUN_0206B848
+                if (Counter == 0) Stopped = true;                                            // FUN_020282F4: task stops
+                else Counter = (byte)(Counter + Dir19);
+                break;
         }
+        _target.Refresh();
+    }
+
+    /// <summary>Kind 9: the task stopped itself (counter reached 0).</summary>
+    public bool Stopped { get; private set; }
+
+    /// <summary>FUN_0206AF1C: writes the saved colours back (FUN_02029C68), clears the counter +0x11 and runs the
+    /// kind's init function again (table 0x0209DE4C: kinds 0–3 set +0x19 = 1, kind 5 sets +0x1B = 1).</summary>
+    public void Reset()
+    {
+        Restore();
+        Counter = 0;
+        if (Kind <= 3) Dir19 = 1;
+        else if (Kind == 5) Dir1B = 1;
+        else if (Kind == 6) { Dir19=1;P1A=0;Stopped=false; }
+        else throw new NotSupportedException($"FUN_0206AF1C: the init function of kind {Kind} is not translated");
+    }
+
+    /// <summary>FUN_0206AE98 (destroy): writes the colours saved at creation back into the palette
+    /// (FUN_02029C68).</summary>
+    public void Restore()
+    {
+        _saved.CopyTo(_target.Palette555.AsSpan(Start, Count));
         _target.Refresh();
     }
 

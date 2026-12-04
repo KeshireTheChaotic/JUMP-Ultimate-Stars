@@ -54,7 +54,11 @@ public sealed class BattleFighterCombat
     public byte SpecialCount;                   // +0xD3
     public byte Hits0D7;                        // +0xD7: hits taken in a row while in damage
     public byte AirActions, AirCount;           // +0xD9 / +0xDA (BattleCharacter.AirActions / AirCount)
-    public bool GroundCancel, AirCancel;        // +0xF3 / +0xF4: cancel windows (note commands 1 / 0x15)
+    /// <summary>+0xF3 / +0xF4: the cancel-window bytes (note commands 1 / 0x15 write 1, 0x02159EF8 reads ≠ 0). They are also
+    /// the shot counters of attacks 15 / 16 (chara +0xE4 + attack, FUN_02158470), so they can count above 1.</summary>
+    public sbyte F3, F4;
+    public bool GroundCancel { get => F3 != 0; set => F3 = (sbyte)(value ? 1 : 0); }
+    public bool AirCancel { get => F4 != 0; set => F4 = (sbyte)(value ? 1 : 0); }
     public bool Enabled = true;                 // +0xF5: the player can act (FUN_0214DA44)
     public bool WalkAllowed, WalkNeedsInput;    // +0xF6 / +0xF7
     public ushort Reaction;                     // +0x100: reaction kind (from collision +0x16C)
@@ -75,6 +79,9 @@ public sealed class BattleFighterCombat
     public bool Pierce11F;                      // +0x11F
     public int HelpUses1CC, HelpUses1D0;        // +0x1CC / +0x1D0
     public byte Phase1E9;                       // +0x1E9
+    public BattleCharaInfo? Info;               // +0x1A4: the statistics (local player only; BattleCharacter.Info)
+    public BattleAbilityObject? Ability;        // +0x130: the type-1 ability object (gauge gains; BattleCharacter.Ability)
+    public ushort Rate0BE;                      // +0xBE: attack-rate bonus of a help attack (0x02159EF8; 0 on exit 0x0215A6AC)
     /// <summary>+0xFC: the damage sub-handler (returns true when the reaction is over).</summary>
     public Func<BattleFighterCombat, bool>? Reactor;
 
@@ -88,6 +95,11 @@ public interface IBattleFighterHooks
     void RequestState(BattleFighterCombat c, byte id, BattleFighterState state);
     /// <summary>Chara +0x14 = 0: the current state runs its first frame again.</summary>
     void RestartState(BattleFighterCombat c);
+    /// <summary>FUN_021585B8(chara): the note track's shot slots get the end request (FUN_0215857C).</summary>
+    void ClearShotSlots(BattleFighterCombat c) { }
+    /// <summary>FUN_0206C650(**(chara +0x1A0)) = the current koma's SP01 node (the chara-data block's +0 = CharaData +8,
+    /// FUN_0215F578): every live effect linked to its GN01…GN09 nodes is destroyed (<see cref="BattleGenerators.RemoveAll"/>).</summary>
+    void ResetGenerators(BattleFighterCombat c) { }
     /// <summary>True on the first run of the current state (FUN_0215D4E0 / FUN_0215B158).</summary>
     bool FirstFrame(BattleFighterCombat c);
     /// <summary>FUN_02157450(chara, motion).</summary>
@@ -96,6 +108,8 @@ public interface IBattleFighterHooks
     bool MotionEnded(BattleFighterCombat c);
     /// <summary>FUN_0215BC10: the character's motion is still playing.</summary>
     bool MotionPlaying(BattleFighterCombat c);
+    /// <summary>The note track's +0xA1 (chara +0x1A8 → +0x18 → +0xA1, <see cref="BattleNoteBranch.InputFlags"/>).</summary>
+    byte NoteInputFlags(BattleFighterCombat c) => 0;
     /// <summary>FUN_0215DEC8: not grounded → fall state (returns true when it switched).</summary>
     bool TryFall(BattleFighterCombat c);
     /// <summary>FUN_0215D2E4: back to stand.</summary>
@@ -122,10 +136,16 @@ public interface IBattleFighterHooks
     bool DeckDamage(BattleFighterCombat c, int damage);
     /// <summary>FUN_020781E4(deck, delta): the koma gauge (+0x5C8, 0x6400 per level).</summary>
     void DeckGauge(BattleFighterCombat c, int delta);
+    /// <summary>FUN_020783CC(deck, delta) → FUN_02078488(deck +0x56C, delta): the current koma's HP +0x18 + delta, clamped
+    /// to 0..+0x16.</summary>
+    void DeckHeal(BattleFighterCombat c, int delta) { }
     /// <summary>FUN_0207342C(arc, n).</summary>
     void PlaySe(int arc, int n);
     /// <summary>FUN_0215F6E4(chara, id, 1): a character effect.</summary>
     void Effect(BattleFighterCombat c, uint id);
+    /// <summary>FUN_0215F6E4(chara, id, flag): 1 = attached to the character node (the attack effects of 0x02159EF8),
+    /// 0 = at its position (the landing 0x230001 of 0x0215B910 / 0x0215BAB8). Defaults to the two-argument form.</summary>
+    void Effect(BattleFighterCombat c, uint id, bool attached) => Effect(c, id);
 }
 
 /// <summary>The states the attack/damage code requests (id, ov06 state function / exit).</summary>
@@ -154,8 +174,10 @@ public enum BattleFighterState
 /// (FUN_0215A720 ground, FUN_0215A8C0 air, FUN_0215A8F8 dash), FUN_0215A824 (forward), state 0x02159EF8 and its
 /// exit 0x0215A6AC.
 ///
-/// Not translated (HUD/statistics only): the result-statistics counters (chara +0x1A4), the chara-info calls
-/// FUN_0215FC78/FCB8/FCE4/FD48/FD58 and FUN_0206C650 (node reset), FUN_02158668 (+0xE2 gauge to the others),
+/// The statistics counters (chara +0x1A4, <see cref="BattleCharaInfo"/>): row +9 / 0xB on start, row +0xA and 0x16 / 0x17
+/// on a hit. The ability-object calls FUN_0215FC78 (events 4, 6, 10, 14, 15) / FCB8 / FCE4 / FD48 / FD58 go to
+/// <see cref="BattleFighterCombat.Ability"/>. The inline +0x1A4 fields below +0x6E are counted too
+/// (<see cref="BattleCharaInfo"/>). Not translated: FUN_0206C650 (node reset), FUN_02158668 (+0xE2 gauge to the others),
 /// the jump-input hook +0x1D4 = 0x0215DA84 (FUN_0215DA64), the deck flags at +0x56C → +0x3C (bits 0x10 / 0x20) and
 /// FUN_02078A70 / FUN_021585B8 / FUN_021586C4 on exit.
 /// </summary>
@@ -259,8 +281,10 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
         if (hooks.MotionEnded(c))
         {
             if (!hooks.TryFall(c)) hooks.Stand(c);
+            c.Info?.AttackEnded(c.Combo);                               // 0x0215A174…0x0215A1B4: +0x42 += 1, +0x40 += chara +0xC9
             return;
         }
+        c.Info?.NoteInput(hooks.NoteInputFlags(c));                     // 0x0215A1B8…0x0215A274: +0xA1 bits 1/2/4/8 → +0x4E/+0x4C/+0x4A/+0x48
         var col = c.Col;
         if ((col.Flags40 & 0x2000) != 0)                                // hit back: the collision's knockback as acceleration
         {
@@ -269,7 +293,25 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
             c.Move.Ay += col.KnockY;
         }
         else if (c.Walk != 0 && (!c.WalkNeedsInput || (c.Input & 0xC) != 0)) hooks.Walk(c);
-        // +0x140 / +0x144 gains → FUN_020783CC / FUN_020781E4 on the deck, and the hit HUD: not translated
+        // 0x0215A300…0x0215A334: what this attack took from its victims (data flags 0x8000 / 0x10000, FUN_02080F14):
+        // collision +0x140 heals the current koma (FUN_020783CC), +0x144 fills the gauge (FUN_020781E4)
+        if (col.Gained140 != 0) hooks.DeckHeal(c, col.Gained140);
+        if (col.Gained144 != 0) hooks.DeckGauge(c, col.Gained144);
+        if ((col.Flags40 & 0x100000) != 0)                              // 0x0215A344: this attack was blocked (FUN_02081B20)
+        {
+            c.Ability?.PayBlocked();                                    // FUN_0215FD58
+            if ((col.Flags40 & 0x200000) != 0) c.Ability?.Fire(0xE);    // FUN_0215A694 → FUN_0215FC78(+0x130, 0xE)
+        }
+        if (((col.Dealt158 | col.OwnerDealt160) & 0xF) != 0)            // 0x0215A370: this attack hit something
+        {
+            sbyte hit = table[c.Row].HitCounter;                        // 0x021712C2 + row·0xC
+            if (hit != -1) c.Info?.Count(hit);                          // FUN_0215A660(+0x1A4, row +0xA)
+            c.Ability?.PayHit();                                        // FUN_0215FD48
+            bool strong = (col.Flags40 & 0x200000) != 0;                // FUN_0215A694
+            if (strong) c.Ability?.Fire(0xE);                           // FUN_0215FC78(+0x130, 0xE)
+            c.Info?.Count(strong ? 0x16 : 0x17);                        // FUN_0215A660(+0x1A4, 0x16 / 0x17)
+        }
+        if ((col.Flags44 & 8) != 0) c.Info?.Inc16(0x66);                // collision +0x44 bit 8 (guard broken) → info +0x66
         int next = 0;
         bool window;
         bool grounded = (col.Flags78 & 2) != 0;                         // FUN_0215A708
@@ -315,7 +357,11 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
                     break;
                 case 0xD:
                 case 0xE:
-                    if (grounded && hooks.DeckCanUseHelp(c)) chosen = Chain(c);
+                    if (grounded && hooks.DeckCanUseHelp(c))
+                    {
+                        c.Info?.Inc16(0x44);                            // 0x0215A50C: info +0x44
+                        chosen = Chain(c);
+                    }
                     break;
                 default:
                     chosen = Chain(c);
@@ -341,6 +387,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
     private void Enter(BattleFighterCombat c)
     {
         int i = c.Attack;
+        hooks.ResetGenerators(c);                                       // FUN_0206C650(**(chara +0x1A0)) (0x02159EF8)
         c.Col.Flags78 &= ~0x4000000u;                                   // FUN_02159EDC(obj, 0)
         if (i < 0xD)
         {
@@ -350,25 +397,36 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
                 c.AirActions++;
                 c.AirCount++;
             }
+            c.Info?.AttackStarted(i);                                   // 0x02159F88: +0x1A4 +2·row += 1 (row < 0xF, not at −1)
         }
         else
         {
             i += (hooks.HelpType(c) - 3) * 2;
             hooks.SetMotion(c, table[i].Motion);
-            hooks.Effect(c, 0x220009);
+            hooks.Effect(c, 0x220009, true);
             hooks.PlaySe(0x7A, 0x32);
+            c.Ability?.Fire(0xF);                                       // FUN_0215FC78(+0x130, 0xF) (0x0215A00C)
+            if (c.SpecialCount >= 4) c.Rate0BE = 0x80;                  // 0x0215A010: +0xD3 ≥ 4 → +0xBE = 0x80
+            else if (c.SpecialCount >= 3) c.Rate0BE = 0x33;             //            ≥ 3 → 0x33
         }
         c.AirCancel = c.GroundCancel = false;
         c.Buffered = 0;
+        c.Ability?.Fire(6);                                             // 0x0215A048: FUN_0215FC78(+0x130, 6)
+        c.Ability?.Fire(10);                                            //             FUN_0215FC78(+0x130, 10)
+        if (c.SpecialFlag) c.Ability?.Fire(4);                          //             +0xD2 → FUN_0215FC78(+0x130, 4)
+        c.Ability?.ArmAttack();                                         // FUN_0215FCB8
+        c.Ability?.ArmExtra(0xE);                                       // FUN_0215FCE4(+0x130, 0xE)
         c.Row = (byte)i;
         if (c.SpecialFlag)
         {
             c.SpecialFlag = false;
-            hooks.Effect(c, 0x22000A);
+            hooks.Effect(c, 0x22000A, true);
             hooks.PlaySe(0x7A, i < 0xD ? c.SpecialCount + 0x2D : 0x31);
+            c.Info?.Count(0xB);                                         // FUN_0215A660(+0x1A4, 0xB) (0x0215A0D8)
         }
-        if (i == 7) hooks.Effect(c, 0x22000B);
-        else if (i == 8) hooks.Effect(c, 0x22000F);
+        else if (table[i].StartCounter != -1) c.Info?.Count(table[i].StartCounter);   // FUN_0215A660(+0x1A4, row +9) (0x0215A0F8)
+        if (i == 7) hooks.Effect(c, 0x22000B, true);
+        else if (i == 8) hooks.Effect(c, 0x22000F, true);
         c.Walk = 0;
         c.WalkAllowed = true;
         c.WalkNeedsInput = false;
@@ -379,6 +437,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
     {
         c.SpecialFlag = false;
         c.SpecialCount = 0;
+        c.Rate0BE = 0;                                                  // +0xBE = 0
         c.Move.Flags &= ~BattleMoveObject.FlagNoGravity;
         c.Col.Flags78 &= ~0x4000000u;
     }

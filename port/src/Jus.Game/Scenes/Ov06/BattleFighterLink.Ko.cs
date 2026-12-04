@@ -21,9 +21,18 @@ public interface IBattleKoWorld
     void CameraNext();
     /// <summary>Chara +0x1EB: the player is driven by this console's pad.</summary>
     bool Local(int player);
+    /// <summary>FUN_0214E26C: cancel the hit-stop counter (battle work +0x168).</summary>
+    void CancelHitStop();
     /// <summary>FUN_02157328: the character becomes the koma's (sprite, motions, notes, params), keeping its
     /// position, facing and motion number (≤ 0x17).</summary>
     void SwapCharacter(int player, BattleDeckKoma koma);
+    /// <summary>FUN_0215CA44 after the KO popup: r = FUN_02031070() % 3, then FUN_0215D258(chara, 0x1C, i) for i = r + 4 … 1
+    /// (the items, BattleScene.Items.cs).</summary>
+    void WaitDrops(int player) { }
+    /// <summary>FUN_0215F744(chara, kind) when battle work +0xC8 and +0xCB are set (the KO pop-ups, BattleKoPopup.cs).</summary>
+    void KoPopup(int player, int kind) { }
+    /// <summary>FUN_0206C650(**(chara +0x1A0)): the player's current koma's GN effects are destroyed.</summary>
+    void ResetGenerators(int player) { }
 }
 
 /// <summary>
@@ -42,10 +51,9 @@ public interface IBattleKoWorld
 /// <item>0x1B "out" 0x0215CD2C → 0x0215CD84: every koma down, the camera button cycles the followed player.</item>
 /// </list>
 /// The counter +0x1E8 and the flag +0x1E7 are kept here (the movement states use their own copy of +0x1E8; the
-/// KO states always set it on entry). Not translated: effects (0x21000F, 0x210010, 0x230017 + SE 0x7A/0x55 for
-/// the ability bits), the drop effects FUN_0215D258, the KO popups FUN_0215F744, the result statistics
-/// (FUN_0215AED0), the camera-player bit DAT_02172968 +0x2E, FUN_02161888 (respawn marker), FUN_0206C650 (node
-/// motion reset), FUN_0207D418 (grab release), FUN_02087724 (communication).
+/// KO states always set it on entry). Effects (BattleFighterLink.Effects.cs): 0x21000F (FUN_02159B8C), 0x210010 (pit), 0x230017 + SE 0x7A/0x55 for
+/// the ability bits. The KO pop-ups FUN_0215F744 go through <see cref="IBattleKoWorld.KoPopup"/> (BattleKoPopup.cs). Not translated: the drop effects FUN_0215D258, the camera-player bit DAT_02172968 +0x2E, FUN_02161888 (respawn marker),
+/// FUN_02087724 (communication). FUN_0206C650 (the GN effects reset) is called through <see cref="IBattleKoWorld.ResetGenerators"/>.
 /// </summary>
 public sealed partial class BattleFighterLink
 {
@@ -79,7 +87,12 @@ public sealed partial class BattleFighterLink
     private bool InPit => (Combat.Col.Flags78 & BattleStageCollision.InPit) != 0;         // FUN_0215AEA0
 
     /// <summary>FUN_0215C690 / FUN_0215C360 before the request: invincibility off, attacks pass through.</summary>
-    private void EnterKo() => _f.Col3C |= NoHurt;
+    private void EnterKo()
+    {
+        _f.Col3C |= NoHurt;                                                      // FUN_0207CE7C(obj, 0x10000000)
+        ClearStatusSlot(1);                                                      // FUN_0215911C(chara, 1)
+        ClearStatusSlot(0);                                                      // FUN_0215911C(chara, 0)
+    }
 
     /// <summary>FUN_0215B520: +0x110 clamped to 0x18..0xB4.</summary>
     private void SetDownTimer(int v) => Combat.DownTimer = (short)Math.Clamp(v, 0x18, 0xB4);
@@ -89,29 +102,64 @@ public sealed partial class BattleFighterLink
     {
         if (Chara.Slot.FirstFrame())
         {
+            ResetGenerators();                                                    // FUN_0206C650(**(chara +0x1A0)) (0x0215C704)
             bool fx = false;
             if ((Chara.AbilityBits & 0x80) != 0 && (_deck?.RaiseMaxHp(0x400) ?? false)) fx = true;
             if ((Chara.AbilityBits & 0x8000) != 0 && (_deck?.AddLevels(1) ?? false)) fx = true;
-            if (fx) _se(0x7A, 0x55);                                              // + effect 0x230017
+            if (fx)
+            {
+                SpawnEffect(0x230017, true);                                      // FUN_0215F6E4(chara, 0x230017, 1)
+                _se(0x7A, 0x55);
+            }
             _ko1E8 = 0;
             Chara.Counter102 = 0;                                                 // FUN_0215EF48
             _deck?.MarkCurrentDown(World?.NoRecover ?? false);
+            KoStatistics();
             World?.Ko(Player, fell: false);                                       // FUN_0215CE28(chara, 0)
+            PlayCharaWidget(0x21000F);                                            // FUN_02159B8C(chara, 0x21000F)
             if (CheckOut()) return;
         }
         if (DownCounter()) Chara.Request(0x18, _koWait!, null, 0x10);
+    }
+
+    /// <summary>Set by the scene: chara 0's (battle work +0xDC) statistics, which FUN_0215CE28 credits.</summary>
+    public Func<BattleCharaInfo?>? Player0Info { get; set; }
+
+    /// <summary>The statistics part of FUN_0215CE28 (this character is the victim): when player 0 is an attacker
+    /// (+0x106 bit 0 its character, bit 4 its support koma, or +0x108 bit 0 status damage), chara 0's +0x1A4 counts 0xD when the victim's collision +0x154 has 0x40 or 0x80
+    /// (FUN_0215AF04 / FUN_0215AF1C), 0xE when +0x40 has 0x400000 (FUN_0215AEB8), 0xF when +0x150 &amp; 0xF0 and the hit
+    /// was by support or status, 0x10 when +0x154 has 0x100 (0x0215CFE8 / 0x0215D024 / 0x0215D050 / 0x0215D078). It
+    /// reads +0x106 before FUN_0215CE28 clears it (<see cref="IBattleKoWorld.Ko"/>).</summary>
+    private void KoStatistics()
+    {
+        if (Player0Info?.Invoke() is not { } info) return;                       // FUN_0215AED0: nothing without one
+        int b106 = (ushort)Chara.Value106;
+        bool direct = (b106 & 1) != 0, support = (b106 & 0x10) != 0, status = (Chara.Value108 & 1) != 0;
+        if (!direct && !status && !support) return;
+        var col = Combat.Col;
+        if ((col.Received154 & 0x40) != 0 || (col.Received154 & 0x80) != 0) info.Count(0xD);
+        if ((col.Flags40 & 0x400000) != 0) info.Count(0xE);
+        if ((col.Received150 & 0xF0) != 0 && (status || support)) info.Count(0xF);
+        if ((col.Received154 & 0x100) != 0) info.Count(0x10);
     }
 
     /// <summary>FUN_0215CCD4: no koma left and the rules take the player out → FUN_0215CD2C.</summary>
     private bool CheckOut()
     {
         if (_deck is null || _deck.NextBattleKoma(false, false) || World?.Eliminate(Player) != true) return false;
-        _deck.MarkAllDown();                                                      // FUN_0207858C
+        TakeOut();
+        return true;
+    }
+
+    /// <summary>FUN_0215CD2C: every koma down (FUN_0207858C), FUN_0207CE7C(col, 0x20000000), motion 0xF, state 0x1B
+    /// (0x0215CD84, flags 0x10). Callers: FUN_0215CCD4 and the sudden-death start FUN_02156FB4.</summary>
+    private void TakeOut()
+    {
+        _deck?.MarkAllDown();                                                     // FUN_0207858C
         _f.Col3C |= NoBody;
         Chara.SetMotion(0xF);
         Chara.Request(0x1B, _out!, null, 0x10);
         if (!KnockedOut) { KnockedOut = true; Ko?.Invoke(this); }
-        return true;
     }
 
     /// <summary>FUN_0215C824, the down / respawn counter on +0x1E8: 0 lie down (motion 0xC; airborne: motion 0x10
@@ -168,6 +216,7 @@ public sealed partial class BattleFighterLink
         {
             Chara.LandStep = 0;                                                   // +0x1E6
             Chara.LandingFrames = 0;                                              // +0xDB
+            Chara.Info?.Count(7);                                                 // FUN_0215AED0(+0x1A4, 7)
             SetDownTimer(0);
             _ko1E8 = 0x55;
             _ko1E7 = true;
@@ -181,6 +230,8 @@ public sealed partial class BattleFighterLink
         if (!_ko1E7) return;
         bool none = !_deck.NextBattleKoma(false, true);
         _ko1E7 = false;
+        World?.KoPopup(Player, none ? 6 : 2);                                     // FUN_0215F744(chara, 2 / 6)
+        World?.WaitDrops(Player);                                                // FUN_0215D258(chara, 0x1C, i) × (rand % 3 + 4)
         SetDownTimer(0x3C);
         if (World?.SuddenDeath != true)
         {
@@ -206,13 +257,17 @@ public sealed partial class BattleFighterLink
         if (Chara.Slot.FirstFrame())
         {
             Chara.SetMotion(10);
+            Chara.Info?.Count(6);                                                 // FUN_0215AED0(+0x1A4, 6)
             Chara.Counter102 = 0;
             if (_deck?.Current is { } k) k.Hp = 0;
             _deck?.MarkCurrentDown(World?.NoRecover ?? false);
-            World?.Ko(Player, fell: true);                                        // FUN_0215CE28(chara, 1)
+            KoStatistics();
+            World?.Ko(Player, fell: true);                                      // FUN_0215CE28(chara, 1)
+            SpawnEffect(0x210010, false);                                         // FUN_0215F6E4(chara, 0x210010, 0)
             if (CheckOut()) return;
             _ko1E8 = 0;
         }
+        ReleaseGrabJoints();                                                      // FUN_0207D418 (BattleFighterLink.Joints.cs)
         if (_ko1E8++ > 0x20)
         {
             World?.Respawn(Player);
@@ -230,6 +285,7 @@ public sealed partial class BattleFighterLink
             World?.Respawn(Player);
             _f.Col3C &= ~NoHurt;
         }
+        ReleaseGrabJoints();                                                      // FUN_0207D418
         if (!Chara.CheckFall()) Chara.Land();
     }
 

@@ -62,12 +62,13 @@ public sealed class BattleHitStop
 /// The motion command notes (note type 3, subtype 0, handler 0x021568E8): the chara's note callback FUN_02157A44
 /// (set by Battle_CharaCreate) gets (command = s16 +2, a4 = s16 +4, a5 = s16 +6, a6 = +8, a7 = +0xA, a8 = +0xC).
 /// Translated here: command 1 (+0xF3 ground cancel window), 7 (+0xCE invincibility frames = a4), 8 (hit-stop:
-/// FUN_0214E22C(a4, chara +0x1E0 player)) and 0x15 (+0xF4 air cancel window). The other commands (effects, help,
+/// FUN_0214E22C(a4, chara +0x1E0 player)), 0x15 (+0xF4 air cancel window), 0x17 (heal the current koma by a4,
+/// FUN_020783CC) and 0x18 (add a4 to the special gauge, FUN_020781E4). The other commands (effects, help,
 /// statuses, deck, CPU) are not.
 /// </summary>
 public static class BattleNoteCommands
 {
-    public const int GroundCancel = 1, Invincible = 7, HitStop = 8, AirCancel = 0x15;
+    public const int GroundCancel = 1, Invincible = 7, HitStop = 8, AirCancel = 0x15, Heal = 0x17, Gauge = 0x18;
 
     /// <summary>A type-3 subtype-0 note: its command and first argument.</summary>
     public static bool TryRead(BattleNote n, out int command, out int arg)
@@ -80,7 +81,7 @@ public static class BattleNoteCommands
     }
 
     /// <summary>FUN_02157A44 for the translated commands; returns true when the note was one of them.</summary>
-    public static bool Run(BattleNote n, BattleFighterCombat c, int player, BattleFlow? flow)
+    public static bool Run(BattleNote n, BattleFighterCombat c, int player, BattleFlow? flow, IBattleFighterHooks? deck = null)
     {
         if (!TryRead(n, out int cmd, out int arg)) return false;
         switch (cmd)
@@ -89,6 +90,8 @@ public static class BattleNoteCommands
             case Invincible: c.Invincible = (short)arg; return true;
             case HitStop: flow?.StartHitStop(arg, player); return true;
             case AirCancel: c.AirCancel = true; return true;
+            case Heal: deck?.DeckHeal(c, arg); return true;                       // 0x17: FUN_020783CC(deck, a4)
+            case Gauge: deck?.DeckGauge(c, arg); return true;                     // 0x18: FUN_020781E4(deck, a4)
             default: return false;
         }
     }

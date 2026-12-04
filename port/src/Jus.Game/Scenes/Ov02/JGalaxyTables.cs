@@ -19,6 +19,13 @@ public sealed class JGalaxyTables
     public required byte[] StageInfoMusic { get; init; }
     public required sbyte[] StageLinks { get; init; }
     public required (string Bg2, string? Bg3)[] Backgrounds { get; init; }
+    /// <summary>ov02 0x0215C3A4: the warp picture's palette file by target galaxy (JGalaxyWarp_Create 0x0215528C).</summary>
+    public string[] WarpPalettes { get; init; } = [];
+    /// <summary>ov02 0x0215AFE8 (19 × u32): stage codes (+0x2D) with a <c>&lt;code&gt;_battle.bin</c> palette animation
+    /// (FUN_0214F264).</summary>
+    public int[] BattlePaletteCodes { get; init; } = [];
+    /// <summary>ov02 0x0215BD9C: FUN_0214E008's file stems for stage codes ≥ 0x2B (index code − 0x2B).</summary>
+    public string[] StageCodesHigh { get; init; } = [];
 
     /// <summary>0x0215B024[count·0x10 + slot·4 + dir], dir 0 left, 1 up, 2 right, 3 down.</summary>
     public int StageLink(int count, int slot, int dir) => StageLinks[count * 0x10 + slot * 4 + dir];
@@ -38,6 +45,15 @@ public sealed class JGalaxyTables
                 var a = e.EnumerateArray().ToArray();
                 return (a[0].GetString() ?? "", a[1].ValueKind == JsonValueKind.Null ? null : a[1].GetString());
             })],
+            WarpPalettes = j.TryGetProperty("warpPalettes", out var w)
+                ? [.. w.EnumerateArray().Select(e => e.GetString() ?? "")]
+                : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy warp palettes: re-run `jus extract`"),
+            BattlePaletteCodes = j.TryGetProperty("battlePaletteCodes", out var c)
+                ? [.. c.EnumerateArray().Select(e => e.GetInt32())]
+                : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy battle palette codes: re-run `jus extract`"),
+            StageCodesHigh = j.TryGetProperty("stageCodesHigh", out var h)
+                ? [.. h.EnumerateArray().Select(e => e.GetString() ?? "")]
+                : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy stage codes: re-run `jus extract`"),
         };
     }
 

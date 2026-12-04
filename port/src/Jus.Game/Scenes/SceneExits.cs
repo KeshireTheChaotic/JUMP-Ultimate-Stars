@@ -214,29 +214,29 @@ public sealed class SceneExits(SceneDirector d)
             case 0:
                 if (code == 0)
                 {
-                    X.BattleBookkeeping(0x020727C8);
-                    if (Stage.Raw[8] != 0 && Stage.S8(0) != -1) X.BattleBookkeeping(0x02071818);
+                    Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
+                    if (Stage.Raw[8] != 0 && Stage.S8(0) != -1) Scenes.Ov06.BattleMission.MarkMissionDataCleared(d.G.Save, Stage.S8(0));   // FUN_02071818
                 }
                 break;
             case 1:
                 if (code == 0)
                 {
-                    X.BattleBookkeeping(0x020727C8);
+                    Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                     if (Stage.Raw[0x4A] != 0)
                     {
-                        if (Stage.Raw[0xA] == 0 && Stage.S8(0x48) != -1) X.BattleBookkeeping(0x02071994);
+                        if (Stage.Raw[0xA] == 0 && Stage.S8(0x48) != -1) Scenes.Ov03.ArenaChallenge.MarkWon(d.G.Save,Stage.S8(0x48));
                         D.AutoSaveArg = 0; D.AutoSavePending = true;
                     }
                 }
                 break;
             case 2:
             case 3:
-                if (code == 0) X.BattleBookkeeping(0x020727C8);
+                if (code == 0) Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                 break;
             case 6:
                 if (X.Fun02087724() != 2 && code == 0)
                 {
-                    X.BattleBookkeeping(0x020727C8);
+                    Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                     if (X.IsWirelessActive())
                     {
                         int i = Battle.I32(8);
@@ -355,7 +355,7 @@ public sealed class SceneExits(SceneDirector d)
     private void StoryChain_0206f81c(int arg)
     {
         Stage.Reset();                                             // FUN_020704a8
-        if (X.Fun020703b8(arg) == 0)
+        if (Scenes.Ov03.ArenaTournamentWork.Status(d.G,arg) == 0)
         {
             D.Unk18 = 1;
             d.RequestScene(true, 4, 0x17, 0x15, 4);
@@ -396,7 +396,7 @@ public sealed class SceneExits(SceneDirector d)
             case 0x14:
             case 0x15:
                 D.AutoSaveArg = 0; D.AutoSavePending = true;
-                StoryChain_0206f81c(0);
+                StoryChain_0206f81c((int)u-0x14);
                 break;
             case 0x16:
                 D.AutoSaveArg = 0; D.AutoSavePending = true;
@@ -451,8 +451,7 @@ public sealed class SceneExits(SceneDirector d)
                 D.SceneId = 0xC;
                 return;
             case 3:
-                X.Fun0207231c(D.Unk11);
-                X.Fun020703c8(D.Unk11, 0);
+                Scenes.Ov03.ArenaTournamentWork.Reset(d.G,D.Unk11);
                 d.GoBackWithAutoSave(26, 0);
                 return;
             case 4:
@@ -493,11 +492,11 @@ public sealed class SceneExits(SceneDirector d)
     // Scene 32.
     private void Exit_0206fc00(int code)
     {
-        switch (X.Fun02166ef8(code))
+        switch (code & 0xFFFF)
         {
             case 0: d.GoNextWithAutoSave(32, 0); break;
             case 1: d.RequestScene(true, 0x21, 0x20, -1, 0); break;
-            case 2: d.RequestScene(true, 0xE, 0x20, -1, X.Fun02166f04(code)); break;
+            case 2: d.RequestScene(true, 0xE, 0x20, -1, (int)((uint)code >> 16)); break;
             case 3: d.RequestScene(true, 8, 0x20, 0x20, 2); break;
         }
         P(32).Arg = code;

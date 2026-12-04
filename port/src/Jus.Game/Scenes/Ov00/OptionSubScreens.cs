@@ -468,120 +468,15 @@ public sealed class SaveDeleteScreen : OptionSubScreen
 /// </summary>
 public sealed class CommonWindowYesNo(JusGame game)
 {
-    private enum Step { Idle, Setup, Layout, Open, Wait, CloseStart, Close, Done }
-
-    private readonly byte[] _records = game.Platform.Assets.Read("bin/commwin.bin");
-    private Step _step = Step.Idle;
-    private int _n, _type, _rows;
-    private bool _locked, _pressed;                     // FUN_021B65BC/CC; +0xA6
-    private readonly bool[] _disabled = new bool[3];
-
-    public int Message { get; private set; }
-    /// <summary>The focused button.</summary>
-    public int Cursor { get; private set; }
-    /// <summary>+0xA0: the pressed button (−1 before an answer).</summary>
-    public int Answer { get; private set; } = -1;
-    /// <summary>FUN_021BAD2C: the window has closed after an answer.</summary>
-    public bool Ended => _step == Step.Done;
-    public bool Yes => Answer == 0;
-    /// <summary>Open and taking input.</summary>
-    public bool Waiting => _step == Step.Wait && !_locked;
-
-    public void Show(int message)
-    {
-        Message = message;
-        _rows = _records[message * 0x24];
-        _type = BitConverter.ToUInt16(_records, message * 0x24 + 2);
-        _step = Step.Setup;
-        _n = 0;
-        _pressed = false;
-        Answer = -1;
-    }
-
-    private int Height => _rows * 16 + 16 + (_type is 1 or 2 ? 0x18 : 0) + (_type is 3 or 4 or 6 or 7 or 8 or 9 ? 8 : 0);
-    private int ButtonY => 0x60 - Height / 2 + (Height >> 3) * 8 - 0x20;
-
-    public void Update(InputState input)
-    {
-        if (Waiting) HandleInput(input);
-        switch (_step)
-        {
-            case Step.Setup:                                            // FUN_021BAD90
-                _locked = true;
-                Cursor = _type == 2 ? 2 : 1;
-                _disabled[0] = _disabled[1] = false;
-                _disabled[2] = _type != 2;                              // FUN_021BBE54
-                _step = Step.Layout;
-                break;
-            case Step.Layout:                                           // 0x021BB6DC
-                _step = Step.Open;
-                break;
-            case Step.Open:                                             // 0x021BB7F4
-                if (++_n >= 8) { _n = 0; _locked = false; _step = Step.Wait; }
-                break;
-            case Step.Wait:                                             // 0x021BBB48
-                if (_pressed) _step = Step.CloseStart;
-                break;
-            case Step.CloseStart:                                       // 0x021BBCCC
-                _step = Step.Close;
-                break;
-            case Step.Close:                                            // 0x021BBD28
-                if (++_n >= 8) { _n = 0; _locked = false; _step = Step.Done; }
-                break;
-        }
-    }
-
-    private void HandleInput(InputState input)
-    {
-        var snd = game.Platform.Sound;
-        if (input.TouchTrigger)
-        {
-            int y0 = ButtonY;
-            for (int i = 0; i < 3; i++)
-            {
-                int x0 = 0x38 + 0x50 * i;
-                if (_disabled[i] || input.TouchX < x0 || input.TouchX > x0 + 0x40 || input.TouchY < y0 || input.TouchY > y0 + 0x18) continue;
-                if (i == Cursor) { Press(); return; }
-                snd.PlayEffect(0x78, 3);                                // FUN_021B7714(0x10000)
-                Focus(i);
-                return;
-            }
-        }
-        uint trg = (uint)input.Trigger;
-        if ((trg & 0x10) != 0) { Press(); return; }
-        int dir = (trg & 0x4) != 0 ? 1 : (trg & 0x8) != 0 ? -1 : 0;
-        if (dir == 0) return;
-        int t = Cursor + dir;
-        while (t is >= 0 and < 3 && _disabled[t]) t += dir;              // FUN_021B74BC skips disabled targets
-        if (t is < 0 or > 2) return;
-        snd.PlayEffect(0x78, 3);                                        // FUN_021B7714 (hook, key 4/8)
-        Focus(t);
-    }
-
-    private void Focus(int i)
-    {
-        Cursor = i;
-        if (!_locked) game.Platform.Sound.PlayEffect(0x78, 3);          // FUN_021BBC5C, flag 1
-    }
-
-    private void Press()
-    {
-        _locked = true;                                                 // +0xB1 = 1: DAT_021D5160 = −1
-        _pressed = true;                                                // +0xA6
-        Answer = Cursor;                                                // +0xA0
-        game.Platform.Sound.PlayEffect(0x78, 0);                        // FUN_021BBC5C, flag 4
-    }
-
-    public void Draw(IScreen screen)
-    {
-        if (_step is Step.Idle or Step.Done) return;
-        var px = screen.Pixels;
-        int top = 0x60 - Height / 2;
-        for (int y = Math.Max(0, top); y < Math.Min(IScreen.Height, top + Height); y++)
-            for (int x = 16; x < 240; x++) px[y * IScreen.Width + x] = 0xFF202838;
-        screen.DrawText(24, top + 8, $"CommonWindow 0x{Message:X2}");
-        for (int i = 0; i < 3; i++)
-            if (!_disabled[i])
-                screen.DrawText(0x38 + 0x50 * i + 8, ButtonY + 8, i == Cursor ? $"[{i}]" : $" {i} ");
-    }
+    private readonly Jus.Game.Scenes.Ov05.Ov05MessageWindow _shared=new(game,
+        CommWinMessages.Load(game.Platform.Assets),AlftFont.Load(game.Platform.Assets,"font/jskfont.aft"));
+    public int Message=>_shared.MessageId;
+    public int Cursor=>_shared.Focus;
+    public int Answer=>_shared.Decided?_shared.Answer:-1;
+    public bool Ended=>_shared.Closed;
+    public bool Yes=>Answer==0;
+    public bool Waiting=>_shared.Waiting;
+    public void Show(int message){_shared.DimBackground=false;_shared.Show(message);}
+    public void Update(InputState input)=>_shared.Update(input);
+    public void Draw(IScreen screen)=>_shared.Draw(screen);
 }

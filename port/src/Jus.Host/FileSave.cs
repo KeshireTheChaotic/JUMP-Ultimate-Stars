@@ -12,8 +12,8 @@ internal sealed class FileSave : ISaveStorage
 
     public FileSave(string path, string? seed)
     {
-        _path = path;
-        if (File.Exists(path)) Load(path);
+        _path = Path.GetFullPath(path);
+        if (File.Exists(_path)) Load(_path);
         else if (seed is not null && File.Exists(seed)) Load(seed);
         else Array.Fill(_data, (byte)0xFF);
     }

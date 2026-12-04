@@ -122,22 +122,37 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
     /// deck FUN_02071F10 (save +0xB04 + index·0x5C); 2 = FUN_02072070 (save +0x2BD4 + index·0x5C); 1 and 3/4/5/7/8 =
     /// FUN_02070A28 (<c>deck/Deck.aar</c>: "deck/" + folder 0x0209E590[source] + "/000.bin" with the index's three
     /// decimal digits written at string offsets 10..12, 0x5C bytes; source 1 first copies the save deck, which this
-    /// overwrites). Not translated: source 6 (copies into 0x020AFFA8, not the battle copy), the 0x4C-byte companion
-    /// records 0x020B0004 + player·0x4C (FUN_02071F08 / FUN_02072050 / FUN_02070B5C).</summary>
+    /// overwrites). Not translated: source 6 (copies into 0x020AFFA8, not the battle copy).
+    /// The 0x4C-byte companion records 0x020B0004 + player·0x4C (<see cref="GameGlobals.PlayerRecords"/>, read from the
+    /// assembly 0x020708E4): source 0 copies 0x4C bytes from save +0xAB8 (FUN_02071F08, no index); 2 from save +0x1CFC +
+    /// index·0x4C (FUN_02072050, which also marks that range dirty, as FUN_02072070 does for the deck at +0x2BD4);
+    /// 1/7/8 FUN_02070B5C (clear 0x40 bytes, then 0x40 bytes of "deck/" + folder + "/p000.bin", digits at offsets
+    /// 11..13); 3/4/5 leave the record alone.</summary>
     public static void FillCopy(JusGame game, int player, int source, int index)
     {
         if (player is < 0 or > 3) return;
         var copies = BattleDeckCopies.Of(game.Globals);
-        var save = game.Globals.Save.Image.Data;
+        var saveWork = game.Globals.Save;
+        var save = saveWork.Image.Data;
+        var rec = game.Globals.PlayerRecords.Of(player);
         byte[]? Save(int o) => o >= 0 && o + Ov06Deck.Size <= save.Length ? save.AsSpan(o, Ov06Deck.Size).ToArray() : null;
         switch (source)
         {
-            case 0: copies[player] = Save(0xB04 + index * Ov06Deck.Size); return;          // 0x020B0DBC − 0x020B02B8
-            case 2: copies[player] = Save(0x2BD4 + index * Ov06Deck.Size); return;         // 0x020B2E8C − 0x020B02B8
+            case 0:
+                copies[player] = Save(0xB04 + index * Ov06Deck.Size);                       // 0x020B0DBC − 0x020B02B8
+                save.AsSpan(0xAB8, PlayerRecordWork.Size).CopyTo(rec);                      // FUN_02071F08 = 0x020B0D70
+                return;
+            case 2:
+                saveWork.Dirty.Add((0x2BD4 + index * Ov06Deck.Size, Ov06Deck.Size));         // FUN_02072070 → FUN_02073114
+                copies[player] = Save(0x2BD4 + index * Ov06Deck.Size);                     // 0x020B2E8C − 0x020B02B8
+                saveWork.Dirty.Add((0x1CFC + index * PlayerRecordWork.Size, PlayerRecordWork.Size)); // FUN_02072050
+                save.AsSpan(0x1CFC + index * PlayerRecordWork.Size, PlayerRecordWork.Size).CopyTo(rec); // 0x020B1FB4
+                return;
             case 6: game.Platform.Log("Battle: deck source 6 (0x020AFFA8) is not translated"); return;
         }
         if (source is < 0 or > 8) return;                                                  // the switch's default: nothing
         if (game.Tables is not { } t) { game.Platform.Log("Battle: JUS tables missing, no deck folder for source " + source); return; }
+        if (source is 1 or 7 or 8) FillPlayerRecord(game, rec, t.DeckFolders[source], index);
         var path = ("deck/" + t.DeckFolders[source] + "/000.bin").ToCharArray();
         path[12] = (char)('0' + index % 10);                                               // FUN_0200D12C remainders, digits from the right
         path[11] = (char)('0' + index / 10 % 10);
@@ -145,6 +160,21 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
         var res = new ResourceManager(game.Platform.Assets);
         res.Mount("deck/Deck.aar");
         try { copies[player] = res.Read(new string(path)).AsSpan(0, Ov06Deck.Size).ToArray(); }
+        catch (FileNotFoundException) { game.Platform.Log($"Battle: {new string(path)} not found"); }
+    }
+
+    /// <summary>FUN_02070B5C(record, source, index) for sources 1/7/8: the first 0x40 bytes are cleared (FUN_020517FC), then
+    /// "deck/" + folder + "/p000.bin" (index digits at string offsets 11..13) is copied over them (0x40 bytes).</summary>
+    private static void FillPlayerRecord(JusGame game, Span<byte> rec, string folder, int index)
+    {
+        rec[..0x40].Clear();
+        var path = ("deck/" + folder + "/p000.bin").ToCharArray();
+        path[13] = (char)('0' + index % 10);
+        path[12] = (char)('0' + index / 10 % 10);
+        path[11] = (char)('0' + index / 100 % 10);
+        var res = new ResourceManager(game.Platform.Assets);
+        res.Mount("deck/Deck.aar");
+        try { res.Read(new string(path)).AsSpan(0, 0x40).CopyTo(rec); }
         catch (FileNotFoundException) { game.Platform.Log($"Battle: {new string(path)} not found"); }
     }
 }

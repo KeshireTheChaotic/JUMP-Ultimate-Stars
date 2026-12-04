@@ -16,10 +16,12 @@ public readonly record struct DstxBlock(int FirstTile, int Width, int Height);
 /// by 6-byte parts {u16 tile, s8 x, s8 y, u8 size code, u8 palette}. Bit 0x80 (type 0x83) = the texture
 /// is referenced through a pointer instead of embedded (not ported).</para>
 /// <para>Types 4–6 (texture blocks; 4 = the koma card images): +0xA one {u16 first tile, u8 width,
-/// u8 height} per cell, in tiles (FUN_02044DFC → jus_TagBBDS). Types 5/6 append more data after the cells
-/// (a table of (count + 1) u32 + 8 bytes; type 6 marks it with 2), not read. Checked over the whole ROM:
-/// 947 of 948 type 4–6 banks fit (the exception is deckmake/list02.dtx, type 6). Where the engine places
-/// a block relative to the actor is not read yet. Types 0–2 create nothing.</para></summary>
+/// u8 height} per cell, in tiles (FUN_02044DFC → jus_TagBBDS). Types 5/6 append a per-cell map after the cells
+/// (from +(count + 1)·4 + 8 up to the texture: u16 offsets per cell, then one value per tile; type 6 marks it with 2 =
+/// u16 values, <see cref="BlockData"/>). Checked over the whole ROM: 947 of 948 type 4–6 banks fit (the exception is
+/// deckmake/list02.dtx, type 6). On a 2D BG layer a block is drawn by jus_TagSPDB::vfunc_07 0x02040250 as map entries
+/// written into the layer's tile map at the node's tile position (see Scenes/Ov06/BattleMapWallSprites.cs); as OBJ
+/// parts by FUN_02043C7C (<see cref="BlockParts"/>). Types 0–2 create nothing.</para></summary>
 public sealed class DstxBank
 {
     /// <summary>DS OBJ sizes by code: square 8/16/32/64, wide 16x8/32x8/32x16/64x32, tall 8x16/8x32/16x32/32x64.</summary>
@@ -103,6 +105,24 @@ public sealed class DstxBank
     /// <summary>Types 5/6: the tile map between the block table and the texture (FUN_020433EC keeps a
     /// pointer and length; type 6 marks it with 2 = bytes per entry).</summary>
     public byte[] ExtraData { get; } = [];
+
+    /// <summary>The per-cell map of a type 5/6 bank as the engine reads it: FUN_02045220(texture, cell) = texture +0x5C
+    /// (the region after the block table, set by FUN_020433EC) + u16 [cell·2]; then one value per tile, row by row (row
+    /// stride = width): u16 for type 6 (+0x64 = 2), u8 for type 5. Null when the bank has no region (type 4) or the cell's
+    /// data lies outside it.</summary>
+    public ushort[]? BlockData(int cell)
+    {
+        if (ExtraData.Length < 2 * (cell + 1) || (uint)cell >= (uint)Blocks.Count) return null;
+        int size = Type == 6 ? 2 : 1;
+        int o = BinaryPrimitives.ReadUInt16LittleEndian(ExtraData.AsSpan(2 * cell));
+        var b = Blocks[cell];
+        int n = b.Width * b.Height;
+        if (o + n * size > ExtraData.Length) return null;
+        var r = new ushort[n];
+        for (int i = 0; i < n; i++)
+            r[i] = size == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(ExtraData.AsSpan(o + 2 * i)) : ExtraData[o + i];
+        return r;
+    }
 
     /// <summary>FUN_02043C7C: a block as OBJ parts. The block's u16 is a BG-style entry (tile bits 0–9,
     /// h-flip 10, v-flip 11, palette 12–15); its top-left is the actor's origin; each 8 px row is cut

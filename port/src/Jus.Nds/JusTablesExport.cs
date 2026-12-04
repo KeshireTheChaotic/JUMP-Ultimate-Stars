@@ -16,6 +16,7 @@ namespace Jus.Nds;
 /// - seriesSort   0x02092470: 43 bytes, the per-series rank in the koma list sort (DeckMake).
 /// - stages       0x02092D08: 36 × {char* name, s16 music (FUN_020734E0), s16 music (FUN_0207361C)}.
 /// - deckFolders  0x0209E590: 9 × char*, deck type → deck/&lt;folder&gt; (FUN_02070A28).
+/// - charaNames   0x020924B0 (74 battle) / 0x02092700 (193 help): {char* name, u32 base} (CharaData_Create).
 /// - jarenaJobs   0x02092424 / 0x02092428 / 0x0209242C: 3 × 4 bytes, scene 23/24/27 Arg → J Arena job.
 /// - defaultDeckName 0x02092454 (FUN_02078B08).
 /// - strings: ov12 0x021D4084 (the CommonInfo "random" entry), ov00 0x02161674 (the Option "close" entry).
@@ -54,6 +55,8 @@ public static class JusTablesExport
             return rom.ReadOverlay(info).AsSpan((int)(a - info.RamAddress), n).ToArray();
         }
         static string Hex(ReadOnlySpan<byte> b) => Convert.ToHexString(b);
+        static int[] ReadWords(byte[] bytes) => Enumerable.Range(0, bytes.Length / 4)
+            .Select(i => BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i * 4, 4))).ToArray();
         string OvStr(int ov, uint a)
         {
             var info = rom.Arm9Overlays[ov];
@@ -71,9 +74,32 @@ public static class JusTablesExport
                 return new Dictionary<string, object> { ["name"] = A9Str(U32(e)), ["music"] = S16(e + 4), ["seq"] = S16(e + 6) };
             }).ToArray(),
             ["deckFolders"] = Enumerable.Range(0, 9).Select(i => A9Str(U32(0x0209E590u + (uint)i * 4))).ToArray(),
+            // CharaData name/base tables (FUN_02074728 battle: 0x020924B0 + c·8, 74 entries up to 0x02092700;
+            // FUN_02074CF4 help: 0x02092700 + c·8, 193 entries up to the stage table 0x02092D08): {char* name, u32 base}
+            ["charaNames"] = new Dictionary<string, object>
+            {
+                ["battle"] = Enumerable.Range(0, 74).Select(i => new Dictionary<string, object> {
+                    ["name"] = A9Str(U32(0x020924B0u + (uint)i * 8)), ["base"] = U32(0x020924B4u + (uint)i * 8) }).ToArray(),
+                ["help"] = Enumerable.Range(0, 193).Select(i => new Dictionary<string, object> {
+                    ["name"] = A9Str(U32(0x02092700u + (uint)i * 8)), ["base"] = U32(0x02092704u + (uint)i * 8) }).ToArray(),
+            },
             ["jarenaJobs"] = new[] { 0x02092424u, 0x02092428u, 0x0209242Cu }
                 .Select(t => a9.AsSpan((int)(t - load), 4).ToArray().Select(b => (int)b).ToArray()).ToArray(),
             ["defaultDeckName"] = A9Str(0x02092454u),
+            // CommuMenuTop focus messages (ov07 FUN_0214F784).
+            ["commuTopInfo"] = new Dictionary<string, object>
+            {
+                ["left"] = ReadWords(OvRaw(7, 0x02168A20u, 3 * 4)),
+                ["right"] = ReadWords(OvRaw(7, 0x02168A3Cu, 8 * 4)),
+            },
+            // CommonInfo_Create copies a 15-tile title strip into each of two BG maps.
+            ["commonWindowTiles"] = ReadWords(OvRaw(12, 0x021D0118u, 16))
+                .Concat(Enumerable.Range(0, 4).Select(i => (int)BinaryPrimitives.ReadUInt16LittleEndian(OvRaw(12, 0x021D0128u + (uint)(i*2), 2)))).ToArray(),
+            ["commonInfoTitles"] = new Dictionary<string, object>
+            {
+                ["background"] = Hex(OvRaw(12, 0x021D019Au, 2 * 0x1E)),
+                ["window"] = Hex(OvRaw(12, 0x021D0140u, 2 * 0x1E)),
+            },
             // battle stage collision (BattleCol / FUN_0216220C, FUN_0207E864): 16-entry kind tables and the
             // corner order/masks in overlay 6, and the default body box {x, y, half-w, half-h} at 0x02092E50
             ["battleCollision"] = new Dictionary<string, object>
@@ -108,11 +134,104 @@ public static class JusTablesExport
                 ["0209FEF4"] = Hex(a9.AsSpan((int)(0x0209FEF4u - load), 0x40)),
                 ["0209FB64"] = Hex(a9.AsSpan((int)(0x0209FB64u - load), 20)),
                 ["0209FEE4"] = Hex(a9.AsSpan((int)(0x0209FEE4u - load), 16)),
+                // the conveyor push speeds (s32 × 3) the stage contact 0x0207E864 reads through literal 0x0207F02C
+                ["0209FED8"] = Hex(a9.AsSpan((int)(0x0209FED8u - load), 12)),
+                // CommonEffect_Init 0x0206C244 (Scenes/Ov06/BattleEffects.cs): archive-name strings 0x0209DFE0..0x0209E04F
+                // and their pointer table 0x0209E050 (4 × u32); group node ids 0x020923B4 (4 × u32)
+                ["0209DFE0"] = Hex(a9.AsSpan((int)(0x0209DFE0u - load), 0x80)),
+                ["020923B4"] = Hex(a9.AsSpan((int)(0x020923B4u - load), 16)),
+                // FUN_0206D778 (Scenes/Ov06/BattleCharaColour.cs): the colour-flash palettes 0x020923C4 (2 × 16 colours)
+                ["020923C4"] = Hex(a9.AsSpan((int)(0x020923C4u - load), 0x40)),
                 ["021712B8"] = Hex(OvRaw(6, 0x021712B8u, 18 * 12)),
+                // FUN_0207E018 (collision manager +0x10C, FUN_020836B4) and FUN_0207E338 case 5: kind table 0x02171538
+                ["02171538"] = Hex(OvRaw(6, 0x02171538u, 16)),
                 ["021713E8"] = Hex(OvRaw(6, 0x021713E8u, 32 * 4)),
                 ["02171478"] = Hex(OvRaw(6, 0x02171478u, 16)),
                 ["02171488"] = Hex(OvRaw(6, 0x02171488u, 32)),
+                // ov06 BattleNoteTrack.cpp note type 0 (Scenes/Ov06/BattleNoteBranch.cs): button masks 0x02171098 (4 ×
+                // {u16 press, u16 held}), slot by condition kind 0x021710A8 (17 × s8), and FUN_02157A44 code 0x45's status
+                // ids 0x021710E0 (4 × s8); the bytes between are other ov06 tables
+                ["02171098"] = Hex(OvRaw(6, 0x02171098u, 0x4C)),
+                // ov06 support objects (Scenes/Ov06/BattleScene.Support.cs): 0x021710E4 (4 × u8, support note command 0x14 →
+                // FUN_02166524) and 0x021710E8 (3 × u32 by CharaData type, the motion offset FUN_021574CC passes to FUN_02168CF4);
+                // main 0x020924A4 (3 × u32 by type, FUN_02074CF4's motion set offset)
+                ["021710E4"] = Hex(OvRaw(6, 0x021710E4u, 0x10)),
+                ["020924A4"] = Hex(a9.AsSpan((int)(0x020924A4u - load), 0xC)),
+                // ov06 status slots (Scenes/Ov06/BattleFighterLink.Status.cs): effect ids 0x02171128 (16 × u32) and the row
+                // table 0x02171168 (42 × {u32 handler, s8 SE, s8 icon motion, s8 effect index, s8}) of FUN_02158ED0; the note
+                // command 10 map 0x0217215C (FUN_02157A44); FUN_0215B348's rows 0x021713DC (3 × {s8 dx, rx, dy, ry}) and their
+                // index by reaction 0x02171468 (16 bytes)
+                ["02171128"] = Hex(OvRaw(6, 0x02171128u, 0x190)),
+                ["0217215C"] = Hex(OvRaw(6, 0x0217215Cu, 0x1C)),
+                ["021713DC"] = Hex(OvRaw(6, 0x021713DCu, 0xC)),
+                ["02171468"] = Hex(OvRaw(6, 0x02171468u, 0x10)),
+                // Battle_CharaInfoPopularSet 0x0216002C (Scenes/Ov06/BattleCharaInfo.cs): the 11 attack-row indices 0x021714C4
+                ["021714C4"] = Hex(OvRaw(6, 0x021714C4u, 11)),
                 ["02160FD0"] = Hex(OvRaw(0, 0x02160FD0u, 8)),      // ov00 movie stream fade volumes (task 0x021524C4)
+                ["021601EC"] = Hex(OvRaw(0, 0x021601ECu, 49 * 4)), // ov00 EndingStaffRoll line y by count (FUN_0215F4E4)
+                ["0216191C"] = Hex(OvRaw(0, 0x0216191Cu, 0xB0)),   // ov00 staff_back names + table 0x021619AC (FUN_0215EDBC)
+                ["021612E0"] = Hex(OvRaw(0, 0x021612E0u, 5 * 4)),  // ov00 TopMenuChara slot spacing divisors (0x02156378)
+                // ov11 BattleAI.cpp data tables (Scenes/Ov11/BattleAiTables.cs): 0x021810A8..0x02181620 (state/target
+                // lists, probability thresholds, think weights, field-object tables), 0x0218190C (8 × u32 random
+                // thresholds), 0x02181970 (8 × s16 per-level weights)
+                ["021810A8"] = Hex(OvRaw(11, 0x021810A8u, 0x578)),
+                ["0218190C"] = Hex(OvRaw(11, 0x0218190Cu, 0x20)),
+                ["02181970"] = Hex(OvRaw(11, 0x02181970u, 0x10)),
+                // ov11 BattleAI_Move.cpp move-file name letters (FUN_02177060): strings 0x02181834.. and the pointer
+                // tables 0x0218184C (h/m/l) and 0x02181858 (f/n/s)
+                ["02181834"] = Hex(OvRaw(11, 0x02181834u, 0x30)),
+                // ov11 0x0218161C: s16 score by status slot-1 id (chara +0xA0), read by state 7 sub-state 3 0x02180D9C
+                ["0218161C"] = Hex(OvRaw(11, 0x0218161Cu, 0x80)),
+                // ov06 BattleTutorial.cpp (Scenes/Ov06/BattleTutorial.cs): bottom pointer positions 0x02171020 (4 × {s16 x,
+                // s16 y}, event 4) and top pointer positions 0x02171030 (4 × {s16 x, s16 y}, event 2) of FUN_02151664; the
+                // script file names 0x02171B78..0x02171C07 and their pointer table 0x02171C20 (6 × char*, Battle_TutorialCreate)
+                ["02171020"] = Hex(OvRaw(6, 0x02171020u, 0x20)),
+                ["02171B78"] = Hex(OvRaw(6, 0x02171B78u, 0xC0)),
+                // ov06 BattleMapItem.cpp (Scenes/Ov06/BattleMapItem.cs): player bit → index 0x021715F0, weight row by count·4 +
+                // rank 0x021715F4, J Power items 0x02171608 (9 × {index, amount, effect}), item bases 0x02171624 and variant
+                // counts 0x02171630 (12 each); the stage item archive pointers 0x02172568 (2 × char*), the rule-0xC box table
+                // 0x02172570 (3 × 4 bytes) and the strings up to 0x02172648; the note command 0xB kinds 0x0217214C (16 bytes,
+                // FUN_021585D4) and the KO drops 0x02172188 (3 × {one, four}, FUN_0215CE28)
+                ["021715F0"] = Hex(OvRaw(6, 0x021715F0u, 0x4C)),
+                ["02172568"] = Hex(OvRaw(6, 0x02172568u, 0xE0)),
+                ["0217214C"] = Hex(OvRaw(6, 0x0217214Cu, 0x10)),
+                ["02172188"] = Hex(OvRaw(6, 0x02172188u, 8)),
+                // ov06 BattleMapGimmick.cpp (Scenes/Ov06/BattleMapGimmick.cs): the gimmick shot records 0x02172438 (8 × 0x20,
+                // BattlePrmData +0x10 of BattleMapGimmick_Create 0x02163188) and the cannon speeds 0x02171588 (4 × u16,
+                // FUN_02164254)
+                ["02172438"] = Hex(OvRaw(6, 0x02172438u, 0x100)),
+                ["02171588"] = Hex(OvRaw(6, 0x02171588u, 8)),
+                // ov06 BattleObjShot.cpp shot type 23 (Scenes/Ov06/BattleObjShotSegments.cs, update 0x0216C328): the segment
+                // motion word index 0x021716BC (2 × u8; record +0x10 + 4·value)
+                ["021716BC"] = Hex(OvRaw(6, 0x021716BCu, 2)),
+                // FUN_02081A58 (Scenes/Ov06/BattleHit.cs, BattleHitStats.cs): the bit-index table 0x0209FF34 (9 × s32) and
+                // the 7 words after it that a nibble 9–15 reads (the string "Battle_MoveManCreate" and its terminator)
+                ["0209FF34"] = Hex(a9.AsSpan((int)(0x0209FF34u - load), 0x40)),
+                // FUN_02076510's choice branch (Scenes/Ov06/BattleDeckUi.cs): the quadrant table 0x0209F534 (2 × 2 s32) and
+                // the word after it, which a touch row y / 0x60 = 2 reads (0x0209F544: 0x0207793C)
+                ["0209F534"] = Hex(a9.AsSpan((int)(0x0209F534u - load), 0x14)),
+                // ov02 DeckCheck.cpp (Scenes/Ov02/DeckCheckScene.cs): DeckCheck_Add's five obj.aar widgets 0x0215B090
+                // (5 × {u8 motion − 0x800000, u8 x, u8 y}); FUN_020797E4's help-arrow offsets 0x02092E3C (4 × {s8 dx, s8 dy})
+                ["0215B090"] = Hex(OvRaw(2, 0x0215B090u, 15)),
+                ["02092E3C"] = Hex(a9.AsSpan((int)(0x02092E3Cu - load), 8)),
+                // ov01 JGalaxyClearList_Create 0x0214E6E8 (Scenes/Ov01/JGalaxyClearList.cs): the hidden-objective string
+                // 0x0216BCE4 ("？？？" + terminator); ov12 StageView_Create 0x021C2B58 mode 3: the header text 0x021D450C
+                ["0216BCE4"] = Hex(OvRaw(1, 0x0216BCE4u, 8)),
+                ["021D450C"] = Hex(OvRaw(12, 0x021D450Cu, 0x1C)),
+                // ov01 DeckSelect.cpp (Scenes/Ov01/DeckSelectScene.cs): the sprite table 0x0216C4F0 (12 × {x, y, motion, bank},
+                // 0x0215754C), the button records 0x0216C5B0 (7 × 0x28, FUN_02158DC8) and the tab widths 0x02169D74 (3 × s32,
+                // DeckSelect_InitDeckData)
+                ["0216C4F0"] = Hex(OvRaw(1, 0x0216C4F0u, 0xC0)),
+                ["0216C5B0"] = Hex(OvRaw(1, 0x0216C5B0u, 0x118)),
+                ["02169D74"] = Hex(OvRaw(1, 0x02169D74u, 12)),
+                // StageSelect.cpp: four local button records and two records used with the preview on the touch screen.
+                ["02169E28"] = Hex(OvRaw(1, 0x02169E28u, 3 * 0x18)),
+                ["02169E70"] = Hex(OvRaw(1, 0x02169E70u, 4 * 0x18)),
+                // ov12 StageView.cpp preview (Scenes/Ov01/StageViewPreview.cs): the camera speeds 0x021D0218 (3 × s32, FUN_021C4D68),
+                // the gimmick type table 0x021D0254 (12 × u8, ALNodeImp::Create 0x021C3BA8; the range covers both) and the item
+                // archive names 0x021D43AC (2 × char* + the strings at 0x021D43C0)
+                ["021D0218"] = Hex(OvRaw(12, 0x021D0218u, 0x48)),
+                ["021D43AC"] = Hex(OvRaw(12, 0x021D43ACu, 0x34)),
             },
             // battle HUD (ov06): window sprites 0x02171070 (5 × {u32 motion, s16 x, s16}), marker edges 0x0217163C
             // (11 × {u32 motion base, s16 dx, s16 dy}), missing-player deck colours 0x02171040 (6 × u16)
@@ -144,6 +263,10 @@ public static class JusTablesExport
                     };
                 }).ToArray(),
             },
+            // battle deck screen choice-mode BG maps (ov06 0x02171CF4, 4 × char* by local player; Battle_ComicDeckCreate
+            // 0x02152110 sets map [local] on the sub BG3 widget)
+            ["battleDeckMaps"] = Enumerable.Range(0, 4).Select(i =>
+                OvStr(6, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(6, 0x02171CF4u + (uint)i * 4, 4)))).ToArray(),
             // battle moving-floor speeds by index (arm9 0x02092EA8, 4 × s16; BattleMapMoveFloorCreate)
             ["battleMoveFloorSpeeds"] = Enumerable.Range(0, 4).Select(i => (int)S16(0x02092EA8u + (uint)i * 2)).ToArray(),
             // J Quiz (ov04): question counts by top-menu item 0x021603E4 (3 × u32, FUN_0214F518 / FUN_0214F554),
@@ -166,6 +289,41 @@ public static class JusTablesExport
                     var raw = OvRaw(2, 0x0215C570u + (uint)i * 8, 8);
                     uint a = BinaryPrimitives.ReadUInt32LittleEndian(raw), b = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(4));
                     return new[] { a == 0 ? null : OvStr(2, a), b == 0 ? null : OvStr(2, b) };
+                }).ToArray(),
+                // warp palettes ov02 0x0215C3A4 (5 × char*, indexed by the target galaxy +0x51; JGalaxyWarp_Create
+                // 0x0215528C → FUN_0201710C)
+                ["warpPalettes"] = Enumerable.Range(0, 5).Select(i =>
+                    OvStr(2, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215C3A4u + (uint)i * 4, 4)))).ToArray(),
+                // 0x0215AFE8 (19 × u32): the stage codes whose <code>_battle.bin palette animation JGalaxyBattle's
+                // FUN_0214F264 loads (searched for stage +0x2D, `ldr r0,[r1,r2,lsl #2]`, r2 < 0x13)
+                ["battlePaletteCodes"] = Enumerable.Range(0, 19).Select(i =>
+                    (int)BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215AFE8u + (uint)i * 4, 4))).ToArray(),
+                // 0x0215BD9C: FUN_0214E008's file stems for stage codes ≥ 0x2B (code − 0x2B; 15 × char*, the table ends
+                // with a null pointer at 0x0215BDD8); codes below 0x2B use the series codes 0x0209E840
+                ["stageCodesHigh"] = Enumerable.Range(0, 15).Select(i =>
+                    OvStr(2, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215BD9Cu + (uint)i * 4, 4)))).ToArray(),
+            },
+            // ov05 KomaList (DeckMake / KomaBook): bottom-button kinds per list mode 0x0216D53F (3 × {s8 count, s8
+            // kinds[7]}, ALWidgetImp::Create 0x02150AF0), the button records 0x0216F7B8 (7 × 0x24: u32 group, u32
+            // idle motion, u32 pressed motion, u32 shortcut key, s16 x, s16 y, s16 box[4], u32 handler, u32), the
+            // sort/filter maps 0x0216F40C (8 bytes, FUN_02151888) / 0x0216F414 (6 bytes), and the name pad strings
+            // 0x0216F504 (9 × char*, FUN_02151888)
+            ["ov05"] = new Dictionary<string, object>
+            {
+                ["ranges"] = new Dictionary<string, string>
+                {
+                    // KomaState page counts, shape-motion bases, page order, and affine map origins.
+                    ["0216D5D8"] = Hex(OvRaw(5, 0x0216D5D8u, 0x34)),
+                    ["0216D53F"] = Hex(OvRaw(5, 0x0216D53Fu, 0x18)),
+                    ["0216F7B8"] = Hex(OvRaw(5, 0x0216F7B8u, 7 * 0x24)),
+                    ["0216F40C"] = Hex(OvRaw(5, 0x0216F40Cu, 0x0E)),
+                },
+                ["padStrings"] = Enumerable.Range(0, 9).Select(i =>
+                {
+                    uint p = BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(5, 0x0216F504u + (uint)i * 4, 4));
+                    var img = rom.ReadOverlay(rom.Arm9Overlays[5]);
+                    int o = (int)(p - rom.Arm9Overlays[5].RamAddress);
+                    return Hex(img.AsSpan(o, Array.IndexOf(img, (byte)0, o) - o));
                 }).ToArray(),
             },
             ["strings"] = new Dictionary<string, string>

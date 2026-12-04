@@ -60,10 +60,18 @@ public sealed record BattleHitTables(uint[] CritMask, byte[] ElementKind, short[
     {
         uint[] U32s(uint a, int n) { var b = read(a, n * 4); return [.. Enumerable.Range(0, n).Select(i => BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(i * 4)))]; }
         var aff = read(0x0209FEF4, 0x40);
+        int[]? bits = null;
+        try { bits = [.. U32s(0x0209FF34, 16).Select(v => (int)v)]; } catch (KeyNotFoundException) { }   // older tables file
         return new BattleHitTables(U32s(0x02092E58, 4), read(0x02092E68, 16),
             [.. Enumerable.Range(0, 32).Select(i => BinaryPrimitives.ReadInt16LittleEndian(aff.AsSpan(i * 2)))],
-            [.. U32s(0x0209FB64, 5).Select(v => (int)v)], U32s(0x0209FEE4, 4));
+            [.. U32s(0x0209FB64, 5).Select(v => (int)v)], U32s(0x0209FEE4, 4)) { BitTable = bits };
     }
+
+    /// <summary>The 16 words FUN_02081A58 can index at 0x0209FF34 (<c>ldr r0,[r0,r1,lsl #2]</c> with a nibble): [0..8]
+    /// the table (−1, 0, 1, −1, 2, −1, −1, −1, 3), [9..15] the bytes after it (the string "Battle_MoveManCreate" and its
+    /// terminator: 0x74746142, 0x4D5F656C, 0x4D65766F, 0x72436E61, 0x65746165, 0, 0x74746142). Null with an older tables
+    /// file (then <see cref="BattleHitResolver.BitIndex"/> answers −1 for 9..15).</summary>
+    public int[]? BitTable { get; init; }
 }
 
 /// <summary>
@@ -77,11 +85,28 @@ public sealed class BattleHitObject
     public int PixelX, PixelY;                  // the display node position the boxes are relative to (+0x20 → +0x34/+0x36)
     public bool FacingLeft;                     // FUN_0206CF28(+0x30) != 0 (the node's flip; inferred meaning)
     public uint Flags34;                        // +0x34
+    public uint Flags38;                        // +0x38 (bit 0x800: no body push, FUN_0207FBD0)
+    /// <summary>+0x90 / +0x94 / +0x98 (s16 × 2) and +0x9C (u8 × 2): the floor records the stage contact remembers
+    /// (0x0207E864), last frame's copy, their links and kinds. FUN_0207F480 copies +0x90 to +0x94, then sets +0x90 = −1 and
+    /// +0x9C = 0 each frame (<see cref="BeginFrame"/>).</summary>
+    public readonly short[] FloorRec90 = [-1, -1], FloorRec94 = [-1, -1], FloorRec98 = [-1, -1];
+    public readonly byte[] FloorKind9C = new byte[2];
     public uint Flags40, Flags44;               // +0x40, +0x44
+    /// <summary>+0x28: the kind-1 (grab / join) joints this object takes part in, as holder or held, in link order
+    /// (FUN_02082780 / FUN_02082984 append, FUN_0207C414 unlinks; BattleColJoint.cs).</summary>
+    public readonly List<BattleColJoint> Joints = [];
+    /// <summary>The display node's vertical flip (node +0x64 +0x49), read by the kind-1 joint (FUN_0207C190) and the
+    /// manager objects' collision rects (FUN_02079E40). Only shot type 10 sets it (FUN_0216DE00).</summary>
+    public bool FlippedV;
     public uint Flags78;                        // +0x78 (stage contact bits, see BattleStageCollision)
+    /// <summary>+0x88 / +0x8C: distance (24.8 px) to the left / right end of the floor record, written by the
+    /// +0x100 pass 0x0207F050 (<see cref="BattleStageEdge"/>); 0 for a new object (the pool is zeroed).</summary>
+    public int Edge88, Edge8C;
     public byte Byte9E;                         // +0x9E
     public readonly int[] DamageSlots = new int[0x11];   // +0xA4: damage by slot (FUN_02081A58)
+    public int Direct0E8;                       // +0xE8: direct heal / damage of FUN_02081DDC (data +4; the items), read by FUN_02158B20
     public readonly int[] GaugeSlots = new int[0x11];    // +0xEC
+    public int Direct130;                       // +0x130: direct gauge of FUN_02081DDC (data +5 · 0x100), read by FUN_02158B20
     public int Damage;                          // +0x134: Σ +0xA4 (FUN_020821C4)
     public int Gauge;                           // +0x138: Σ +0xEC
     public int GuardDamage13C;                  // +0x13C: damage of the hits blocked this frame (FUN_02081B20; guard state adds &gt;&gt; 6 to chara +0x102)
@@ -122,8 +147,15 @@ public sealed class BattleHitObject
     {
         Flags40 &= 0x7E00C38E;
         Flags44 &= 0xFFCFFFF7;
+        for (int i = 0; i < 2; i++)                                             // +0x94 = +0x90, +0x90 = −1, +0x9C = 0
+        {
+            FloorRec94[i] = FloorRec90[i];
+            FloorRec90[i] = -1;
+            FloorKind9C[i] = 0;
+        }
         Array.Clear(DamageSlots);
         Array.Clear(GaugeSlots);
+        Direct0E8 = Direct130 = 0;                                             // inside the +0xA4…+0x173 clear
         Damage = Gauge = Gained140 = Gained144 = 0;
         GuardDamage13C = 0; GuardLag170 = 0;                                   // inside the +0xA4…+0x173 clear
         KnockX = KnockY = EffectX = EffectY = 0;
@@ -182,6 +214,9 @@ public interface IBattleHitEvents
     void PlaySe(int arc, int n);
     /// <summary>FUN_0206C7FC(id, x, y, 0): a battle effect at a world pixel position.</summary>
     void SpawnEffect(uint id, int x, int y);
+    /// <summary>FUN_0206C7FC(id, x, y, 0), then the effect drawable's flip (vfunc 0x5C) = an object's flip
+    /// (FUN_0206CF28: node +0x64 +0x48; FUN_02080F14 passes the victim's). Defaults to the unflipped form.</summary>
+    void SpawnEffect(uint id, int x, int y, bool flipped) => SpawnEffect(id, x, y);
     /// <summary>func_0x02153CE8: the hit report to the attacker's display (+0x6C) — damage numbers/markers (not read).</summary>
     void HitReport(BattleHitObject attacker, int arg0, int arg1, int x, int y, bool facingLeft, byte e10, byte e11, int kind);
 }
@@ -194,8 +229,8 @@ public interface IBattleHitEvents
 ///
 /// The contact pairs come from the collision engine (BattleColEngine.cs: FUN_0207B414 / FUN_0207B7F0 / FUN_0207BAC8)
 /// through <see cref="Dispatch"/> (FUN_0207FBD0).
-/// Not translated: the manager's per-team statistics matrix (+0x154, 0x30 per pair of teams), FUN_02081AB0
-/// (grab, attack flags 0x3000000), the joint lists (FUN_02082984), the other passes of FUN_02080C28.
+/// The manager's per-pair statistics (+0x154) are in BattleHitStats.cs. The grab / join joints (FUN_02081AB0, FUN_02082780,
+/// FUN_02082984 and the joint releases of FUN_02080F14) are in BattleColJoint.cs (<see cref="Joints"/>).
 /// </summary>
 public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRandom random, IBattleHitEvents? events = null)
 {
@@ -204,6 +239,8 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
     private IBattleHitEvents? Events => events;
     /// <summary>Manager +0x14D bit 0: use the second affinity table (0x0209FF14).</summary>
     public bool AltAffinity { get; set; }
+    /// <summary>The kind-1 joints and the +0x64 / +0x28 links the passes read and release (BattleColJoint.cs); null = none.</summary>
+    public BattleColJoints? Joints { get; set; }
 
     /// <summary>FUN_02081A58: the damage slot of a box's flags (0x10 guard kinds 0x2600, 0x11 none, else 0/4/8/12 +
     /// the bit's index).</summary>
@@ -219,8 +256,22 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
     }
 
     /// <summary>The table 0x0209FF34 (9 × s32, then unrelated data that a multi-bit index would read): the index of a
-    /// single bit, −1 otherwise (derived; 9–15 give −1 here).</summary>
+    /// single bit, −1 otherwise (derived; 9–15 give −1 here — <see cref="Slot"/> reads the real words).</summary>
     public static int BitIndex(uint v) => v switch { 1 => 0, 2 => 1, 4 => 2, 8 => 3, _ => -1 };
+
+    /// <summary>FUN_02081A58 with the real words of 0x0209FF34 (<see cref="BattleHitTables.BitTable"/>; nibbles 9–15 read
+    /// past the 9-entry table), 32-bit wrapping as the <c>add r0,r2,r0</c> at 0x02081AA4.</summary>
+    public int Slot(uint flags, uint flags18)
+    {
+        if (tables.BitTable is not { Length: 16 } t) return HitSlot(flags, flags18);
+        if ((flags & 0x2600) != 0) return 0x10;
+        if ((flags & 0xFF) == 0) return 0x11;
+        int shift = (flags & 0xF0) != 0 ? 4 : 0;
+        int baseSlot = shift;
+        if ((flags18 & 0x100) != 0) baseSlot = 0xC;
+        if ((flags18 & 0xC0) != 0) baseSlot = 8;
+        return unchecked(baseSlot + t[(flags >> shift) & 0xF]);
+    }
 
     /// <summary>
     /// FUN_020823E4(hurt, attack, alt, &amp;out): the damage (·0x100 / 4) of an attack box on a hurt box. Returns the
@@ -293,7 +344,7 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
         public List<BattleHitPair> Clash { get; } = [];    // +0x68 (FUN_02080E5C: effect 0x21000D + SE 0x7A/0x2A)
         /// <summary>+0x48: a hurt box touched by a box with +0x14 bit 0x100 (FUN_02081DDC: direct damage from data +4/+5,
         /// grabs). CORRECTION 2026-11-11: this was called the guard list; the guard lists are <see cref="Guarded"/> and
-        /// <see cref="GuardBreak"/>. FUN_02081DDC is not translated.</summary>
+        /// <see cref="GuardBreak"/>. FUN_02081DDC = <see cref="BattleHitResolver.DirectContacts"/> (the item pick-ups).</summary>
         public List<BattleHitPair> Guard { get; } = [];
         /// <summary>+0x38: an attack blocked by a guard box (FUN_020808C0 → FUN_02081B20). A = guard box, B = attack.</summary>
         public List<BattleHitPair> Guarded { get; } = [];
@@ -302,6 +353,13 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
         public List<BattleHitPair> GuardBreak { get; } = [];
         /// <summary>+0x60: two attack boxes of the same category (FUN_0207FBD0 → FUN_02080C70: effect 0x21000E + SE 0x7A/0x2A).</summary>
         public List<BattleHitPair> Trade { get; } = [];
+        /// <summary>+0x50: two body boxes with low flag bytes, A's owner +0x78 bit 0x20 (FUN_020801FC).</summary>
+        public List<BattleHitPair> BodySlow { get; } = [];
+        /// <summary>+0xA8: two body boxes with +0x14 bits 0x500 (FUN_02080510: push apart).</summary>
+        public List<BattleHitPair> BodyPush { get; } = [];
+        /// <summary>+0xA0: a box with +0x14 bit 0x20000 (a character's grip detector, type 9) touching one with 0x10000 (a
+        /// grip, types 7 / 8), new contacts only (FUN_0207FBD0 → FUN_020826A0, BattleMapGrip.cs).</summary>
+        public List<BattleHitPair> Grip { get; } = [];
     }
 
     /// <summary>FUN_020809C8(manager, obj, pair): A = pair +8, B = pair +0xC. Called by FUN_0207FBD0 for pairs of
@@ -343,8 +401,8 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
     /// 2. a hurt box hit through several guard bits (A +0x20) by a guard-breaking attack (B +0x14 bit 0x4000000,
     ///    A +0x14 &amp; 0x700) keeps one of them at random;
     /// 3. applies each remaining pair (<see cref="Apply"/>).
-    /// The "already joined" check (B +0x14 &amp; 0x3000000 with a joint to the attacker) is not modelled: such pairs
-    /// are applied.
+    /// A pair whose attack box has +0x14 &amp; 0x3000000 and whose victim already has a joint to that attack node is not
+    /// applied (<see cref="BattleColJoints.AlreadyJoined"/>, 0x02081428…).
     /// </summary>
     public void Resolve(List<BattleHitPair> damage)
     {
@@ -352,8 +410,8 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
         {
             uint fa = p.A.Flags14 & 0xFFFFFF;
             return (p.B.Mask20 & fa) != 0 || (p.B.Mask24 & fa) != 0
-                || ((p.B.Flags18 & 0x200) != 0 && (p.A.Owner.Flags78 & 0x20) == 0);
-            // (B +0x14 bit 0x1000000 with the hurt object's +0x64 grab link set) is not modelled
+                || ((p.B.Flags18 & 0x200) != 0 && (p.A.Owner.Flags78 & 0x20) == 0)
+                || ((p.B.Flags14 & 0x1000000) != 0 && (Joints?.Holds64(p.A.Owner) ?? false));   // the victim's +0x64
         });
         for (int i = 0; i < damage.Count; i++)
         {
@@ -366,7 +424,8 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             damage.RemoveAll(p => ReferenceEquals(p.A, hurt) && (p.B.Flags14 & (1u << keep)) == 0);
             hurt.Mask20 = (ushort)((hurt.Mask20 & 0xFF00) | (1 << keep));
         }
-        foreach (var p in damage) Apply(p.A, p.B, p.Flags, p.BoxA, p.BoxB);
+        foreach (var p in damage)
+            if (!BattleColJoints.AlreadyJoined(p.A, p.B)) Apply(p.A, p.B, p.Flags, p.BoxA, p.BoxB);
     }
 
     /// <summary>The application part of FUN_02080F14 (LAB_020811A8) for one pair.</summary>
@@ -378,17 +437,30 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
         var d = attack.Data;
         vic.Flags40 |= 0x10;                                                       // "was hit" (read by FUN_0215A978)
         vic.Flags40 &= 0xFFFDF7FF;
-        // +0x40 & 6 → FUN_0207D180, +0x64 → FUN_0207C070, joints (+0x28) released: not modelled
+        Joints?.ReleaseOnHit(vic);                                                 // +0x40 & 6 → FUN_0207D180, +0x64, +0x28
         int arg0 = (fa & 0x1600) != 0 && (fb & 0x100) != 0 ? -1 : d.Element;      // local_58 = data +0xE
         int arg1 = (fa & 0x100) != 0 && (fb & 0x10000000) != 0 ? -1 : d.EffectArg; // local_54 = data +0xF
         int rf = ComputeDamage(hurt, attack, out int dmg);
         int kind = (rf & 1) != 0 ? 2 : (rf & 2) != 0 ? 1 : 0;
         int gauge = d.Gauge * 0x100;
-        int slot = HitSlot(fb, attack.Flags18);
-        vic.DamageSlots[slot] += dmg;
-        vic.GaugeSlots[slot] += gauge;
+        int slot = Slot(fb, attack.Flags18);
+        if ((uint)slot < 0x11)
+        {
+            vic.DamageSlots[slot] += dmg;
+            vic.GaugeSlots[slot] += gauge;
+        }
+        else if (slot == 0x11)
+        {
+            // slot 0x11 (an attack box with no low flag byte, HitSlot): +0xA4 + 0x11·4 = +0xE8 and +0xEC + 0x11·4 = +0x130,
+            // the direct heal / gauge words FUN_02158B20 reads (FUN_020821C4 only sums slots 0..0x10)
+            vic.Direct0E8 += dmg;
+            vic.Direct130 += gauge;
+        }
+        // any other slot (an attack nibble with several bits: −1 or the string words of 0x0209FF34) would add at victim
+        // +0xA4 + 4·slot / +0xEC + 4·slot, outside the slot arrays; no ROM attack box reaches it (BattleHitStats.cs, the
+        // survey of 2026-11-30), so nothing is written here
         vic.Stun = (byte)(vic.Stun + d.Stun);
-        // the per-team statistics (manager +0x154) are not modelled
+        RecordStats(fa, fb, attack.Flags18, dmg, gauge);                          // manager +0x154 (BattleHitStats.cs)
         if ((d.Flags & 0x8000) != 0)
         {
             if (vic.Value17C < dmg) { att.Gained140 += vic.Value17C; vic.Value17C = 0; }
@@ -415,7 +487,7 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             vic.Effect = d.Effect;
             vic.EffectX = (short)hx;
             vic.EffectY = (short)hy;
-            events?.SpawnEffect(tables.HitEffects[vic.Effect], vic.EffectX, vic.EffectY);  // node flip from the attacker (vfunc 0x5C) not modelled
+            events?.SpawnEffect(tables.HitEffects[vic.Effect], vic.EffectX, vic.EffectY, vic.FacingLeft);  // + vfunc 0x5C(FUN_0206CF28(victim object +0x30))
         }
         if (d.Down != 0)
         {
@@ -471,13 +543,19 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             vic.Flags78 |= 0x80000;
             vic.Byte9E = 0;
         }
-        // FUN_02081AB0 (fb & 0x3000000: grab/join) not translated
+        if ((fb & 0x3000000) != 0 && (fa & 0x37F0) == 0 && (vic.Flags40 & 0x4000000) == 0)
+            Joints?.Queue(hurt, attack);                                           // FUN_02081AB0
         events?.HitReport(att, arg0, arg1, hx, hy, att.FacingLeft, d.Extra10, d.Extra11, kind);
         _ = pairFlags;
     }
 
     /// <summary>FUN_020821C4 (per object of list +0x88): +0x134/+0x138 = the slot sums, +0x180 = +0x134 &gt;&gt; 8 when
     /// non-zero, +0x182 = one random collected down bit for down −0x17 / +0x17.</summary>
+    private byte _slot18;   // FUN_020821C4's local_18 first byte, kept across the objects of one pass
+
+    /// <summary>Start of FUN_020821C4's object loop (the stack slot starts as the caller's r3, not traced).</summary>
+    public void BeginSum() => _slot18 = 0;
+
     public void Sum(BattleHitObject o)
     {
         for (int i = 0; i < 0x11; i++)
@@ -491,7 +569,11 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             int bits = o.Bits182 | (o.Bits182 >> 4);
             o.Bits182 = (byte)bits;
             var set = Enumerable.Range(0, 4).Where(i => (bits & (1 << i)) != 0).ToArray();
-            if (set.Length < 2) o.Bits182 = (byte)(set.Length == 1 ? set[0] : 0);  // local_18's first byte (0 when none: inferred)
+            // local_18 is the stack slot of the r3 pushed at entry (stmdb {r3,...}); collected bits are written into it,
+            // so with none set the first byte is the one left by an earlier object in the same pass, or the r3 that
+            // FUN_02081DDC returned (not traced; 0 here).
+            if (set.Length > 0) _slot18 = (byte)set[0];
+            if (set.Length < 2) o.Bits182 = _slot18;
             else o.Bits182 = (byte)set[random.Next() % (uint)set.Length];
         }
         else o.Bits182 = 0;

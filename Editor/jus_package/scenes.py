@@ -39,6 +39,48 @@ STATUS = {
     '.ncl': ('NCCL / PALT RGB555 palette', 'Direct'),
 }
 
+# Map and tile sheet names passed together by the original ARM9 loaders.
+# The keys include their outer archives so similarly named assets elsewhere
+# cannot inherit a binding.
+BACKGROUND_SOURCES = {
+    'Commu/commu_pack.aar|Commu/friend_list03.atm':
+        ('Commu/friend_list02.dtx', 'ov07 0x02151A22-0x02151A2E, tables 0x021698F8/0x02169900'),
+    'Commu/commu_pack.aar|Commu/leader01.atm':
+        ('Commu/leader00.dtx', 'ov07 0x0215656C, pointers 0x02169DF4/0x02169DEC'),
+    'Commu/commu_pack.aar|Commu/leader_wireless01.atm':
+        ('Commu/leader_wireless00.dtx', 'ov07 0x0215A2BC, pointers 0x0216A1F4/0x0216A1EC'),
+    'Commu/commu_pack.aar|Commu/member_data.atm':
+        ('Commu/member.dig', 'ov07 0x02157B7C, pointers 0x02169F70/0x02169F68'),
+    'Commu/commu_pack.aar|Commu/member_wireless.atm':
+        ('Commu/member.dig', 'ov07 0x02157B7C, pointers 0x02169F64/0x02169F68'),
+    'JArena/JArena.aar|JArena/congra10.atm':
+        ('JArena/congra00.dig', 'ov03 0x0215A214-0x0215A2A8, table entries 0x0215E950/0x0215E918'),
+    'database/database.aar|database/home_list.atm':
+        ('database/home_bg.dig', 'ov05 0x0216C038'),
+    'deckcheck/deckcheck.aar|deckcheck/win_a.atm':
+        ('deckcheck/win.dig', 'ov02 0x0215A038, mode 1'),
+    'deckcheck/deckcheck.aar|deckcheck/win_g.atm':
+        ('deckcheck/win.dig', 'ov02 0x0215A038, default mode'),
+    'ending/ending.aar|ending/bg_00.atm':
+        ('ending/bg.dig', 'ov00 0x0215B084'),
+    'ending/ending.aar|ending/bg_01.atm':
+        ('ending/bg.dig', 'ov00 0x0215B084'),
+    'ending/ending.aar|ending/bg_staff_00.atm':
+        ('ending/bg_staff.dig', 'ov00 0x0215E2BC'),
+    'ending/ending.aar|ending/bg_staff_01.atm':
+        ('ending/bg_staff.dig', 'ov00 0x0215E2BC'),
+    'ending/ending.aar|ending/staff_back01.atm':
+        ('ending/staff_back00.dig', 'ov00 0x0215EDBC, table 0x021619AC row 1'),
+    'ending/ending.aar|ending/staff_back03.atm':
+        ('ending/staff_back02.dig', 'ov00 0x0215EDBC, table 0x021619AC row 3'),
+    'jgalaxy/jgalaxy.aar|jgalaxy/victory01.atm':
+        ('jgalaxy/victory00.dig', 'ov01 0x0214E6E8, alternate victory branch'),
+    'vscall/vscall.aar|vscall/vs00_a.atm':
+        ('vscall/vs00.dig', 'ov03 0x0215B7D4, main BG1'),
+    'vscall/vscall.aar|vscall/vs00_b.atm':
+        ('vscall/vs00.dig', 'ov03 0x0215B7D4, sub BG1'),
+}
+
 
 def dtx_kind(blob: bytes) -> str:
     if blob[:4] != b'DSTX' or len(blob) < 6:
@@ -66,6 +108,7 @@ class Layer:
     map: altmmod.AltmFile
     problems: list[str] = field(default_factory=list)
     borrowed: str | None = None     # layer whose tiles were borrowed (no same-stem image)
+    source: str | None = None       # original loader evidence for an explicit binding
 
     @property
     def size(self) -> tuple[int, int]:
@@ -84,10 +127,20 @@ def find_layers(root: DataRoot, archive: str) -> list[Layer]:
         atm = next((e for ext, e in items if ext == '.atm'), None)
         if atm is None:
             continue
+        atm_path = join(archive, atm.name)
         img = next((e for ext, e in items if ext == '.dig'), None) or \
             next((e for ext, e in items if ext == '.dtx'), None)
         probs = []
-        if img is None and re.search(r'_\d\d[a-z]{2}$', stem):
+        source = None
+        binding = BACKGROUND_SOURCES.get(atm_path)
+        if binding:
+            image_name, source = binding
+            try:
+                img = arc.get(image_name)
+            except KeyError:
+                img = None
+                probs.append(f'original loader image missing: {image_name} ({source})')
+        elif img is None and re.search(r'_\d\d[a-z]{2}$', stem):
             # Common/chr portraits: bb_b_01aa / _01va use bb_b_01a.dig, _01ab uses
             # bb_b_01b.dig (drop the second-to-last letter).  Inferred: the tile
             # and palette counts fit for all 231 maps; the loader is not traced.
@@ -99,15 +152,15 @@ def find_layers(root: DataRoot, archive: str) -> list[Layer]:
         except ValueError as exc:
             probs.append(f'{atm.name}: {exc}')
             continue
-        if img is None:
+        if img is None and binding is None:
             probs.append('no same-stem tile image (pair unknown)')
-        out.append(Layer(stem, join(archive, atm.name), join(archive, img.name) if img else None, m, probs))
+        out.append(Layer(stem, atm_path, join(archive, img.name) if img else None, m, probs, source=source))
     # ARM9 BattleMapBG_Create 02083FCC loads resource 0x400003 (the sudden-
     # death substitute for BG slot 0) with slot 0's tiles 0x400100, which in
     # every stage archive is bg_xx_02.dtx (bg_xx_02.atm is 0x400000; the
     # suffixes run opposite to the slot numbers).
     for l in out:
-        if l.image_path is None:
+        if l.image_path is None and l.source is None:
             twin = None
             exact = re.fullmatch(r'(bg_[a-z0-9_]+)_sud', l.name, re.I)
             if exact:

@@ -864,8 +864,26 @@ class KomaWorkspace(SuiteWorkspace):
             if line:
                 ins.value(f'Description {index}', line.replace('|', ' '),
                           tip=f'bin/ability_t.bin record {ability.id}, string {index}; raw: {line!r}')
-        ins.section('Ability strength',
-                    note='The exact gameplay effect of these values is not yet fully known.')
+        meta = self._passive_catalog.semantics[ability.id]
+        ins.section('What this ability does',
+                    note='ROM-backed descriptions; precise behavior is labeled by verification status.')
+        ins.value('Readable name', meta['name'])
+        ins.value('Gameplay effect', meta['mechanic'])
+        ins.value('Affects', ', '.join(meta['domains']))
+        ins.value('Verification', meta['verification'],
+                  colour=T.WARN if meta['verification'] != 'direct native runtime path' else None)
+        ins.value('Koma using it', str(meta['assigned_count']),
+                  tip='Original project Koma IDs: ' + ', '.join(map(str, meta['used_by_koma'])))
+        if meta['notes']:
+            ins.value('Research caution', meta['notes'], colour=T.WARN)
+        if meta['raw_hex'] != ability.raw.hex(' '):
+            ins.value('Changed descriptor', 'Raw ability bytes differ from the researched catalog.',
+                      colour=T.WARN)
+        ins.evidence('Gameplay mechanic', 'Direct' if meta['verification'] == 'direct native runtime path' else 'Limited',
+                     'Code: ' + ', '.join(meta['code_addresses']) +
+                     '. Full evidence: docs/Research/PASSIVE_ABILITY_57_ENUMERATION_2026-11-23.md')
+        ins.section('Native ability descriptor',
+                    note='Original 4-byte record; unchanged to preserve native behavior.')
         ins.value('Category +0', str(ability.category),
                   tip='Original dispatch family: FUN_02077768, byte[0]. Numeric identity retained.')
         ins.value('Subtype +1', str(ability.subtype),

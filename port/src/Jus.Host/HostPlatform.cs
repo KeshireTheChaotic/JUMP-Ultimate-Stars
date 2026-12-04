@@ -2,21 +2,12 @@ using Jus.Game;
 
 namespace Jus.Host;
 
-/// <summary>Keyboard/mouse → game input, screens, save, assets and sound for the game.
-/// Keys: arrows = D-pad, X = A, Z = B, S = X, A = Y, Q = L, W = R, Enter = Start, Backspace = Select,
-/// left mouse on the bottom screen = touch, Esc = quit.</summary>
+/// <summary>Maps physical devices into the original DS pad before its once-per-frame latch.</summary>
 internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage save, IAssetSource assets,
     ISound sound, Action<string> log) : IPlatform
 {
-    private static readonly Dictionary<int, PadButtons> KeyMap = new()
-    {
-        [0x26] = PadButtons.Up, [0x28] = PadButtons.Down, [0x25] = PadButtons.Left, [0x27] = PadButtons.Right,
-        ['X'] = PadButtons.A, ['Z'] = PadButtons.B, ['S'] = PadButtons.X, ['A'] = PadButtons.Y,
-        ['Q'] = PadButtons.L, ['W'] = PadButtons.R, [0x0D] = PadButtons.Start, [0x08] = PadButtons.Select,
-    };
-
-    private PadButtons _keys;
-    private bool _touching;
+    private readonly HashSet<int> _keys = [];
+    private bool _touching, _suppress;
     private int _tx, _ty;
 
     public GdiScreen Top => top;
@@ -31,14 +22,19 @@ internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage
 
     public void Key(int vk, bool down)
     {
-        if (!KeyMap.TryGetValue(vk, out var b)) return;
-        _keys = down ? _keys | b : _keys & ~b;
+        if (down) _keys.Add(vk); else _keys.Remove(vk);
     }
-
     public void Touch(bool down, int x, int y) => (_touching, _tx, _ty) = (down, x, y);
-    public void ReleaseAll() { _keys = PadButtons.None; _touching = false; }
+    public void SuppressUntilNeutral() { _suppress = true; _touching = false; }
+    public void ReleaseAll() { _keys.Clear(); SuppressUntilNeutral(); }
 
-    /// <summary>Latch input once per frame (the original samples the pad once per vblank).</summary>
-    public void BeginFrame(PadButtons injected, bool injectedTouch) =>
-        Input = InputState.Next(Input, _keys | injected, _touching || injectedTouch, _tx, _ty);
+    public void BeginFrame(PadButtons injected, bool injectedTouch, InputBindings bindings,
+        IReadOnlySet<ControllerButton> controller, bool physicalEnabled)
+    {
+        bool neutral = _keys.Count == 0 && controller.Count == 0 && !_touching;
+        if (_suppress && neutral && physicalEnabled) _suppress = false;
+        bool active = physicalEnabled && !_suppress;
+        Input = InputState.Next(Input, (active ? bindings.Map(_keys, controller) : PadButtons.None) | injected,
+            (active && _touching) || injectedTouch, _tx, _ty);
+    }
 }
