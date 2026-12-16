@@ -42,7 +42,7 @@ void ALWidgetBase_021d3620::vfunc_31
     }
   }
   else {
-    FUN_021b6470(param_1,param_2);
+    ALWidgetBaseImp::vfunc_31(param_1,param_2);
   }
   return;
 }

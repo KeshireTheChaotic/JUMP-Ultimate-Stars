@@ -10,7 +10,8 @@ undefined4 * jus_TagAGEC::jus_TagAGEC(undefined4 *param_1,undefined4 param_2)
   
   local_10 = 0xc0000;
   uVar1 = FUN_02012ce8();
-  jus_Class_02097558::jus_Class_02097558(param_1,uVar1,&local_10);
+  ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558
+            (param_1,uVar1,&local_10);
   *param_1 = &vftable;
   param_1[0xb] = param_2;
   return param_1;

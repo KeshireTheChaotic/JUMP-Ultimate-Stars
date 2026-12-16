@@ -56,11 +56,18 @@ public sealed class BattleColObj
 /// one gets bit 1 (continuing); a contact not renewed is freed (or flagged 0x21 when it has 0x10); renewed
 /// nodes get +0x18 bit 4; bit 2 is cleared.</item>
 /// </list>
-/// Not translated: node deletion (+0x18 bit 0x10, FUN_0207B1C0 / FUN_0207B274), which the prop path never requests.
+/// Node deletion (+0x18 bit 0x10, FUN_0207B274 / FUN_0207B1C0) comes from the props reset (BattleColProps.Reset).
 /// </summary>
 public sealed class BattleColManager
 {
     public const int PoolSize = 0xC0, MaxBucketEntries = 0x180;
+    /// <summary>+0x98: the node masks a props reset deletes (FUN_0207B274: node +0x10 &amp; this ≠ 0), set to 0x50000000 by
+    /// Battle_ColPrmManCreate 0x0207C4C0 (its first argument is this manager, DAT_0214BE08); no other writer. Of the
+    /// per-type masks 0x0209FB84 that is types 1, 2 and 12.</summary>
+    public uint DeleteMask { get; init; } = 0x50000000;
+    /// <summary>FUN_0207D858's call FUN_0207C070(owner +0x64) for a removed record with +0x14 bit 0x1000000 (the owner's
+    /// held kind-2 joint; BattleMapGrips.ReleaseHeld).</summary>
+    public Action<BattleHitObject>? ReleaseHeld { get; set; }
     public readonly List<BattleColObj> Objects = [];               // +8
     private int _free = PoolSize;                                  // the pool's free list (+0)
     private readonly List<BattleColNode>[] _buckets = [.. Enumerable.Range(0, 16).Select(_ => new List<BattleColNode>())];
@@ -103,13 +110,23 @@ public sealed class BattleColManager
         Objects.Remove(obj);
     }
 
-    /// <summary>FUN_0207B1C0(manager, node): only for a created node (+0x18 bit 0x20); its own callback +0x28 (the props
-    /// entry's 0x0207A068), the manager's +0x20 delete callback (the hit record), FUN_0207BC2C (its contacts back to the
-    /// pool) and FUN_0207AC70 (the node freed). The port drops the node from its object and its record from the
-    /// contact pairs (the owner's record list may keep the dead record; nothing pairs with it).</summary>
+    /// <summary>FUN_0207B1C0(collision object, node): only for a created node (+0x18 bit 0x20); its own callback +0x28
+    /// (the props entry's 0x0207A068: entry node = 0), the object's +0x20 callback = FUN_0207D858 (set by 0x0207C988) on
+    /// the node's record, FUN_0207BC2C (its contacts back to the pool) and FUN_0207AC70 (the node freed).
+    /// FUN_0207D858(obj, node, record): with record +0x14 bit 0x1000000 and owner +0x64 set, FUN_0207C070(+0x64); the
+    /// record leaves the frame list DAT_0214BE10 + 0x70 (built and read only inside FUN_0207F480's pass, which the port
+    /// rebuilds per frame, so nothing to do here); the owner's body boxes +0x70 / +0x74 pointing at this node's boxes become
+    /// the empty box 0x02092E50 (the port: no body node); the record is unlinked from the owner's list +8 and pooled.</summary>
     public void RemoveWork(BattleColObj obj, BattleColNode node)
     {
         if ((node.Flags18 & 0x20) == 0) return;
+        if (node.Record is { } rec)
+        {
+            if ((rec.Flags14 & 0x1000000) != 0) ReleaseHeld?.Invoke(rec.Owner);
+            rec.List?.Remove(rec);
+            rec.List = null;
+            rec.Node = null;
+        }
         FreeContactsOf(node);
         node.Flags18 &= 0xDE;
         obj.Works.Remove(node);
@@ -396,8 +413,9 @@ public sealed class BattleColProps
 
     /// <summary>FUN_0207A878 (the props reset before a motion change: the characters' FUN_02157450, the items, gimmicks…): every slot off (+0xE bit 7),
     /// its rect unset (+0xF bit 6) and no rect index (0x3F; the slot's binding gets vfunc 0xD8(0)); every work's rect count 0
-    /// (FUN_0207B274(node, 0)) and kept for eviction (0x8000). Not ported: FUN_0207B274's other branch (collision manager
-    /// +0x98 &amp; node +0x10 → the node is deleted with FUN_0207B1C0 and the entry's type becomes 0xFFFF).</summary>
+    /// (FUN_0207B274(node, 0)) and kept for eviction (0x8000), except a node whose +0x10 meets the manager's +0x98
+    /// (<see cref="BattleColManager.DeleteMask"/>): FUN_0207B274 sets its +0x18 bit 0x10 and returns 1, the node is
+    /// deleted (FUN_0207B1C0) and the entry is zeroed with type 0xFFFF.</summary>
     public void Reset()
     {
         for (int s = 0; s < Slots; s++)
@@ -409,7 +427,19 @@ public sealed class BattleColProps
         for (int e = 0; e < Entries; e++)
         {
             if (_work[e] is not { } w) continue;
-            if ((w.Flags18 & 0x20) != 0) w.Count = 0;
+            if ((w.Flags18 & 0x20) != 0)
+            {
+                w.Count = 0;
+                if ((_man.DeleteMask & w.Mask10) != 0)
+                {
+                    w.Flags18 |= 0x10;
+                    _man.RemoveWork(_obj, w);                                       // FUN_0207B1C0(block +0xD0, node)
+                    _work[e] = null;                                                // FUN_020517FC(entry, 0, 0xC)
+                    _workType[e] = -1;
+                    _workCount[e] = 0;
+                    continue;
+                }
+            }
             _workCount[e] = 0x8000;
         }
     }

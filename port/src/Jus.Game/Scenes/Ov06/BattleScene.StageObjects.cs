@@ -40,7 +40,7 @@ public sealed partial class BattleScene
         {
             stage.MoveFloorAt = floors.OnFloor;                                     // map +0x30 → FUN_02085D00
             try { res.Mount($"stage/{StageName}_floor.aar"); } catch (FileNotFoundException) { }   // BattleMapMoveFloorCreate
-            _floorCol = new BattleMapFloorCollision(floors, _colMan, new BattleColWorks(tables, null), FloorMotions);
+            _floorCol = new BattleMapFloorCollision(floors, _colMan, new BattleColWorks(tables, null), FloorMotions) { Pool = _jointPool };
         }
         AlmtMotionSet? FloorMotions(int id)
         {

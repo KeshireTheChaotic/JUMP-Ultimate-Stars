@@ -18,7 +18,8 @@ void ALWidget::MakeFitCollision(int *param_1)
     local_14 = (undefined2)param_1[0x33];
     local_18 = 0;
     local_16 = 0;
-    jus_Class_021d1be8::jus_Class_021d1be8(puVar1,0,&DAT_02093c8c);
+    ALCollision_02094f78_Derived_021d1be8::ALCollision_02094f78_Derived_021d1be8
+              (puVar1,0,&DAT_02093c8c);
     *puVar1 = &ALCollision_021d0a1c::vftable;
     FUN_021ac9b0(puVar1 + 0x1a,&local_18);
     *puVar1 = &ALCollisionImp::vftable;

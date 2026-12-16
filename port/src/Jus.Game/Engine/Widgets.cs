@@ -137,22 +137,29 @@ public class Widget
     internal void Tick()
     {
         if (Destroyed) return;
-        State.ProcessMessages(this);
-        OnUpdate?.Invoke(this);
-        for (int i = 0; i < _controllers.Count; i++)
+        if (!Asleep)
         {
-            var c = _controllers[i];
-            c.Step();
-            if (c.Destroyed) { _controllers.RemoveAt(i); i--; }
+            State.ProcessMessages(this);
+            OnUpdate?.Invoke(this);
+            for (int i = 0; i < _controllers.Count; i++)
+            {
+                var c = _controllers[i];
+                c.Step();
+                if (c.Destroyed) { _controllers.RemoveAt(i); i--; }
+            }
+            Step();
+            if (DynamicMotions is not null) { DynamicMotions.Step(); DynamicMotions.Apply(this); }
+            State.AfterMotionStep(this);
         }
-        Step();
-        if (DynamicMotions is not null) { DynamicMotions.Step(); DynamicMotions.Apply(this); }
-        State.AfterMotionStep(this);
         for (int i = 0; i < _children.Count; i++) _children[i].Tick();
         _children.RemoveAll(c => c.Destroyed);
     }
 
     protected virtual void Step() { }
+
+    /// <summary>Off the run list (FUN_02027EDC: e.g. its group is outside the world mask): its own task and the motion
+    /// controllers on its list +0x1C (FUN_02027E7C) do not run; children are objects of their own and still do.</summary>
+    public bool Asleep { get; set; }
 
     /// <summary>Draw this widget alone (no children); the stage orders the calls.</summary>
     public virtual void Draw(IScreen screen) { }

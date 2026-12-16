@@ -9,7 +9,7 @@ int * ALNodeImp::Create(int *param_1)
   int iVar2;
   int *piVar3;
   
-  jus_Class_021d3950::jus_Class_021d3950();
+  ALWidgetBaseImp_Derived_021d3950::ALWidgetBaseImp_Derived_021d3950();
   *param_1 = (int)&CommonWindow::vftable;
   param_1[0x4f] = DAT_021d28ec;
   param_1[0x50] = 0;

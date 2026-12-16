@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_0209647c::vfunc_16 [class-virtual] slot 16 of vtable 0209647c (own slot, not
-   inherited) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c::vfunc_16 [class-virtual] slot 16 of vtable
+   0209647c (own slot, not inherited) */
 
-undefined4 jus_Class_0209647c::vfunc_16(int *param_1)
+undefined4 ALWidgetBase_0209c1e0_Part_0209647c::vfunc_16(int *param_1)
 
 {
   undefined4 uVar1;

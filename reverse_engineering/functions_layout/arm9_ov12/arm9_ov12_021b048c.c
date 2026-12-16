@@ -1,13 +1,15 @@
 
-/* JUS-CLASS jus_Class_021d1be8::jus_Class_021d1be8 [class-default] stores vtable 021d1be8 into
-   *this (constructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_021d1be8::ALCollision_02094f78_Derived_021d1be8
+   [class-derived] stores vtable 021d1be8 into *this (constructor) */
 
-undefined4 * jus_Class_021d1be8::jus_Class_021d1be8(undefined4 *param_1,int param_2)
+undefined4 *
+ALCollision_02094f78_Derived_021d1be8::ALCollision_02094f78_Derived_021d1be8
+          (undefined4 *param_1,int param_2)
 
 {
   int iVar1;
   
-  jus_Class_02095260::jus_Class_02095260();
+  ALCollision_02094f78_Derived_02095260::ALCollision_02094f78_Derived_02095260();
   *param_1 = &vftable;
   *(undefined1 *)(param_1 + 8) = *(undefined1 *)(param_2 + 0x20);
   *(undefined1 *)((int)param_1 + 0x21) = *(undefined1 *)(param_2 + 0x21);

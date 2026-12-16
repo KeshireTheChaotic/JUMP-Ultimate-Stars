@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_0209cac0::vfunc_53 [class-virtual] slot 53 of vtable 0209cac0 (own slot, not
-   inherited) */
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cac0::vfunc_53 [class-virtual] slot 53 of vtable
+   0209cac0 (own slot, not inherited) */
 
-void jus_Class_0209cac0::vfunc_53(int *param_1,undefined4 param_2)
+void ALCollision_02094f78_Derived_0209cac0::vfunc_53(int *param_1,undefined4 param_2)
 
 {
   byte bVar1;

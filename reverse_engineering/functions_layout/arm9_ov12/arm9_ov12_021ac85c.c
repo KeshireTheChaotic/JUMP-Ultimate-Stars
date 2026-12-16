@@ -1,5 +1,8 @@
 
-void FUN_021ac85c(int *param_1,int *param_2)
+/* JUS-CLASS ALWidgetBaseImp_Derived_021d1124::vfunc_31 [class-virtual] slot 31 of vtable 021d1124
+   (own slot, not inherited) */
+
+void ALWidgetBaseImp_Derived_021d1124::vfunc_31(int *param_1,int *param_2)
 
 {
   int iVar1;
@@ -41,7 +44,7 @@ void FUN_021ac85c(int *param_1,int *param_2)
       }
     }
     else {
-      FUN_021b6470(param_1,param_2);
+      ALWidgetBaseImp::vfunc_31(param_1,param_2);
     }
   }
   return;

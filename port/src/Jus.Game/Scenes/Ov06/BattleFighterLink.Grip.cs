@@ -26,8 +26,9 @@ public interface IBattleGripWorld
 /// 0x0215E828 FUN_0207D11C(col, 0) and +0x3C bit 0x10000000, 0x0215E938 +0x78 bit 0x4000000, 0x0215E988 +0x3C bit
 /// 0x20000000.</item>
 /// </list>
-/// Note: the port's collision +0x78 of a character is rebuilt by the stage contact each frame (keeping only 0x04200000), so
-/// FUN_0207D11C's bit 0x20000 does not survive to the next frame.
+/// FUN_0207D11C's bit 0x20000 (traced 2026-12-16): its own guard (copy +0x90 → +0x98 once) and the stage contact's
+/// pass-through test (+0x78 &amp; 0xE0000, 0x0207E864) read it; the hit pass's rebuild (&amp; 0xECBFC800) keeps it, and the
+/// grab joints set / clear it too (FUN_0207C190's kind-1 loop, FUN_0207C070).
 /// </summary>
 public sealed partial class BattleFighterLink
 {

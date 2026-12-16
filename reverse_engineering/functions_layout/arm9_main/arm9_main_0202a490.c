@@ -1,5 +1,8 @@
 
-void FUN_0202a490(int param_1,int param_2)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c::vfunc_21 [class-virtual] slot 21 of vtable
+   0209647c (own slot, not inherited) */
+
+void ALWidgetBase_0209c1e0_Part_0209647c::vfunc_21(int param_1,int param_2)
 
 {
   int iVar1;

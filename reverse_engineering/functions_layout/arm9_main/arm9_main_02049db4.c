@@ -1,5 +1,9 @@
 
-void FUN_02049db4(undefined4 param_1,undefined4 *param_2,undefined4 *param_3,undefined4 *param_4)
+/* JUS-CLASS jus_Class_02096320::vfunc_13 [class-virtual] slot 13 of vtable 02096320 (own slot, not
+   inherited) */
+
+void jus_Class_02096320::vfunc_13
+               (undefined4 param_1,undefined4 *param_2,undefined4 *param_3,undefined4 *param_4)
 
 {
   undefined4 local_10;

@@ -1,6 +1,10 @@
 
-void FUN_021ca854(int param_1,undefined4 *param_2,undefined4 *param_3,undefined4 *param_4,
-                 undefined4 *param_5)
+/* JUS-CLASS ALTextDS_021d4ae4::vfunc_39 [class-virtual] slot 39 of vtable 021d4ae4 (own slot, not
+   inherited) */
+
+void ALTextDS_021d4ae4::vfunc_39
+               (int param_1,undefined4 *param_2,undefined4 *param_3,undefined4 *param_4,
+               undefined4 *param_5)
 
 {
   undefined2 uVar1;

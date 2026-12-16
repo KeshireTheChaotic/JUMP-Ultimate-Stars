@@ -8,7 +8,7 @@ void jus_Class_02095ea0::vfunc_22(int param_1,uint param_2,undefined4 param_3,un
   code *pcVar1;
   
   if (param_2 < *(uint *)(param_1 + 0x28)) {
-    FUN_02010728();
+    jus_Class_02095b3c::vfunc_22();
     return;
   }
   pcVar1 = *(code **)(**(int **)(param_1 + 0x2c) + 0x58);

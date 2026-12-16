@@ -24,7 +24,7 @@ ALWidgetBase_0209c1e0::ALWidgetBase_0209c1e0
   iVar1 = FUN_0201a228(0x30);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_0209647c::jus_Class_0209647c();
+    uVar2 = ALWidgetBase_0209c1e0_Part_0209647c::ALWidgetBase_0209c1e0_Part_0209647c();
   }
   param_1[0x14] = uVar2;
   uVar2 = (*param_2)(param_1);

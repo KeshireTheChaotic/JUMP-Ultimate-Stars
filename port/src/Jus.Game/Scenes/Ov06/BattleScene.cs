@@ -466,6 +466,8 @@ public sealed partial class BattleScene : ISceneTask
         deck.InitBattleHp(_chrB, k => KomaOf(k) is { } ko && _params is not null ? _params(ko.Character, ko.CharaType) : null,
             _tables.ReadRange(0x02092E34, 8));
         ApplyHelp(deck);                                                             // FUN_02077768's help loop (BattleScene.Support.cs)
+        deck.InitAbilityEntries(k => KomaOf(k) is { } ko && _params is not null ? _params(ko.Character, ko.CharaType) : null,
+            _help.GetValueOrDefault(deck));                                         // +0x49 / +0x4A..+0x4C, +0x5CC, +0x5CD
     }
 
     /// <summary>FUN_02157328 for the scene's parts: the CharaData switches to the koma's character (FUN_0215F138), the
@@ -699,6 +701,7 @@ public sealed partial class BattleScene : ISceneTask
         _floors?.Callbacks();                                                       // floor callbacks FUN_0208608C (object manager 0x9F000)
         _moves.Step();                                                              // 0xA1000
         _floors?.StepMoves();                                                       // (the floors' move objects, 0xA1000)
+        _jointPool.Recycle();                                                       // FUN_0207C190 → FUN_0207C3A8 (0xA2000)
         GripJoints();                                                               // kind-2 joints (grips), FUN_0207C190's first loop
         _floorCol?.Carry();                                                         // kind-0 joints FUN_0207C190 (0xA2000)
         _hits?.Joints?.Step();                                                      // kind-1 joints, FUN_0207C190's third loop
@@ -726,6 +729,7 @@ public sealed partial class BattleScene : ISceneTask
         for (int i = n - 1; i >= 0; i--)                                             // motions 0xC0000
         {
             if (_fighters[i] is not { } f) continue;
+            if (!_hitStop.Runs(1u << i)) continue;                                  // motion node + pursuer: group 1 << player
             f.ColProps?.Apply(f.Motions, f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame);   // evaluate at the current time
             StepPursuer(f);
             StepGenerators(f);                                                      // the GN targets' tracks (BattleScene.Generators.cs)
@@ -878,6 +882,7 @@ public sealed partial class BattleScene : ISceneTask
             m.Y = m.PrevY = f.RespawnY;
             f.SetFacing(f.RespawnLeft);
         }
+        public void SnapPursuer(int player) => s.SnapPursuer(player);              // FUN_02161888 (BattleScene.CharacterOverlays.cs)
         public void CameraNext() => s._camera.FollowNext();
         public bool Local(int player) => player == s._setup.LocalPlayer;
         public void CancelHitStop() => s._flow?.CancelHitStop();
@@ -908,6 +913,7 @@ public sealed partial class BattleScene : ISceneTask
         {
             s._objMan?.FreezeMoves(true);                                            // FUN_02083810(1)
             s._shots?.Freeze();                                                      // FUN_0216AC78
+            if (s._stage is { } st) st.MapFlags |= 8;                                // FUN_02162D18(battle +0x104 = the map): conveyors off
             if (s._supports is { } sp) sp.Asleep = true;                             // FUN_02168CCC
             s._hitStop.Enter(moverMask, s._moves.Objects, [.. s._fighters.Select(f => f?.Move)]);
         }
@@ -915,6 +921,7 @@ public sealed partial class BattleScene : ISceneTask
         {
             s._objMan?.FreezeMoves(false);                                           // FUN_02083810(0)
             s._shots?.Thaw();                                                        // FUN_0216ACA0
+            if (s._stage is { } st) st.MapFlags &= ~8u;                              // FUN_02162D28
             if (s._supports is { } sp) sp.Asleep = false;                            // FUN_02168CE0
             s._hitStop.Leave(s._moves.Objects);
             BattleDisplay.SetMasterBrightness(G.Platform.TopScreen, 0);             // FUN_0214E374(top display, 0) at 0x0214DD2A

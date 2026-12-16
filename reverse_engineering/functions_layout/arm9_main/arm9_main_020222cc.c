@@ -4,7 +4,7 @@ void FUN_020222cc(int param_1)
 {
   int iVar1;
   
-  FUN_02027a1c();
+  ALObjectImp_020990e0::vfunc_26();
   if ((*(byte *)(param_1 + 0x29) & 1) != 0) {
     return;
   }

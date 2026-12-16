@@ -206,11 +206,24 @@
   FUN_0215C278, pit FUN_0215C360, 0x0215C704, guard exit 0x0215EED8, koma switch FUN_0215F324). 0x020AFC41 is set
   only by TopMenu_CharaCreate (ov00 0x02155CB4) and cleared by its cleanup 0x0215608C. Ov06CharaSprite draws a
   cell's parts ascending (last part in front). Open: items / grips / support objects' DrawPrio (drawn behind the
-  ordered 3D drawables), the SP01 Alpha / DrawPrio tracks, the layer priority swap (kind 4), the ParentLink node's task priority 0x8C000 (FUN_02012964; no visible effect) and vfunc 0x24.
+  ordered 3D drawables), the SP01 Alpha / DrawPrio tracks (2026-12-15: about 60 motions, mostly supports; the 2D sprite
+  draw jus_TagSPD2::vfunc_07 0x0203F5C8 builds normal-mode OBJs and reads no colour alpha, so for OBJ characters the
+  tracks only matter through the drawable's DrawPrio / FUN_02015008; supports draw as OBJ through their CharaData node at
+  DrawPrio 0xA1000, FUN_021690CC / FUN_0215F578), the ParentLink node's task priority 0x8C000 (FUN_02012964; no visible
+  effect); its vfunc 0x24 sets the task user value +0x10, which no effect function reads (2026-12-16). The layer priority bands
+  (kind 4, FUN_02085314) are translated (BattleMapObjLayerAnim.cs, drawn by BattleDrawOrder); the conveyor pause
+  FUN_02084CB8 / FUN_02084D0C is wired and, as in the original, only sleeps kinds 0–2 (2026-12-15).
+  Support GN nodes (2026-12-15): the support node tree (FUN_02010BB4(0, base + 0x020924A4[type], 0), ALOD 'C') gives
+  the GN nodes, evaluated in the motion task; note commands 4 / 5 act on them; FUN_02074CF4's templates base + 0x38
+  (with chr/<name>.aar) and base + type·0x20 + 0x60 are registered at creation (BattleSupportTests +1).
+  Props reset deletion (2026-12-15): FUN_0207B274 deletes a work node whose +0x10 meets the collision manager's +0x98
+  (0x50000000, Battle_ColPrmManCreate 0x0207C4C0: types 1 / 2 / 12), through FUN_0207B1C0 and the record removal
+  FUN_0207D858 (BattleColProps.Reset, BattleColManager.RemoveWork). Hit-stop sets map +0x3C bit 3 (FUN_02162D18 /
+  D28), which stops the conveyors. Grips draw at 0xA3000 (BattleMapGripInit → FUN_02085AAC).
 - Stage objects (2026-11-18, agent B): breakable walls (`BattleMapWall.cs`: BattleMapInitWall 0x021671E8, damage
   FUN_02166FD4 → FUN_02167740 → FUN_02167958, break FUN_02167A20 / FUN_02162BA4, the collision manager's +0xFC pass
   FUN_0207E664 on list +0x70) and the moving floors as collision objects (`BattleMapFloorCol.cs`: +0x34 = 0x800 objects,
-  list +0x98, FUN_02080660 / FUN_020802D0 landing, kind-0 joints FUN_0207BEF4 / FUN_0207C190 carrying the rider,
+  list +0x98, FUN_02080660 / FUN_020802D0 landing (+0x78 |= 0x202 on any landed object, items included — fixed 2026-12-16), kind-0 joints FUN_0207BEF4 / FUN_0207C190 carrying the rider,
   FUN_0207E148 / 0x0207E06C queries, FUN_02085D00 in the pit test). Frame order now: hit pass 0x9E000 (+ floor landing)
   → floor callbacks 0x9F000 (FUN_02083F94, list 0 of FUN_02083B74) → move step 0xA1000 → joints 0xA2000 → floor records
   0xA4000 → walls (+0xFC) and the stage contact (+0x104) — the manager task FUN_0207FB60 is at 0xA5000. Kind 6 in the
@@ -277,9 +290,10 @@
   BattleChoiceModeTests. The other EndChoice callers (2026-12-01, `BattleScene.SuddenDeath.cs`, `BattleFighterLink.SuddenDeath.cs`):
   Battle_Add's sudden-death start 0x0214D858 (FUN_02150318: rules 3 / 7): rank 0 → FUN_02156FA4 (veneer to FUN_02078A30) +
   FUN_0207871C(deck, 1); else FUN_02156FB4 (note task asleep FUN_02155674, EndChoice, hidden, col +0x3C 0x30000000,
-  FUN_0215CD2C → 0x1B; the pursuer FUN_02161800 is not ported) + marker hide FUN_02168660 + FUN_0215200C + FUN_0207871C(deck, 0);
+  FUN_0215CD2C → 0x1B; the pursuer FUN_02161800 hides it unless its +0x18 is −1) + marker hide FUN_02168660 + FUN_0215200C + FUN_0207871C(deck, 0);
   camera FUN_02152028 / FUN_02152078 (BattleSuddenDeathTests). Open: the support's GN commands 4 / 5 and effect
-  templates, FUN_02169344 (+0x3A bit 4, never set), BattleCharaInfo +0x46, the note task's group mask (FUN_02155658).
+  templates, FUN_02169344 (+0x3A bit 4, never set), BattleCharaInfo +0x46. Done 2026-12-16: the note task's group mask
+  (FUN_02155658, 0x10 << p) and the deck's ability entries (FUN_020769CC / FUN_02077768 / FUN_02077C0C, `InitAbilityEntries`).
 - Items (2026-11-25, agent 3): `BattleMapItem.cs` (BattleMapLoadItem 0x021644C4, task FUN_021650D0 at 0x8A000, items /
   boxes / coins / bomb / strike and their callbacks up to FUN_02166B14), `BattleScene.Items.cs` (load, task, KO / wait / note
   0xB drops FUN_0215D258 / FUN_021585D4), `BattleDirectContact.cs` (FUN_02081DDC on list +0x48 after the guard passes:
@@ -584,8 +598,18 @@ Next:
   holder hits), the stage contact's attached-object pass, FUN_0207FB60's FUN_0207CCD4 for released objects. Character:
   damage state 0x0215AF34 → 0x0215B568 with v = 0 while held, 0x0215B648 waits while +0x28 ≠ 0; pit FUN_0215C360 /
   0x0215C488 / 0x0215C5D4 and state 0x15 release; note condition 10 / code 0x48; shot record flag 0x400000. Test:
-  BattleColJointTests (a real grab: op_b_04 motion 0x2B holds the opponent about 100 frames). Not translated: the shared
-  0x80-joint pool, FUN_0207D858 (record removal).
+  BattleColJointTests (a real grab: op_b_04 motion 0x2B holds the opponent about 100 frames). The shared 0x80-joint pool
+  (0x0207BD40, recycled by FUN_0207C3A8) is `BattleJointPool` (2026-12-16); FUN_0207D858 (record removal) done 2026-12-15.
+  A join on an empty pool links a null joint into both +0x28 lists (FUN_02082780 / FUN_02082984); the stage contact
+  0x0207EBA8, FUN_0207FBD0 and FUN_02080F14 then read address 8 / 0x10 (no MPU region below 0x01000000: data abort) and
+  FUN_0207D418 loops on it (FUN_0207C070(0) returns), so `BattleColJoint.IsNull` halts the game (`JusGame.Halt`, 2026-12-16).
+- Note command 0x21 (0x02157E14, 2026-12-16): the slot-+0x84 shot (record type 0xD = type 13, the only shot with its own
+  note track at object +0x18) jumps to a Marker key through its controller's vfunc 0xEC (`BattleShotNode.JumpToMarker`).
+- Pursuer snap FUN_02161888 (2026-12-16): after FUN_02157024 in the KO states 0x0215C488 / 0x0215C5D4 / 0x0215C824 the pursuer
+  snaps to the character at its next step (+0x28 = 1) and takes its flip (`IBattleKoWorld.SnapPursuer`).
+- Hit-stop task groups (2026-12-16): FUN_0214DBCC sets the world mask 0x0FFDF900 | 1 << mover (FUN_020316E4); objects
+  run while mask & (group | 0x80000000) ≠ 0 (FUN_02027EDC / FUN_02027E7C). Groups: fighters / KO popups / status icons
+  1 << p, support notes 0x10 << p, gimmick nodes 0x400, map/item and gimmick tasks 0x20000 (`BattleHitStop.Runs`).
 
 ### CPU and item parity follow-up (2026-12-04)
 

@@ -1,5 +1,8 @@
 
-void FUN_02047d08(int param_1,int param_2)
+/* JUS-CLASS jus_Class_0209b79c::vfunc_05 [class-virtual] slot 5 of vtable 0209b79c (own slot, not
+   inherited) */
+
+void jus_Class_0209b79c::vfunc_05(int param_1,int param_2)
 
 {
   FUN_02015184();

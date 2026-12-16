@@ -1,5 +1,8 @@
 
-void FUN_02020afc(int param_1)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Derived_0209c580::vfunc_05 [class-virtual] slot 5 of vtable
+   0209c580 (own slot, not inherited) */
+
+void ALWidgetBase_0209c1e0_Derived_0209c580::vfunc_05(int param_1)
 
 {
   int iVar1;

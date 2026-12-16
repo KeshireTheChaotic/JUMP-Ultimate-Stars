@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094088::vfunc_13 [class-virtual] slot 13 of vtable 02094088 (own slot, not
+/* JUS-CLASS jus_ResHandlerNCCL::vfunc_13 [class-virtual] slot 13 of vtable 02094088 (own slot, not
    inherited) */
 
-void jus_Class_02094088::vfunc_13
+void jus_ResHandlerNCCL::vfunc_13
                (undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {

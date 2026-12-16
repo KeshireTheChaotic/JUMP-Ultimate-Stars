@@ -54,26 +54,28 @@ public sealed partial class BattleScene
     private void RegisterCharaEffects(Fighter f)
     {
         int b = f.Base & 0xFFFF00;
-        Register(b + 0x38, null);
+        RegisterEffectTemplate(b + 0x38, null);
         int type = f.Koma.CharaType;
         int id = b + type * 0x20;
         if ((b == 0x7C100 || b == 0xA4500) && type == 3) id += 7;
-        Register(id, f.Archive[..^4] + "_" + (type + 1) + ".aar");
+        RegisterEffectTemplate(id, f.Archive[..^4] + "_" + (type + 1) + ".aar");
+    }
 
-        void Register(int resId, string? archive)
+    /// <summary>FUN_020107F4(FUN_02074540, first, …): the creator of a template made of resource <paramref name="resId"/>
+    /// (motion set and bank of that id), once per id (FUN_0201088C).</summary>
+    private void RegisterEffectTemplate(int resId, string? archive)
+    {
+        if (!_effectSources.Add(resId)) return;                                 // FUN_0201088C: already registered
+        try
         {
-            if (!_effectSources.Add(resId)) return;                                 // FUN_0201088C: already registered
-            try
-            {
-                if (archive is not null && _variantsMounted.Add(archive)) _res.Mount(archive);
-                var motions = new AlmtMotionSet(_res.Read(resId, (byte)'A'));
-                var bank = new DstxBank(_res.Read(resId, (byte)'@'), t => _res.Read(t, (byte)'B'));
-                _effects.Register(bank, motions, BattleDrawable.DefaultDrawPrio);    // template: the drawable default (FUN_02074C74)
-            }
-            catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or IOException or InvalidDataException or NotSupportedException)
-            {
-                _game.Platform.Log($"Battle: character effect template 0x{resId:X} not loaded ({e.Message})");
-            }
+            if (archive is not null && _variantsMounted.Add(archive)) _res.Mount(archive);
+            var motions = new AlmtMotionSet(_res.Read(resId, (byte)'A'));
+            var bank = new DstxBank(_res.Read(resId, (byte)'@'), t => _res.Read(t, (byte)'B'));
+            _effects.Register(bank, motions, BattleDrawable.DefaultDrawPrio);    // template: the drawable default (FUN_02074C74)
+        }
+        catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or IOException or InvalidDataException or NotSupportedException)
+        {
+            _game.Platform.Log($"Battle: character effect template 0x{resId:X} not loaded ({e.Message})");
         }
     }
 }

@@ -87,7 +87,7 @@ public sealed class BattleColWorks(JusTables tables, byte[]? charaCol)
         uint obj34, uint obj38, uint obj3C)
     {
         var (f14, f18, f1C, rec) = Flags(node.Type, obj34, obj38, obj3C);
-        var box = new BattleHitBox { Owner = owner, Flags14 = f14, Flags18 = f18, Flags1C = f1C, Data = BattleAttackData.Parse(rec) };
+        var box = new BattleHitBox { Owner = owner, Flags14 = f14, Flags18 = f18, Flags1C = f1C, Data = BattleAttackData.Parse(rec), List = records };
         records.Add(box);
         if (node.Type >= 0x100)
         {

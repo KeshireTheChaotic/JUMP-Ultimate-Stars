@@ -74,6 +74,64 @@ internal static partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 
+    [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBox(nint hwnd, string text, string caption, uint type);
+
+    /// <summary>A modal error box (MB_ICONERROR | MB_OK).</summary>
+    public static void ShowError(nint owner, string text) => MessageBox(owner, text, "JUS", 0x10);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static partial nint GetWindowLongPtr(nint hwnd, int index);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static partial nint SetWindowLongPtr(nint hwnd, int index, nint value);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint hwnd, out RECT rect);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint hwnd, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO { public uint cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
+
+    private const int GWL_STYLE = -16;
+    private const uint WS_POPUP = 0x80000000;
+    private static RECT _windowedRect;
+    private static bool _fullscreen;
+
+    public static bool IsFullscreen => _fullscreen;
+
+    /// <summary>Borderless fullscreen on the window's monitor, or back to the saved window. The flip-model
+    /// swap chains (Vulkan / D3D12) get independent flip in a window that covers the monitor, so no
+    /// display-mode change is made (the DS picture is scaled anyway).</summary>
+    public static void SetFullscreen(nint hwnd, bool on)
+    {
+        if (on == _fullscreen) return;
+        const uint frameChanged = 0x0020 | 0x0004 | 0x0040;   // FRAMECHANGED | NOZORDER | SHOWWINDOW
+        if (on)
+        {
+            GetWindowRect(hwnd, out _windowedRect);
+            var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */), ref mi)) return;
+            SetWindowLongPtr(hwnd, GWL_STYLE, unchecked((nint)(WS_POPUP | WS_VISIBLE)));
+            var m = mi.rcMonitor;
+            SetWindowPos(hwnd, 0, m.left, m.top, m.right - m.left, m.bottom - m.top, frameChanged);
+        }
+        else
+        {
+            SetWindowLongPtr(hwnd, GWL_STYLE, (nint)(WS_OVERLAPPEDWINDOW | WS_VISIBLE));
+            var r = _windowedRect;
+            SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, frameChanged);
+        }
+        _fullscreen = on;
+    }
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ShowWindow(nint hwnd, int cmd);

@@ -1,5 +1,8 @@
 
-int FUN_021cbbac(int param_1,int param_2)
+/* JUS-CLASS ALFont_021d4f60::vfunc_10 [class-virtual] slot 10 of vtable 021d4f60 (own slot, not
+   inherited) */
+
+int ALFont_021d4f60::vfunc_10(int param_1,int param_2)
 
 {
   int iVar1;

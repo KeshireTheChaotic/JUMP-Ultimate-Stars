@@ -26,8 +26,8 @@ void FUN_020355bc(undefined4 *param_1)
   DAT_020a1d98 = DAT_020a1054;
   DAT_020a0e78 = 0;
   if ((DAT_020a0f7c & 1) == 0) {
-    jus_Class_02094300::jus_Class_02094300(&DAT_020a0f80);
-    FUN_0200f2b0(&DAT_020a0f80,jus_Class_02094300::vfunc_03,&DAT_020a12b4);
+    jus_ResHandlerALTX::jus_ResHandlerALTX(&DAT_020a0f80);
+    FUN_0200f2b0(&DAT_020a0f80,jus_ResHandlerALTX::vfunc_03,&DAT_020a12b4);
     DAT_020a0f7c = DAT_020a0f7c | 1;
   }
   puVar1 = &DAT_020a19e4 + DAT_020a0cfc;

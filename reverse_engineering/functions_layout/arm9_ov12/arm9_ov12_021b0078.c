@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_021d068c::vfunc_25 [class-virtual] slot 25 of vtable 021d068c (own slot, not
-   inherited) */
+/* JUS-CLASS ALWidgetBaseImp_Derived_021d149c_Part_021d068c::vfunc_25 [class-virtual] slot 25 of
+   vtable 021d068c (own slot, not inherited) */
 
-undefined4 jus_Class_021d068c::vfunc_25(undefined4 param_1)
+undefined4 ALWidgetBaseImp_Derived_021d149c_Part_021d068c::vfunc_25(undefined4 param_1)
 
 {
   FUN_021b3b70();

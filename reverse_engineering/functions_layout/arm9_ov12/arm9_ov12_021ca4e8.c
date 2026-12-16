@@ -1,8 +1,8 @@
 
-/* JUS-CLASS ALFont_021d4974::~ALFont_021d4974 [class-source-file] slot 0/1 of vtable 021d4974;
+/* JUS-CLASS ALTextDS_021d4974::~ALTextDS_021d4974 [class-source-file] slot 0/1 of vtable 021d4974;
    resets vtables (destructor) */
 
-undefined4 * ALFont_021d4974::~ALFont_021d4974(undefined4 *param_1)
+undefined4 * ALTextDS_021d4974::~ALTextDS_021d4974(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

@@ -11,7 +11,7 @@ void ALDrawLinkImp::CloneMain(undefined4 param_1)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_0209be5c::jus_Class_0209be5c(iVar1,param_1);
+  jus_TagNDGR_0209c0b4_Derived_0209be5c::jus_TagNDGR_0209c0b4_Derived_0209be5c(iVar1,param_1);
   return;
 }
 

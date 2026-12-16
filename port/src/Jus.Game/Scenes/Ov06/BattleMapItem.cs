@@ -220,9 +220,9 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
 /// picker the item record's data +4 / +5 (heal / gauge, read by FUN_02158B20 in BattleFighterLink.Ability.cs) and
 /// +0x172 / +0x173 status starts (FUN_02158ED0).</para>
 ///
-/// Open: whether the 0x8A000 task pauses with
-/// the map's +0x3C bit 8 during hit-stop (FUN_02162D18; the task callback 0x02162E54 does not test it), the deletion branch
-/// of the props reset FUN_0207A878 (collision manager +0x98 &amp; node +0x10).
+/// The 0x8A000 task is not gated by hit-stop: the map's FUN_02162D18 / FUN_02162D28 only set / clear map +0x3C bit 3,
+/// which the conveyor readers FUN_021629A4 / FUN_02162A1C test, and the task callback 0x02162E54 tests nothing. The props
+/// reset's deletion branch is translated (BattleColProps.Reset).
 /// </summary>
 public sealed class BattleMapItems
 {

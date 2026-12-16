@@ -122,7 +122,6 @@ internal sealed class BattleAiWorld(
     public uint Col158(int player) => fighter(player)?.Col?.Dealt158 ?? 0;                              // col +0x158
     public uint Col34(int player) => fighter(player)?.Col?.Flags34 ?? 0;                                // col +0x34
     public byte Chara1E7(int player) => (byte)(Chara(player)?.FallTimer ?? 0);                          // chara +0x1E7
-    // Not modelled yet (interface defaults): chara +0xC4 (0), +0x115 (−1), +0x11D (0).
 
     /// <summary>bin/chr_s.bin (*(0x0214BD80 + 0x48)), for <see cref="SupportOffset"/>.</summary>
     public BattleChrSTable? ChrS { get; init; }
@@ -169,9 +168,9 @@ internal sealed class BattleAiWorld(
     public short CharaFloorRecord(int player, int i) => fighter(player)?.Col?.FloorRec90[i] ?? -1;   // col +0x90 + 2i
 
     /// <summary>The CPU reads categories 0, 5 (gimmicks: FUN_02083CD8 by +0x34, 0x1000 / 0x82000) and 1–3 (0x100 / 0x200 /
-    /// 0x400: items) — items and gimmicks are not translated, so the lists are empty. (Moving floors are category 4 and
-    /// grips 8, which the CPU does not read.) When they exist, fill AiFieldObject.Col3C from object +0x10 → +0x3C.</summary>
-    /// <summary>FUN_0208369C(category): the object manager's lists (BattleScene.Objects.cs; set by the scene).</summary>
+    /// 0x400: items), filled from the object manager (BattleMapItem.cs / BattleMapGimmick.cs objects; Moving floors
+    /// are category 4 and grips 8, which the CPU does not read).
+    /// FUN_0208369C(category): the object manager's lists (BattleScene.Objects.cs; set by the scene).</summary>
     public IReadOnlyList<AiFieldObject> FieldObjects(int category) => FieldObjectSource?.Invoke(category) ?? [];
     public Func<int, IReadOnlyList<AiFieldObject>>? FieldObjectSource { get; set; }
     /// <summary>Note track +0x80 / +0x84 of player p's character object (BattleScene.Objects.cs; set by the scene).</summary>

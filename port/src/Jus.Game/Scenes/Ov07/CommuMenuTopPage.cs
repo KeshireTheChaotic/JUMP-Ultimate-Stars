@@ -319,7 +319,7 @@ public sealed class CommuMenuTopPage : ISceneTask
                 }
                 else if (_game.Fade.Step())
                 {
-                    _game.Platform.Sound.FadeOutMusic(0);                       // FUN_020735E4
+                    _game.Platform.Sound.ReleaseSceneSoundData();                       // FUN_020735E4
                     Finished = true;
                 }
                 break;

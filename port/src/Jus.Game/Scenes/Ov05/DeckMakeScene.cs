@@ -32,8 +32,8 @@ namespace Jus.Game.Scenes.Ov05;
 ///   message, then FUN_0214ef88 (window closed → FUN_0214fe9c) → FUN_0214efc4 (FUN_0214fe78) → idle.
 /// - Leave FUN_0214eb4c (+0x24 = arg) → FUN_0214eb78 (fade to black, speed 1) → FUN_0214eba0: store the page
 ///   (FUN_02076bbc) into the temporary deck (+0x24 = 1), or, when saving, into a new save deck (FUN_02071f20
-///   append, nothing when 0x32 exist) or the edited one, and set the save-changed flag (FUN_02070f38); stop
-///   the music (FUN_020735e4); exit code = +0x20 | +0x24 &lt;&lt; 8; unlock input (func_0x021B65CC).
+///   append, nothing when 0x32 exist) or the edited one, and set the save-changed flag (FUN_02070f38); release
+///   the scene sound data (FUN_020735e4); exit code = +0x20 | +0x24 &lt;&lt; 8; unlock input (func_0x021B65CC).
 /// - FUN_0214eff0: KomaList close (FUN_0214fe1c) → FUN_0214f020 once it is closed: store the list state
 ///   (FUN_021539e8 → 0x020AFE5C), destroy the list (FUN_0214fa38), KomaEdit_Create, SE 0x78/6.
 ///
@@ -295,7 +295,7 @@ public sealed class DeckMakeScene : ISceneTask
             }
             g.Save.AutoSaveRequested = true;                   // FUN_02070f38
         }
-        _game.Platform.Sound.FadeOutMusic(0);                  // FUN_020735e4
+        _game.Platform.Sound.ReleaseSceneSoundData();                  // FUN_020735e4
         _list = null;                                          // FUN_0214fa38
         g.Director.ExitCode = (_mode & 0xFF) | (_test & 0xFF) << 8;   // DAT_020afcb8
         AlWidgetState.InputLockAll = false;                    // func_0x021b65cc

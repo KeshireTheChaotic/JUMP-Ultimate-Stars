@@ -8,7 +8,8 @@ void FUN_0204323c(void)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_0209c808::jus_Class_0209c808(iVar1,FUN_02046ff8,0);
+  ALWidgetBase_0209c1e0_Derived_0209c808::ALWidgetBase_0209c1e0_Derived_0209c808
+            (iVar1,FUN_02046ff8,0);
   return;
 }
 

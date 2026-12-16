@@ -12,7 +12,8 @@ ALCollision_021d1e28::ALCollision_021d1e28
   undefined4 uVar3;
   
                     /* JUS-TAG source_file_inferred="ALCollision.cpp" */
-  jus_Class_021d1be8::jus_Class_021d1be8(param_1,param_2,param_4,param_4,param_4);
+  ALCollision_02094f78_Derived_021d1be8::ALCollision_02094f78_Derived_021d1be8
+            (param_1,param_2,param_4,param_4,param_4);
   *param_1 = &vftable;
   param_1[0x1a] = *param_3;
   if (DAT_021d5120 == (int *)0x0) {

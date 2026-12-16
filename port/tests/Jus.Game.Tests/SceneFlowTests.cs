@@ -95,6 +95,29 @@ public sealed class SceneFlowTests
     private DirectorWork D => _game.Globals.Director;
 
     [Fact]
+    public void UnavailableSceneDoesNotAcceptDebugExitCodes()
+    {
+        var platform = new FakePlatform();
+        var game = new JusGame(platform);
+        game.Start();
+        var director = game.Globals.Director;
+        director.SceneId = (int)SceneId.StageSelect;
+        director.Params[6].Arg = 1; // Communication-dependent StageSelect remains unavailable.
+        director.ExitCode = 42;
+
+        platform.Input = InputState.Next(default, PadButtons.Right, false, 0, 0);
+        game.Frame();
+        platform.Input = InputState.Next(platform.Input, PadButtons.A, false, 0, 0);
+        game.Frame();
+        game.Frame();
+
+        var scene = Assert.IsType<PlaceholderScene>(game.Director.Current);
+        Assert.False(scene.Finished);
+        Assert.Equal(42, director.ExitCode);
+        Assert.Equal((int)SceneId.StageSelect, director.SceneId);
+    }
+
+    [Fact]
     public void BootStartsAtCopyrightThenOpeningThenTitle()
     {
         _game.Start();
@@ -191,7 +214,8 @@ public sealed class SceneFlowTests
         _game.Frame();                     // exit: FUN_0207120c(8, 1) + FUN_0206e590 → autosave task
         Assert.Equal(8u, _game.Globals.Save.ProgressFlags);
         Assert.Equal([SceneId.Ending, null], _created);
-        for (int i = 0; i < 40 && _created.Count < 3; i++) _game.Frame();
+        // an empty backup: RecordSave writes both copies whole, 2 × 0x20 chunks = 64 frames in FUN_02034C94, plus the fades
+        for (int i = 0; i < 120 && _created.Count < 3; i++) _game.Frame();
         Assert.Equal([SceneId.Ending, null, (SceneId)3], _created);
         Assert.False(_game.Globals.Save.AutoSaveRequested);
         Assert.False(D.AutoSavePending);

@@ -1,7 +1,9 @@
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+/* JUS-CLASS jus_HwBgLayer::vfunc_23 [class-virtual] slot 23 of vtable 0209abc8 (own slot, not
+   inherited) */
 
-void FUN_0203c4bc(int *param_1)
+void jus_HwBgLayer::vfunc_23(int *param_1)
 
 {
   int iVar1;

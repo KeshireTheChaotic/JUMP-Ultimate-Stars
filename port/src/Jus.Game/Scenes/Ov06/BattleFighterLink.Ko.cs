@@ -17,6 +17,8 @@ public interface IBattleKoWorld
     void SelfKo(int player, bool hasKomaLeft);
     /// <summary>FUN_02157024: back to the start position (chara +0x1C4/+0x1C8, speed 0) and facing (+0x1EA).</summary>
     void Respawn(int player);
+    /// <summary>FUN_02161888(chara +0x1B8): the pursuer snaps to the character at its next step.</summary>
+    void SnapPursuer(int player) { }
     /// <summary>FUN_02152028: the camera follows the next player.</summary>
     void CameraNext();
     /// <summary>Chara +0x1EB: the player is driven by this console's pad.</summary>
@@ -202,6 +204,7 @@ public sealed partial class BattleFighterLink
                 return false;
             case 0x7C:
                 World?.Respawn(Player);                                           // FUN_02157024 (+ FUN_02161888)
+                World?.SnapPursuer(Player);                                       // FUN_02161888
                 _ko1E8 = 0x2D;
                 return false;
         }
@@ -271,6 +274,7 @@ public sealed partial class BattleFighterLink
         if (_ko1E8++ > 0x20)
         {
             World?.Respawn(Player);
+            World?.SnapPursuer(Player);                                           // FUN_02161888 (0x0215C488)
             Chara.SetMotion(0xF);
             _f.Col3C |= NoBody;
             Chara.Request(0x18, _koWait!, null, 0x10);
@@ -283,6 +287,7 @@ public sealed partial class BattleFighterLink
         if (Chara.Slot.FirstFrame())
         {
             World?.Respawn(Player);
+            World?.SnapPursuer(Player);                                           // FUN_02161888 (0x0215C5D4)
             _f.Col3C &= ~NoHurt;
         }
         ReleaseGrabJoints();                                                      // FUN_0207D418

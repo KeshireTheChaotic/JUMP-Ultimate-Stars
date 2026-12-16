@@ -86,6 +86,8 @@ public sealed class BattleCharaParams
     public int Entry4A { get; }
     public int Entry4B { get; }
     public int Entry4C { get; }
+    /// <summary>The character's ability type 2 sub 4 count (FUN_020779A4: deck +0x5CC + 1 each, max 0x10).</summary>
+    public int LimitAdds { get; }
     /// <summary>The ability list (entry +0x1B…, ids into ability.bin).</summary>
     public IReadOnlyList<int> Abilities { get; }
     /// <summary>chara +0x128 / +0x12C.</summary>
@@ -125,7 +127,7 @@ public sealed class BattleCharaParams
 
         // FUN_02077768 (battle koma part): five ids from chr_b +3
         var list = new List<int>();
-        int e4a = 0, e4b = 0, e4c = 0;
+        int e4a = 0, e4b = 0, e4c = 0, limit = 0;
         var hpAdds = new List<int>();
         for (int k = 0; k < 5; k++)
         {
@@ -143,7 +145,8 @@ public sealed class BattleCharaParams
                     case 5: e4a = (byte)param; break;                         // FUN_02077944
                     case 6: e4b = (byte)param; break;                         // FUN_02077954
                     case 7: e4c = (byte)param; break;                         // FUN_02077964
-                    // 0..2: FUN_0207793C (nothing); 4: FUN_020779A4 (deck +0x5CC, not a character value)
+                    case 4: limit++; break;                                   // FUN_020779A4 (deck +0x5CC)
+                    // 0..2: FUN_0207793C (nothing)
                 }
             }
         }
@@ -153,6 +156,7 @@ public sealed class BattleCharaParams
         Hp = hp;
         HpAbilityAdds = hpAdds;
         Entry4A = e4a; Entry4B = e4b; Entry4C = e4c;
+        LimitAdds = limit;
         Abilities = list;
 
         // FUN_0215FAC4: type 0 → bit (FUN_0215FB3C); type 1 (FUN_0215FB64) and 2 (FUN_0215FB78) set none

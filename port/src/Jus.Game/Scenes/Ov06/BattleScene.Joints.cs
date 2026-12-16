@@ -8,7 +8,10 @@ namespace Jus.Game.Scenes.Ov06;
 /// </summary>
 public sealed partial class BattleScene
 {
-    private BattleColJoints NewJoints() => new() { Grips = () => _grips };
+    /// <summary>The joint manager's pool of 0x80 joints, shared by the kind-0 floor, kind-1 grab and kind-2 grip joints.</summary>
+    private readonly BattleJointPool _jointPool = new();
+
+    private BattleColJoints NewJoints() => new() { Grips = () => _grips, Pool = _jointPool, Abort = _game.Halt };
 
     /// <summary>The kind-1 joints (for tests and the CPU).</summary>
     public IReadOnlyList<BattleColJoint> GrabJoints => _hits?.Joints?.Joints ?? [];

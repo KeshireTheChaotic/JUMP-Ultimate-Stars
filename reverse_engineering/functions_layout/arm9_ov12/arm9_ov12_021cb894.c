@@ -16,7 +16,7 @@ ALFont_021d4fb8::ALFont_021d4fb8
   if ((param_5 == 0) &&
      (iVar1 = thunk_FUN_0201a228(8,s_ALFont_cpp_021d5060,&DAT_021d4e5c,0x432), param_5 = 0,
      iVar1 != 0)) {
-    param_5 = jus_Class_021d4f18::jus_Class_021d4f18();
+    param_5 = ALFont_021d4fb8_Part_021d4f18::ALFont_021d4fb8_Part_021d4f18();
   }
   uVar2 = FUN_02035f84(param_2);
   ALFont_021d5010::ALFont_021d5010(param_1,param_5,uVar2,param_2);

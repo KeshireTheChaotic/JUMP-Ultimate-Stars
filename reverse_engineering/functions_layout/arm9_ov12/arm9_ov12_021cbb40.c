@@ -1,5 +1,8 @@
 
-void FUN_021cbb40(int param_1,short *param_2,undefined4 param_3)
+/* JUS-CLASS ALFont_021d4f60::vfunc_17 [class-virtual] slot 17 of vtable 021d4f60 (own slot, not
+   inherited) */
+
+void ALFont_021d4f60::vfunc_17(int param_1,short *param_2,undefined4 param_3)
 
 {
   short sVar1;

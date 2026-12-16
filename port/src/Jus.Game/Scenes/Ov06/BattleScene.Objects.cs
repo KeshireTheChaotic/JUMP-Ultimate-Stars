@@ -13,8 +13,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// FUN_0207FB60, 0xA5000) for the objects of list +0x28; the motions 0xC0000.
 /// The object control manager (Battle_ObjCtrlManCreate 0x02168B88, support koma objects) is BattleScene.Support.cs. The shot
 /// slots' clears FUN_021585B8 (koma switch 0x02157328, attack exit 0x0215A6AC, damage 0x0215A978) run through
-/// <see cref="BattleFighterLink.ShotSlotsClear"/>. Command 0x21 (0x02157E14: the slot-+0x84 shot's note track jumps to a
-/// marker, vfunc 0xEC) is not translated: the shot node has no marker jump.
+/// <see cref="BattleFighterLink.ShotSlotsClear"/>. Command 0x21 (0x02157E14) jumps the slot-+0x84 shot (always a record-type-0xD
+/// = type-13 shot, the only one with its own note track) to a Marker key through its motion controller's vfunc 0xEC.
 /// </summary>
 public sealed partial class BattleScene
 {
@@ -80,6 +80,12 @@ public sealed partial class BattleScene
             else if (cmd == 0x19 && _trackShots[p][1] is { } s19 && _fighterObjs.ElementAtOrDefault(p) is { } o19)
                 BattleShotManager.Attach(s19, o19);                                  // 0x02157DD8: FUN_0216FA9C(slot +0x84, chara +0x1A8)
             else if (cmd == 0x1A && _trackShots[p][1] is { } s1a) BattleShotManager.Detach(s1a);   // 0x02157DF0: FUN_0216FB04
+            else if (cmd == 0x21 && _trackShots[p][1] is { Obj.Node: BattleShotNode n21, Notes: { } t21 })
+            {
+                // 0x02157E14: FUN_02158000(slot +0x84) = shot +0x2C (the object), its note track +0x18 → +0x88 → +4 → +0x68,
+                // vfunc 0xEC(arg); the controller sets the current and previous time (0x0201F9B8)
+                if (n21.JumpToMarker(arg) is { } j21) t21.SyncFrame(j21.Frame);
+            }
         };
     }
 
@@ -209,7 +215,9 @@ public sealed partial class BattleScene
     }
 
     /// <summary>The stage contact 0x0207E864 for the other objects in the collision manager's list +0x28 (FUN_0207F480:
-    /// +0x78 bit 0x10000 and +0x34 bit 0x800 clear), with the body node's box.</summary>
+    /// +0x78 bit 0x10000 and +0x34 bit 0x800 clear), with the body node's box. A landing on a moving floor this pass
+    /// (FUN_020802D0 line `+0x78 |= 0x202`, for any object of list +0x80, not only characters) goes in first, as for the
+    /// fighters, so items resting on a moving floor are grounded.</summary>
     private void ObjectsStageContact()
     {
         if (_stage is null) return;
@@ -218,7 +226,8 @@ public sealed partial class BattleScene
             var col = o.Col!;
             if ((col.Flags78 & 0x10000) != 0 || (col.Flags34 & 0x800) != 0) continue;
             var body = o.ColObj?.BodyNode;
-            col.Flags78 = _stage.Contact(col.Move, body?.Cur, body?.Prev ?? body?.Cur, col.Flags78, out _, col, o.Records);
+            uint landed = _floorCol?.LandedBits(col) ?? 0;                          // FUN_020802D0: +0x78 |= 0x202 on any object
+            col.Flags78 = _stage.Contact(col.Move, body?.Cur, body?.Prev ?? body?.Cur, col.Flags78 | landed, out _, col, o.Records);
         }
     }
 
@@ -232,8 +241,10 @@ public sealed partial class BattleScene
         {
             var o = live[i];
             if (o.Chara is not null || o.Node is not { } node) continue;
+            if (node.TaskGroup is { } g && !_hitStop.Runs(g)) continue;              // off the run list (BattleHitStop)
             if (node.CollisionMotion is { } cm) o.Props?.Apply(cm.Set, cm.MotionId, cm.Starts, cm.Frame);
             if (node is BattleItemNode item) item.StepGenerators(_effects, o);
+            else if (node is BattleSupportNode support) support.StepGenerators(_effects, o);
             node.StepMotion();
             if (node is BattleItemNode { LoopJumped: true } loop)
             {

@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02099cf8::jus_Class_02099cf8 [class-default] stores vtable 02099cf8 into
-   *this (constructor) */
+/* JUS-CLASS ALObjectImp_020990e0_Derived_02099cf8::ALObjectImp_020990e0_Derived_02099cf8
+   [class-derived] stores vtable 02099cf8 into *this (constructor) */
 
-int * jus_Class_02099cf8::jus_Class_02099cf8
+int * ALObjectImp_020990e0_Derived_02099cf8::ALObjectImp_020990e0_Derived_02099cf8
                 (int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {

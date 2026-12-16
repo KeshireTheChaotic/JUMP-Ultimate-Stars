@@ -55,6 +55,8 @@ class ScreenWorkspace(SuiteWorkspace):
         self.layout_render_info = None
         self.show_outside = tk.BooleanVar(value=False)
         self.mode = tk.StringVar(value='Scenes')
+        self.show_selection = tk.BooleanVar(value=False)
+        self.motion_tick = tk.StringVar(value='0')
         self.scene_id: int | None = None
         self._scene_manifest = None
         self._scene_by_id: dict[int, dict] = {}
@@ -84,6 +86,11 @@ class ScreenWorkspace(SuiteWorkspace):
         for choice in ('Scenes', 'Screens', 'Elements'):
             ttk.Radiobutton(h, text=choice, value=choice, variable=self.mode,
                             command=self._mode_changed).pack(side='left', padx=3)
+        ttk.Button(h, text='Fit LCDs', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=6)
+        # Keep game composition controls apart from individual resource tools.
+        self.scene_controls = ttk.Frame(self.view_panel.body)
+        self.scene_controls.pack(fill='x', padx=4, pady=2)
+        h = self.scene_controls
         ttk.Label(h, text='Variant').pack(side='left', padx=(8, 2))
         self.variant_combo = ttk.Combobox(h, textvariable=self.scene_variant,
                                           state='disabled', width=25)
@@ -94,6 +101,15 @@ class ScreenWorkspace(SuiteWorkspace):
                                          state='disabled', width=14)
         self.series_combo.pack(side='left', padx=2)
         self.series_combo.bind('<<ComboboxSelected>>', self._scene_variant_changed)
+        ttk.Label(h, text='Motion tick').pack(side='left', padx=(8, 2))
+        tick = ttk.Spinbox(h, from_=0, to=600, width=5, textvariable=self.motion_tick,
+                           command=self._motion_tick_changed)
+        tick.pack(side='left', padx=2)
+        tick.bind('<Return>', self._motion_tick_changed)
+        ttk.Checkbutton(h, text='Selection outlines', variable=self.show_selection,
+                        command=lambda: self.view.redraw()).pack(side='left', padx=4)
+        h = ttk.Frame(self.view_panel.body)
+        h.pack(fill='x', padx=4, pady=2)
         ttk.Button(h, text='Edit selected sprite', style='Accent.TButton',
                    command=self._edit_selected_widget).pack(side='left', padx=(8, 2))
         ttk.Button(h, text='Edit source data…', style='Accent.TButton',
@@ -117,7 +133,6 @@ class ScreenWorkspace(SuiteWorkspace):
         self.panel_spin.bind('<FocusOut>', self._layout_panel_changed)
         ttk.Checkbutton(h, text='Whole layers', variable=self.show_outside, style='Toolbar.TCheckbutton',
                         command=lambda: self.view.redraw()).pack(side='right', padx=6)
-        ttk.Button(h, text='Frame', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=6)
         self.view = self.make_viewport(on_draw=self._draw, on_press=self._scene_press,
                                        origin_frac=(0.3, 0.06), zoom=2)
         self.view.canvas.bind('<Double-Button-1>', self._scene_double_click)
@@ -187,7 +202,18 @@ class ScreenWorkspace(SuiteWorkspace):
                 self.tree.selection_set('scene:3')
                 self.tree.see('scene:3')
 
+    def _motion_tick_changed(self, _event=None):
+        try:
+            tick = int(self.motion_tick.get())
+            if not 0 <= tick <= 600:
+                raise ValueError
+        except ValueError:
+            self.app.status.set('Motion tick must be 0–600.')
+            return
+        self._refresh_scene_widgets()
+
     def _mode_changed(self):
+        self.motion_tick.set('0')
         self.scene_variant.set('')
         self.scene_series.set('')
         self.variant_combo.configure(values=(),state='disabled')
@@ -428,6 +454,9 @@ class ScreenWorkspace(SuiteWorkspace):
         if scene is None:
             return
         same_scene = self.scene_id == scene_id
+        if not same_scene:
+            # Start the title in its settled, recognizable authored state.
+            self.motion_tick.set('30' if scene_id == 2 else '0')
         if not preserve_selection or not same_scene:
             self.scene_variant.set('')
             self.scene_series.set('')
@@ -462,10 +491,14 @@ class ScreenWorkspace(SuiteWorkspace):
             scene = self._scene_by_id.get(self.scene_id, {})
             variant = self._variant_options.get(self.scene_variant.get())
             effective = screenextras.scene_widgets_override(scene,variant)
+            try:
+                tick = max(0, min(600, int(self.motion_tick.get())))
+            except ValueError:
+                tick = 0
             self._scene_widgets, failures = screencomposition.visible_widgets(
-                self.app.root_data,effective)
+                self.app.root_data,effective,tick)
             self._scene_extras, extra_failures = screenextras.visible_extras(
-                self.app.root_data,scene,variant)
+                self.app.root_data,scene,variant,tick=tick)
             failures.extend(extra_failures)
             if failures:
                 self._probs = list(getattr(self, '_probs', [])) + [(m, 'warn') for m in failures]
@@ -1181,7 +1214,7 @@ class ScreenWorkspace(SuiteWorkspace):
                     self._scene_widgets + self._scene_extras,name)
                 vp.add_image(pixels,ox,oy)
             chosen = self._scene_selected()
-            if chosen:
+            if chosen and self.show_selection.get():
                 ox, oy = ORIGIN[chosen.screen]
                 x0, y0 = max(0, chosen.image_x), max(0, chosen.image_y)
                 x1, y1 = min(SW, chosen.image_x + chosen.image.width), min(SH, chosen.image_y + chosen.image.height)
@@ -1227,11 +1260,11 @@ class ScreenWorkspace(SuiteWorkspace):
             except (ValueError,KeyError,IndexError,OSError):
                 pass
         for name, (ox, oy) in ORIGIN.items():
-            hot = self.sel and self.cfg.get(self.sel, {}).get('screen') == name
+            hot = (self.mode.get() != 'Scenes' or self.show_selection.get()) and self.sel and self.cfg.get(self.sel, {}).get('screen') == name
             vp.rect(ox, oy, ox + SW, oy + SH, outline=T.ACCENT if hot else T.MUTED, width=2 if hot else 1)
             vp.text(ox, oy - 2, f'{name.upper()} SCREEN  256×192', anchor='sw', fill=T.MUTED, font=T.MONO_SMALL)
         vp.hud.configure(text=(
-            'Original ALFT/DSIG glyph pixels + traced native BG/OBJ; scrolling frozen; hardware tint/priority/blend approximate.'
+            'Standalone scene composition | ALMT cell sampling; BG scrolling and hardware blend not simulated.'
             if self.mode.get() == 'Scenes' else
             'Original DSIG panel pixels (isolated resource; not a hardware screenshot).'
             if self.layout_image is not None else
@@ -1305,8 +1338,10 @@ class ScreenWorkspace(SuiteWorkspace):
             ins.value('Original BG variants',str(native['background_variant_count']))
             ins.evidence('Renderer entry','Direct',native['code_source'])
             ins.evidence('Preview behavior', 'Cross-checked', native['native_explanation'])
-            ins.text('Characters shown here depend on the player’s saved deck, '
-                     'so this preview does not show a fixed character.')
+            if self.scene_id == 3:
+                ins.text('Characters shown here depend on the player’s saved deck, '
+                         'so this preview does not show a fixed character.')
+            ins.text('Standalone asset composition; not a running game or complete runtime state.')
             if native['dynamic_state_unknown']:
                 ins.evidence('Active runtime state','Unknown',native['dynamic_state_unknown'])
             trace = sourceauthority.scene_sources(self.scene_id)

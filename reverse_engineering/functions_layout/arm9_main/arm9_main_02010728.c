@@ -1,5 +1,8 @@
 
-void FUN_02010728(int *param_1,undefined4 param_2)
+/* JUS-CLASS jus_Class_02095b3c::vfunc_22 [class-virtual] slot 22 of vtable 02095b3c (own slot, not
+   inherited) */
+
+void jus_Class_02095b3c::vfunc_22(int *param_1,undefined4 param_2)
 
 {
   int iVar1;

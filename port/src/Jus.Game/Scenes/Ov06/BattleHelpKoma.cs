@@ -15,8 +15,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// (max 0x10, FUN_020779A4), sub 7 its +0x4C, 0–2 nothing.</item>
 /// </list>
 /// The port feeds the appended ids into the target's <see cref="BattleCharaParams"/> (ability bits / ability-object
-/// events) and the HP adds into the target's HP. +0x4A / +0x4B / +0x4C and the sub-4 limit are collected but have no
-/// reader in the port (the deck nodes' in-play regeneration and gauge fields are not filled from the abilities).
+/// events) and the HP adds into the target's HP; <see cref="BattleDeck.InitAbilityEntries"/> puts +0x4A / +0x4B / +0x4C
+/// and the sub-4 limit into the deck (read by FUN_02077D40 and the gauge).
 /// </summary>
 public static class BattleHelpKoma
 {

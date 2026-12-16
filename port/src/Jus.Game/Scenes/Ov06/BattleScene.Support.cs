@@ -17,9 +17,11 @@ namespace Jus.Game.Scenes.Ov06;
 /// <item>Help koma (kind 2) have no CharaData (CharaData_Create's type-0 entry 0x02075068 returns), so they have no
 /// object either; their help attacks are BattleAttack's rows 13 / 14.</item>
 /// </list>
-/// Not translated: the support's GN generator nodes (note commands 4 / 5: FUN_0206C650 / FUN_0206C760 on track +0x88) and its
-/// effect templates (FUN_02074CF4's base + 0x38 / + 0x60 + type·0x20 motions); the note task's group mask (FUN_02155658 →
-/// task vfunc 0x94). Note command 0 starts the deck's choice mode (FUN_02078A04, <see cref="BattleDeck.StartChoice"/>;
+/// The support's GN generator nodes come from its node tree (FUN_02010BB4) and run in the motion task like the characters';
+/// note commands 4 / 5 (FUN_0206C650 / FUN_0206C760 on track +0x88) destroy their effects, and FUN_02074CF4's effect
+/// templates (base + 0x38, base + type·0x20 + 0x60) are registered when the support is created.
+/// The support's note track and motion node are in group 0x10 &lt;&lt; player (FUN_021574CC → FUN_02155658, FUN_0215F3E0),
+/// which the hit-stop mask never contains: both pause during every hit-stop (<see cref="BattleHitStop"/>). Note command 0 starts the deck's choice mode (FUN_02078A04, <see cref="BattleDeck.StartChoice"/>;
 /// 2026-11-30), whose pick reaches the support as deck code 10 (kind 4's target, <see cref="BattleSupportManager"/>).
 /// </summary>
 public sealed partial class BattleScene
@@ -29,7 +31,6 @@ public sealed partial class BattleScene
     private bool _chrSLoaded;
     private readonly Dictionary<(int, int), BattleSupportChara?> _supportCharas = [];
     private readonly Dictionary<BattleSupportObject, BattleShot?[]> _supportShots = [];
-    private bool _loggedSupportGn;
 
     /// <summary>The object control manager (null before the objects exist).</summary>
     public BattleSupportManager? Supports => _supports;
@@ -111,6 +112,7 @@ public sealed partial class BattleScene
         {
             var s = live[i];
             if (s.NotesAsleep || s.Notes is not { } t || s.Node is not { } n || s.Move is not { } m) continue;
+            if (!_hitStop.Runs(0x10u << s.Player)) continue;                        // group 0x10 << player (FUN_02155658)
             t.Update(n.Sprite.Frame, m, n.FacingLeft);
         }
     }
@@ -169,9 +171,8 @@ public sealed partial class BattleScene
             case 0: deck?.StartChoice((short)a5); break;                               // FUN_02078A04(chara +0x1B4, a5): choice mode
             case 2: SupportShot(player, s, a5, n.S16(6), n.S16(8)); break;                // FUN_02158470
             case 3: ClearSupportShots(s); break;                                        // FUN_0215857C
-            case 4: case 5:                                                             // FUN_0206C650 / FUN_0206C760(track +0x88)
-                if (!_loggedSupportGn) { _game.Platform.Log("Battle: the support's GN commands 4 / 5 are not wired"); _loggedSupportGn = true; }
-                break;
+            case 4: (s.Node as BattleSupportNode)?.Generators?.RemoveAll(); break;      // FUN_0206C650(track +0x88)
+            case 5: (s.Node as BattleSupportNode)?.Generators?.RemoveOldest(); break;   // FUN_0206C760(track +0x88)
             case 6: s.Obj!.SetFacing(!s.Obj.FacingLeft); break;                         // FUN_02083950(track +0x7C, !flip)
             case 0xA: link?.SupportStatus(a5); break;                                   // FUN_02158ED0(chara, 0x0217215C[a5])
             case 0xB:                                                                   // FUN_021585D4: an item at the object
@@ -274,6 +275,7 @@ public sealed partial class BattleScene
         {
             if (s._supports is not { } man || s.FighterObject(player) is not { } owner || SupportData(koma) is not { } d
                 || s.SupportChara(koma) is not { } sd) return null;
+            foreach (int id in sd.EffectTemplates) s.RegisterEffectTemplate(id, null);  // FUN_02074CF4's FUN_020107F4 calls
             return man.Create(sd, owner, dx, dy, facing, d.Kind, d.Ground == 1);
         }
 

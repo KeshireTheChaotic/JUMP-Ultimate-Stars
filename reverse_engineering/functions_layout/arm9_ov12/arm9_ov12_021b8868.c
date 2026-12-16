@@ -1,10 +1,8 @@
 
-/* JUS-CLASS ALDrawLinkImp_021d2e58_Derived_021d2a88::ALDrawLinkImp_021d2e58_Derived_021d2a88
-   [class-derived] stores vtable 021d2a88 into *this (constructor) */
+/* JUS-CLASS jus_Class_021d2a88::jus_Class_021d2a88 [class-default] stores vtable 021d2a88 into
+   *this (constructor) */
 
-undefined4 *
-ALDrawLinkImp_021d2e58_Derived_021d2a88::ALDrawLinkImp_021d2e58_Derived_021d2a88
-          (undefined4 *param_1,int param_2)
+undefined4 * jus_Class_021d2a88::jus_Class_021d2a88(undefined4 *param_1,int param_2)
 
 {
   int iVar1;

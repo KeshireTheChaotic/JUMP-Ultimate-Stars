@@ -40,9 +40,11 @@ public sealed partial class BattleScene
         if (_items is { } items)
         {
             _grips = BattleMapGrips.Load(mob, _objMan, items.Sources, works);
+            if (_grips is not null) _grips.Pool = _jointPool;
             if (_grips is not null)
             {
                 _grips.Effect = (id, x, y) => _effects.Spawn(id, x, y);
+                _colMan.ReleaseHeld = col => _grips?.ReleaseHeld(col);                    // FUN_0207D858 → FUN_0207C070(+0x64)
                 if (_stage?.Walls is { } walls)
                 {
                     for (int i = 0; i < walls.GripEnabled.Length; i++)
@@ -80,7 +82,7 @@ public sealed partial class BattleScene
     }
 
     /// <summary>The gimmick task FUN_021634FC (0x89000).</summary>
-    private void GimmicksTask() => _gimmicks?.Task();
+    private void GimmicksTask() { if (_hitStop.Runs(0x20000)) _gimmicks?.Task(); }   // group 0x20000 (0x02163188)
 
     /// <summary>FUN_020805E8.</summary>
     private void GimmicksBouncePass()
@@ -148,8 +150,8 @@ public sealed partial class BattleScene
             get => s._stage?.MapFlags ?? 0;
             set { if (s._stage is not null) s._stage.MapFlags = value; }
         }
-        /// <summary>FUN_02162CC0: conveyor +6 (the layer-1 animation pause / resume FUN_02084CB8 / FUN_02084D0C is not
-        /// ported).</summary>
+        /// <summary>FUN_02162CC0: conveyor +6, then animations +4 and +5 of the first layer (FUN_02084CB8(map +0x28, 0, n)
+        /// pauses when off, FUN_02084D0C resumes when on).</summary>
         public void SetConveyor(int i, bool on)
         {
             if (s._stageObjects is not { } so || (uint)i >= (uint)so.Conveyors.Length) return;

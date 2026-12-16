@@ -758,6 +758,13 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
         if (!m.Loop && f > m.Length) Ended = true;
     }
     public void Draw(IScreen screen, int x, int y) => sprite.Draw(screen, x, y);
+    /// <summary>Motion controller vfunc 0xEC (0x0201BFA0 → 0x0201F93C): jump to the Marker key with value n.</summary>
+    public BattleMotionJump? JumpToMarker(int n)
+    {
+        var j = BattleNoteBranch.MarkerJump(motions, sprite.MotionId, n);
+        if (j is { } jj) sprite.SetFrame(jj.Frame);
+        return j;
+    }
     /// <summary>FUN_0216E3D0 / 0x0216CB04: the node drawable's vfunc 0x10 with 0x8A000 before it is shown (FUN_0216C5F0
     /// then sets a segment's own, FUN_021512BC).</summary>
     public int? DrawPrio { get; set; } = 0x8A000;

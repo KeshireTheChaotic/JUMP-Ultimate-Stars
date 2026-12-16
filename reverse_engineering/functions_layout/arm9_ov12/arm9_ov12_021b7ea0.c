@@ -12,7 +12,7 @@ void CommonWindow::vfunc_25(int param_1)
     FUN_02025908(*(undefined4 *)(param_1 + 0x138),iVar1);
     FUN_02028868();
   }
-  FUN_021b53e0(param_1);
+  ALWidgetBaseImp::vfunc_25(param_1);
   return;
 }
 

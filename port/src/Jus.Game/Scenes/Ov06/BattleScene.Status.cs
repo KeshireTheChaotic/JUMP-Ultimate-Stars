@@ -22,10 +22,15 @@ public sealed partial class BattleScene
         catch (KeyNotFoundException) { }
     }
 
-    /// <summary>Battle work +0x14C / +0x150 (FUN_0214E2BC / FUN_0214E2D8 / FUN_0214E2F4). The initial values were not
-    /// traced; the drawn filter (display +0x4C = (+0x14C &amp; +0x150) | 0x800, FUN_0214E284) is not applied by the port.</summary>
-    public uint ObjectGroups14C { get; private set; }
-    public uint ObjectGroups150 { get; private set; }
+    /// <summary>Battle work +0x14C / +0x150 (FUN_0214E2BC / FUN_0214E2D8 / FUN_0214E2F4), both 0x1FFF from Battle_Add
+    /// (0x0214CD20, each followed by FUN_0214E284). FUN_0214E284 writes display +0x4C = (+0x14C &amp; +0x150) | 0x800 on both
+    /// displays; the draw walk (jus_Class_02096658::vfunc_06 0x02031EAC) draws an entry only when its +0x38 is 0 or
+    /// +0x4C &amp; (+0x38)→+0x3C ≠ 0. The drawable's +0x38 comes from the global 0x020A0EE0 in ctor 0x0201456C (no code writes
+    /// it by a direct reference: every literal base 0x020A0B10…0x020A0E80 checked) or the copy ctor's argument
+    /// (0x0201476C); which value each battle drawable carries is not traced, so the filter (status 0x11 hiding a player from
+    /// the others, statuses 0x1C / 0x1D showing the local player only) is not applied.</summary>
+    public uint ObjectGroups14C { get; private set; } = 0x1FFF;
+    public uint ObjectGroups150 { get; private set; } = 0x1FFF;
 
     private sealed partial class KoWorld : IBattleStatusWorld
     {

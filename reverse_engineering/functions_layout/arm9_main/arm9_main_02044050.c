@@ -8,7 +8,7 @@ void FUN_02044050(int param_1)
   iVar1 = FUN_0201a228(8);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_020940d0::jus_Class_020940d0(iVar1,param_1);
+    uVar2 = TextureInstance_Derived_020940d0::TextureInstance_Derived_020940d0(iVar1,param_1);
   }
   *(undefined4 *)(param_1 + 0x38) = uVar2;
   return;

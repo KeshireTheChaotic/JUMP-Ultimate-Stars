@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094088::vfunc_06 [class-virtual] slot 6 of vtable 02094088 (own slot, not
+/* JUS-CLASS jus_ResHandlerNCCL::vfunc_06 [class-virtual] slot 6 of vtable 02094088 (own slot, not
    inherited) */
 
-bool jus_Class_02094088::vfunc_06(undefined4 param_1,int *param_2)
+bool jus_ResHandlerNCCL::vfunc_06(undefined4 param_1,int *param_2)
 
 {
   int *piVar1;

@@ -76,7 +76,8 @@ void FUN_0208c5e4(void)
   jus_Class_02094fd0::jus_Class_02094fd0(&DAT_020a11b8);
   FUN_0200f2b0(&DAT_020a11b8,FUN_0204f3c4,&DAT_020a11ac);
   FUN_0204f304(&DAT_020a0c3b,s_Palette_0209dacc,3);
-  jus_Class_02096394::jus_Class_02096394(&DAT_020a2144);
+  ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096394::
+  ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096394(&DAT_020a2144);
   FUN_0200f2b0(&DAT_020a2144,FUN_0204d5cc,&DAT_020a11c4);
   FUN_0204f304(&DAT_020a0c3f,s_Posture_0209dad4,3);
   FUN_0204f400(&DAT_020a1668);

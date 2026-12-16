@@ -1,5 +1,8 @@
 
-undefined4 FUN_0201bdec(int *param_1)
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::vfunc_50 [class-virtual] slot 50 of vtable
+   0209cef8 (own slot, not inherited) */
+
+undefined4 ALCollision_02094f78_Derived_0209cef8::vfunc_50(int *param_1)
 
 {
   byte bVar1;

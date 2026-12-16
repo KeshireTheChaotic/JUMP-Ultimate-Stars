@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02097558::jus_Class_02097558 [class-default] stores vtable 02097558 into
-   *this (constructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558
+   [class-derived] stores vtable 02097558 into *this (constructor) */
 
-int * jus_Class_02097558::jus_Class_02097558(int *param_1)
+int * ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558(int *param_1)
 
 {
   int *piVar1;

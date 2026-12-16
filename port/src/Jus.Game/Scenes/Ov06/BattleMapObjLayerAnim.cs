@@ -162,10 +162,12 @@ public sealed class BattleMapLayerAnims
     }
 
     /// <summary>FUN_02084CB8 / FUN_02084D0C: pause or resume animation <paramref name="index"/> of a layer
-    /// (the conveyors drive layer 0's, see <see cref="BattleConveyor"/>).</summary>
+    /// (the conveyors drive layer 0's, see <see cref="BattleConveyor"/>). Only kinds 0/1 (the palette animation's
+    /// task, record +0x10) and 2 (the record's task +0) are put to sleep / woken (FUN_020282F4 / FUN_02028330: task
+    /// +0x28 bit 2); kinds 3–5 are left running.</summary>
     public void SetPaused(int layer, int index, bool paused)
     {
-        if (index < _anims[layer].Count) _anims[layer][index].Paused = paused;
+        if (index < _anims[layer].Count && _anims[layer][index].Record.Kind <= 2) _anims[layer][index].Paused = paused;
     }
 
     /// <summary>One frame. <paramref name="cameraNodeAX"/>/<paramref name="cameraNodeAY"/>: node A

@@ -63,6 +63,13 @@ public sealed class BattleSupportChara
     public BattleShotData? Shots { get; init; }
     /// <summary>+0x8E (base bit 0): the texture swap when flipped; not used by the port's sprite drawing.</summary>
     public bool Flag8E { get; init; }
+    /// <summary>The node tree FUN_02010BB4(0, base + 0x020924A4[type], 0) builds the display node from (ALOD 'C'); its
+    /// 'GN  ' nodes are the support's generator nodes. Null when the archive has none.</summary>
+    public AlodFile? Tree { get; init; }
+    /// <summary>The effect template ranges FUN_02074CF4 registers (FUN_020107F4(FUN_02074540, first, count)):
+    /// base + 0x38 (0x28 ids, only when chr/&lt;name&gt;.aar exists) and base + type·0x20 + 0x60 (0x20 ids, from the
+    /// type archive).</summary>
+    public IReadOnlyList<int> EffectTemplates { get; init; } = [];
 
     /// <summary>FUN_02074CF4's loads for (character, type): "chr/&lt;name&gt;.aar" only when it exists (FUN_02033BB8; 24 support
     /// characters have none), "chr/&lt;name&gt;_&lt;type + 1&gt;.aar", the motion set and bank base + 0x020924A4[type], the motion
@@ -76,8 +83,15 @@ public sealed class BattleSupportChara
         int bas = (int)(raw & 0xFFFF00);
         int setOff = BinaryPrimitives.ReadInt32LittleEndian(tables.ReadRange(0x020924A4u + (uint)type * 4, 4));
         int motOff = BinaryPrimitives.ReadInt32LittleEndian(tables.ReadRange(0x021710E8u + (uint)type * 4, 4));
-        try { res.Mount("chr/" + name + ".aar"); } catch (FileNotFoundException) { }
+        bool common = true;
+        try { res.Mount("chr/" + name + ".aar"); } catch (FileNotFoundException) { common = false; }   // FUN_02033BB8
         res.Mount("chr/" + name + "_" + (type + 1) + ".aar");
+        AlodFile? tree = null;
+        try { tree = new AlodFile(res.Read(bas + setOff, (byte)'C')); }
+        catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or InvalidDataException) { }
+        var templates = new List<int>();
+        if (common) templates.Add(bas + 0x38);
+        templates.Add(bas + type * 0x20 + 0x60);
         var motions = new AlmtMotionSet(res.Read(bas + setOff, (byte)'A'));
         var bank = new DstxBank(res.Read(bas + setOff, (byte)'@'), id => res.Read(id, (byte)'B'));
         byte[]? col = null;
@@ -88,13 +102,15 @@ public sealed class BattleSupportChara
         {
             Name = name, Base = bas, Type = type, Character = character, Bank = bank, Motions = motions, Motion = bas + motOff,
             ColWorks = new BattleColWorks(tables, col), Shots = shots, Flag8E = (raw & 1) != 0,
+            Tree = tree, EffectTemplates = templates,
         };
     }
 }
 
 /// <summary>The support object's display node (CharaData +0xC with its "SP01" child +8): the sprite, the node scale
 /// (node +0x50 → class 0x02096408, vfunc 0x28 → +0x34 and vfunc 0x2C → +0x38; FUN_020235DC's uniform scale writes both
-/// through vfunc 0x24. Which of +0x34 / +0x38 is x was not traced into the renderer: +0x34 is taken as x), the motion
+/// through vfunc 0x24. +0x34 is x: the node matrix vfunc_19 0x0202A7C0 puts +0x34 in m._00 and +0x38 in m._11, and the OBJ
+/// writer 0x0203F5C8 pairs m._00 with the h-flip +0x48 and m._11 with the v-flip +0x49), the motion
 /// task's sleep (FUN_020282F4 / FUN_02028330) and the motion controller's marker calls.</summary>
 public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet motions) : IBattleObjNode
 {
@@ -106,10 +122,24 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     public bool Visible { get => sprite.Visible; set => sprite.Visible = value; }
     /// <summary>The motion task sleeps (the motion does not advance).</summary>
     public bool Paused { get; set; }
+    /// <summary>The CharaData motion node's group (FUN_0215F3E0: a support entry gets 0x10 &lt;&lt; player, FUN_0215F578
+    /// applies it with vfunc 0x94), set when the support is called.</summary>
+    public uint? TaskGroup { get; set; }
     /// <summary>Node scale +0x34 / +0x38 (20.12).</summary>
     public int ScaleX { get; set; } = 0x1000;
     public int ScaleY { get; set; } = 0x1000;
     public (AlmtMotionSet Set, int MotionId, int Starts, int Frame)? CollisionMotion => (motions, sprite.MotionId, _starts, sprite.Frame);
+    /// <summary>The GN generator nodes of the support's node tree (<see cref="BattleSupportChara.Tree"/>), bound to the
+    /// motion set's GN targets; note commands 4 / 5 (FUN_0206C650 / FUN_0206C760 on track +0x88) act on them.</summary>
+    public BattleGenerators? Generators { get; init; }
+
+    /// <summary>The GN evaluation in the motion task (0xC0000, before the step), as for the characters.</summary>
+    internal void StepGenerators(BattleEffects effects, BattleObj obj)
+    {
+        if (Generators is null || Paused || obj.Move is not { } move) return;
+        Generators.Evaluate(sprite.MotionId, _starts, sprite.Frame, (node, id) =>
+            BattleGenerators.Spawn(effects, node, id, () => (move.X >> 8, move.Y >> 8), () => sprite.Flipped));
+    }
     public void StepMotion() { if (!Paused) sprite.Update(); }
     public bool AtEnd => sprite.Frame >= motions.Get(sprite.MotionId).Length;
 
@@ -319,7 +349,10 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         uint p3C = o3C | (o3C & 0xF) << 4;
         uint p34 = oc.Flags34;
         if (kind == 1) { p34 = 0x100; p3C = 0x7F0; }
-        var node = new BattleSupportNode(new Ov06CharaSprite(sd.Bank, sd.Motions, sd.Motion), sd.Motions);
+        var node = new BattleSupportNode(new Ov06CharaSprite(sd.Bank, sd.Motions, sd.Motion), sd.Motions)
+        {
+            Generators = new BattleGenerators(sd.Motions, sd.Tree),
+        };
         var obj = host.Objects.Create(o => { o.SetNode(node); return sd; },
             p34 & 0xFFFFFFF0 | (p34 & 0xF) << 4, 0x800, p3C & 0xCFFFFFFF, 0, sd.ColWorks, _ => (px, py));
         if (obj is null) return null;

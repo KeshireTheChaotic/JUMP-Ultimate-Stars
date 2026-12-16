@@ -1,6 +1,10 @@
 
-void FUN_02037a4c(int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
-                 undefined4 param_5)
+/* JUS-CLASS jus_Class_0209b410::vfunc_32 [class-virtual] slot 32 of vtable 0209b410 (own slot, not
+   inherited) */
+
+void jus_Class_0209b410::vfunc_32
+               (int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+               undefined4 param_5)
 
 {
   uint uVar1;

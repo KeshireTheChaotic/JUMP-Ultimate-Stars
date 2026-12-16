@@ -5,7 +5,7 @@
 void CommonWindow::vfunc_31(void)
 
 {
-  FUN_021b6470();
+  ALWidgetBaseImp::vfunc_31();
   return;
 }
 

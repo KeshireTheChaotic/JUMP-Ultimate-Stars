@@ -14,25 +14,25 @@ void FUN_02048b48(void)
   iVar1 = FUN_0201a228(0xb0);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_0209c444::jus_Class_0209c444(iVar1,0);
+    uVar2 = ALWidgetBase_0209c1e0_Derived_0209c444::ALWidgetBase_0209c1e0_Derived_0209c444(iVar1,0);
   }
   FUN_02020c50(uVar2,0);
   iVar1 = FUN_0201a228(0xb0);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_0209c444::jus_Class_0209c444(iVar1,1);
+    uVar2 = ALWidgetBase_0209c1e0_Derived_0209c444::ALWidgetBase_0209c1e0_Derived_0209c444(iVar1,1);
   }
   FUN_02020c50(uVar2,1);
   iVar1 = FUN_0201a228(0xb0);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_0209c444::jus_Class_0209c444(iVar1,2);
+    uVar2 = ALWidgetBase_0209c1e0_Derived_0209c444::ALWidgetBase_0209c1e0_Derived_0209c444(iVar1,2);
   }
   FUN_02020c50(uVar2,2);
   iVar1 = FUN_0201a228(0xb0);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_0209c444::jus_Class_0209c444(iVar1,3);
+    uVar2 = ALWidgetBase_0209c1e0_Derived_0209c444::ALWidgetBase_0209c1e0_Derived_0209c444(iVar1,3);
   }
   FUN_02020c50(uVar2,3);
   FUN_02060cec(0,4,&DAT_020a1c68,5);

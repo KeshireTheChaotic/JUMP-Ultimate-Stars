@@ -1,11 +1,11 @@
 
-/* JUS-CLASS jus_Class_020966d0::vfunc_21 [class-virtual] slot 21 of vtable 020966d0 (own slot, not
-   inherited) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::vfunc_21 [class-virtual] slot 21
+   of vtable 020966d0 (own slot, not inherited) */
 
-void jus_Class_020966d0::vfunc_21(int *param_1,int param_2)
+void ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::vfunc_21(int *param_1,int param_2)
 
 {
-  FUN_0202a490();
+  ALWidgetBase_0209c1e0_Part_0209647c::vfunc_21();
   if (param_2 == 0) {
     return;
   }

@@ -1,5 +1,8 @@
 
-void FUN_021b3e54(int *param_1)
+/* JUS-CLASS ALDrawLinkImp_021d2e58::vfunc_24 [class-virtual] slot 24 of vtable 021d2e58 (own slot,
+   not inherited) */
+
+void ALDrawLinkImp_021d2e58::vfunc_24(int *param_1)
 
 {
   undefined4 uVar1;

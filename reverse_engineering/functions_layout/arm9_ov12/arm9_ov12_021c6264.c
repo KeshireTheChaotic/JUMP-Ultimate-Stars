@@ -1,8 +1,8 @@
 
-/* JUS-CLASS ALTextImp_021d46e8::ALTextImp_021d46e8 [class-source-file] stores vtable 021d46e8 into
-   *this (constructor) */
+/* JUS-CLASS ALTextImp::ALTextImp [class-source-file] stores vtable 021d46e8 into *this
+   (constructor) */
 
-undefined4 * ALTextImp_021d46e8::ALTextImp_021d46e8(undefined4 *param_1,int param_2)
+undefined4 * ALTextImp::ALTextImp(undefined4 *param_1,int param_2)
 
 {
   undefined4 uVar1;

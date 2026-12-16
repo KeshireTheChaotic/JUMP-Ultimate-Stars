@@ -1,5 +1,8 @@
 
-void FUN_021c7664(int param_1,int param_2)
+/* JUS-CLASS ALTextImp::vfunc_05 [class-virtual] slot 5 of vtable 021d46e8 (own slot, not inherited)
+    */
+
+void ALTextImp::vfunc_05(int param_1,int param_2)
 
 {
   uint uVar1;

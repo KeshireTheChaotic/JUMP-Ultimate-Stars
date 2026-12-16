@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_021d3950::jus_Class_021d3950 [class-default] stores vtable 021d3950 into
-   *this (constructor) */
+/* JUS-CLASS ALWidgetBaseImp_Derived_021d3950::ALWidgetBaseImp_Derived_021d3950 [class-derived]
+   stores vtable 021d3950 into *this (constructor) */
 
-undefined4 * jus_Class_021d3950::jus_Class_021d3950(undefined4 *param_1)
+undefined4 * ALWidgetBaseImp_Derived_021d3950::ALWidgetBaseImp_Derived_021d3950(undefined4 *param_1)
 
 {
   ALWidgetBaseImp::ALWidgetBaseImp();

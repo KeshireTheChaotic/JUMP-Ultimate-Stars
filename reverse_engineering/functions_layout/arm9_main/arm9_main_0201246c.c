@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02097558::vfunc_30 [class-virtual] slot 30 of vtable 02097558 (own slot, not
-   inherited) */
+/* JUS-CLASS ALCollision_02094f78_Derived_02097558::vfunc_30 [class-virtual] slot 30 of vtable
+   02097558 (own slot, not inherited) */
 
-undefined * jus_Class_02097558::vfunc_30(void)
+undefined * ALCollision_02094f78_Derived_02097558::vfunc_30(void)
 
 {
   int *piVar1;

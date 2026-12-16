@@ -1,5 +1,9 @@
 
-void FUN_021b53bc(undefined4 param_1,int *param_2,undefined4 param_3,undefined4 param_4)
+/* JUS-CLASS ALWidgetBaseImp::vfunc_45 [class-virtual] slot 45 of vtable 021d3498 (own slot, not
+   inherited) */
+
+void ALWidgetBaseImp::vfunc_45
+               (undefined4 param_1,int *param_2,undefined4 param_3,undefined4 param_4)
 
 {
                     /* JUS-TAG source_file_inferred="ALWidgetBase.cpp" */

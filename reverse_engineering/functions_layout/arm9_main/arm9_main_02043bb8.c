@@ -1,5 +1,9 @@
 
-void FUN_02043bb8(int param_1,int *param_2,undefined4 param_3,undefined4 param_4)
+/* JUS-CLASS TextureImpInstance_Derived_020962ac::vfunc_19 [class-virtual] slot 19 of vtable
+   020962ac (own slot, not inherited) */
+
+void TextureImpInstance_Derived_020962ac::vfunc_19
+               (int param_1,int *param_2,undefined4 param_3,undefined4 param_4)
 
 {
   int iVar1;

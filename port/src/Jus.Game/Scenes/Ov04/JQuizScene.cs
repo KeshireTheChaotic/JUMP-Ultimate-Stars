@@ -189,7 +189,7 @@ public sealed partial class JQuizScene : ISceneTask
     }
 
     /// <summary>Start a sub-scene's close: input lock, 4 frames, fade to black (3, 1), then cleanup
-    /// (FUN_0214FB48: FUN_020735E4 music out) and the controller's next dispatch.</summary>
+    /// (FUN_0214FB48: FUN_020735E4 scene sound data) and the controller's next dispatch.</summary>
     private void Close(int next)
     {
         _next = next;
@@ -207,7 +207,7 @@ public sealed partial class JQuizScene : ISceneTask
             return true;
         }
         if (!_game.Fade.Step()) return true;
-        _game.Platform.Sound.FadeOutMusic(0);                     // FUN_0214FB48 → FUN_020735E4
+        _game.Platform.Sound.ReleaseSceneSoundData();                     // FUN_0214FB48 → FUN_020735E4
         int next = _next;
         _next = 0;
         Dispatch(next);

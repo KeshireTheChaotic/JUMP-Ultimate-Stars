@@ -1,5 +1,8 @@
 
-void FUN_02015804(int param_1)
+/* JUS-CLASS jus_TagNDGR_0209c0b4_Derived_0209be5c::vfunc_05 [class-virtual] slot 5 of vtable
+   0209be5c (own slot, not inherited) */
+
+void jus_TagNDGR_0209c0b4_Derived_0209be5c::vfunc_05(int param_1)
 
 {
   int iVar1;

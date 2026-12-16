@@ -7,7 +7,7 @@ undefined4 * ALWidgetBase_021d2c98::ALWidgetBase_021d2c98(undefined4 *param_1)
 {
   undefined4 uVar1;
   
-  ALDrawLinkImp_021d2e58_Derived_021d2a88::ALDrawLinkImp_021d2e58_Derived_021d2a88();
+  jus_Class_021d2a88::jus_Class_021d2a88();
   *param_1 = &vftable;
   FUN_021b8c34(param_1,0x10,0);
   FUN_0202b3c8(6);

@@ -1,5 +1,8 @@
 
-void FUN_021cb2f0(int param_1,int param_2)
+/* JUS-CLASS ALFont_021d5010::vfunc_08 [class-virtual] slot 8 of vtable 021d5010 (own slot, not
+   inherited) */
+
+void ALFont_021d5010::vfunc_08(int param_1,int param_2)
 
 {
   int iVar1;

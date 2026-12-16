@@ -49,7 +49,7 @@ namespace Jus.Game.Scenes.Ov02;
 /// Port notes: buttons are pressed by their key (Start / B) or a touch-down in their box, as the other translated scenes
 /// do (the ov12 key/touch dispatch 0x021B7950 callback 0x0214D8A8 is not translated); when both keys come in one frame
 /// the OK button (created first) wins. The empty widget is not hit-tested (no handler, nothing visible). Not modelled:
-/// FUN_020735E4 in 0x0215AD30 (a second sound player at 0x0214BC18, no <see cref="ISound"/> call), the layer set-up
+/// the layer set-up
 /// calls without a visible effect (FUN_0203D0B4 / FUN_0203D478 / vfunc 0x90 / 0x94), and how ALTextDS's bitmap is put on
 /// a layer (it is drawn above the window, below the OBJs).
 /// </summary>
@@ -232,6 +232,7 @@ public sealed class DeckCheckScene : ISceneTask
     private void Finish()
     {
         _game.Platform.Sound.FadeOutMusic(8);                                         // FUN_0207367C(8)
+        _game.Platform.Sound.ReleaseSceneSoundData();                                 // FUN_020735E4
         _game.Globals.Director.ExitCode = _exitCode;                                  // DAT_020AFCB8 = +0x54
         AlWidgetState.InputLockAll = false;                                           // 0x021B65CC
         Finished = true;

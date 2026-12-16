@@ -1,5 +1,8 @@
 
-void FUN_020400c4(int *param_1)
+/* JUS-CLASS TextureImpInstance_Derived_02096238::vfunc_13 [class-virtual] slot 13 of vtable
+   02096238 (own slot, not inherited) */
+
+void TextureImpInstance_Derived_02096238::vfunc_13(int *param_1)
 
 {
   int *piVar1;

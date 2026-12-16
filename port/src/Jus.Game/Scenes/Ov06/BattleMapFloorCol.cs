@@ -46,6 +46,9 @@ public sealed class BattleMapFloorCollision
     private readonly List<FloorObject> _list98 = [];
     private readonly Dictionary<BattleHitObject, (List<(FloorObject Floor, int Dy)> Under, int Min, uint R78, uint Pre78)> _work = [];
     private readonly List<(FloorObject Floor, BattleHitObject Rider)> _joints = [];
+    private int _carried;
+    /// <summary>The joint manager's shared pool (<see cref="BattleJointPool"/>).</summary>
+    public BattleJointPool? Pool { get; set; }
     private readonly HashSet<BattleHitObject> _landed = [];
 
     public IReadOnlyList<FloorObject> Floors => _floors;
@@ -253,7 +256,7 @@ public sealed class BattleMapFloorCollision
         m.PrevX = m.X; m.PrevY = m.Y;                                             // FUN_020804E8
         m.Y = y;
         m.Flags |= BattleMoveObject.FlagKeepPrevious;
-        _joints.Add((best, obj));                                                 // FUN_0207BEF4(floor, obj, 0)
+        if (Pool?.Take() != false) _joints.Add((best, obj));                      // FUN_0207BEF4(floor, obj, 0); 0 when the pool is empty
     }
 
     /// <summary>+0x78 bits 0x202 FUN_020802D0 set this frame (the stage contact then keeps the object grounded).</summary>
@@ -264,6 +267,8 @@ public sealed class BattleMapFloorCollision
     /// the next run, so each joint acts once.</summary>
     public void Carry()
     {
+        Pool?.Release(_carried);                                                  // last run's done joints → +0x20
+        _carried = _joints.Count;
         foreach (var (fo, rider) in _joints)
         {
             var f = fo.Floor.Move;

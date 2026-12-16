@@ -1,5 +1,8 @@
 
-int FUN_021cbb70(int param_1,uint param_2,undefined4 param_3,undefined4 param_4)
+/* JUS-CLASS ALFont_021d4f60::vfunc_09 [class-virtual] slot 9 of vtable 021d4f60 (own slot, not
+   inherited) */
+
+int ALFont_021d4f60::vfunc_09(int param_1,uint param_2,undefined4 param_3,undefined4 param_4)
 
 {
   int iVar1;

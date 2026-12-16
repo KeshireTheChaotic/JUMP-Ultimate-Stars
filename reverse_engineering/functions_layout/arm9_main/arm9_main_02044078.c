@@ -25,16 +25,18 @@ undefined4 * FUN_02044078(undefined4 *param_1,int *param_2)
       iVar2 = FUN_0201a228(0x58);
       unaff_r6 = (undefined4 *)0x0;
       if (iVar2 != 0) {
-        unaff_r6 = (undefined4 *)jus_Class_020961c4::jus_Class_020961c4(iVar2,param_2,param_1[0x11])
-        ;
+        unaff_r6 = (undefined4 *)
+                   TextureImpInstance_Derived_020961c4::TextureImpInstance_Derived_020961c4
+                             (iVar2,param_2,param_1[0x11]);
       }
     }
     else if (param_2 == DAT_020a0e08) {
       iVar2 = FUN_0201a228(0x58);
       unaff_r6 = (undefined4 *)0x0;
       if (iVar2 != 0) {
-        unaff_r6 = (undefined4 *)jus_Class_02096150::jus_Class_02096150(iVar2,param_2,param_1[0x11])
-        ;
+        unaff_r6 = (undefined4 *)
+                   TextureImpInstance_Derived_02096150::TextureImpInstance_Derived_02096150
+                             (iVar2,param_2,param_1[0x11]);
       }
     }
     else {
@@ -44,8 +46,9 @@ undefined4 * FUN_02044078(undefined4 *param_1,int *param_2)
       iVar2 = FUN_0201a228(0x80);
       unaff_r6 = (undefined4 *)0x0;
       if (iVar2 != 0) {
-        unaff_r6 = (undefined4 *)jus_Class_02097098::jus_Class_02097098(iVar2,param_2,param_1[0x11])
-        ;
+        unaff_r6 = (undefined4 *)
+                   TextureImpInstance_Derived_02097098::TextureImpInstance_Derived_02097098
+                             (iVar2,param_2,param_1[0x11]);
       }
     }
   }

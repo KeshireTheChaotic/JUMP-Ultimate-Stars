@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02099cf8::vfunc_24 [class-virtual] slot 24 of vtable 02099cf8 (own slot, not
-   inherited) */
+/* JUS-CLASS ALObjectImp_020990e0_Derived_02099cf8::vfunc_24 [class-virtual] slot 24 of vtable
+   02099cf8 (own slot, not inherited) */
 
-void jus_Class_02099cf8::vfunc_24(int param_1)
+void ALObjectImp_020990e0_Derived_02099cf8::vfunc_24(int param_1)
 
 {
   undefined4 *puVar1;

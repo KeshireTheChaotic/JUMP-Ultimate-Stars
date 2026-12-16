@@ -5,7 +5,7 @@
 undefined4 * jus_HwTexPltt::jus_HwTexPltt(undefined4 *param_1)
 
 {
-  jus_HwTexPltt_Part_020944cc::jus_HwTexPltt_Part_020944cc();
+  jus_Class_020944cc::jus_Class_020944cc();
   FUN_0203a880(param_1 + 9);
   *param_1 = &vftable;
   param_1[9] = &DAT_020947d4;

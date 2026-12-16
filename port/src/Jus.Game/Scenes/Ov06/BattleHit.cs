@@ -193,6 +193,8 @@ public sealed class BattleHitBox
     public byte Flags2A;                        // +0x2A
     /// <summary>+8: the engine node (work) this record belongs to (BattleColEngine.cs).</summary>
     public BattleColNode? Node;
+    /// <summary>The owner's record list (object +0x28 → +8) the record is linked into; FUN_0207D858 unlinks it.</summary>
+    public List<BattleHitBox>? List;
 
     public const uint HurtBox = 0x20000000;
 }

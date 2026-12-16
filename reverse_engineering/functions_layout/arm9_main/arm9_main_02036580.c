@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094300::vfunc_04 [class-virtual] slot 4 of vtable 02094300 (own slot, not
+/* JUS-CLASS jus_ResHandlerALTX::vfunc_04 [class-virtual] slot 4 of vtable 02094300 (own slot, not
    inherited) */
 
-undefined4 jus_Class_02094300::vfunc_04(undefined4 param_1)
+undefined4 jus_ResHandlerALTX::vfunc_04(undefined4 param_1)
 
 {
   int iVar1;

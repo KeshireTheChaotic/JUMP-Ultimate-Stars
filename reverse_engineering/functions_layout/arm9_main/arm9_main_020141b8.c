@@ -7,7 +7,7 @@ void jus_TagDLST::vfunc_25(int param_1,int *param_2)
 {
   int *piVar1;
   
-  FUN_0201309c();
+  ALCollision_02094f78_Derived_0209af58::vfunc_25();
   piVar1 = *(int **)(param_1 + 0x44);
   if ((int *)piVar1[7] == param_2) {
     return;

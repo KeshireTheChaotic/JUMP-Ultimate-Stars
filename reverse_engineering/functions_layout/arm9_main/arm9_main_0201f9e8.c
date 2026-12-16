@@ -1,8 +1,10 @@
 
-/* JUS-CLASS jus_Class_0209cac0::vfunc_62 [class-virtual] slot 62 of vtable 0209cac0 (own slot, not
-   inherited) */
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cac0::vfunc_62 [class-virtual] slot 62 of vtable
+   0209cac0 (own slot, not inherited) */
 
-undefined4 jus_Class_0209cac0::vfunc_62(int *param_1,int param_2,undefined4 param_3,int param_4)
+undefined4
+ALCollision_02094f78_Derived_0209cac0::vfunc_62
+          (int *param_1,int param_2,undefined4 param_3,int param_4)
 
 {
   undefined4 uVar1;
@@ -13,7 +15,7 @@ undefined4 jus_Class_0209cac0::vfunc_62(int *param_1,int param_2,undefined4 para
   puVar3 = (ushort *)param_1[0x15];
   if (puVar3 == (ushort *)0x0) {
     local_10 = param_4;
-    uVar1 = FUN_0201c03c();
+    uVar1 = ALCollision_02094f78_Derived_0209cef8::vfunc_62();
     return uVar1;
   }
   iVar2 = 0;

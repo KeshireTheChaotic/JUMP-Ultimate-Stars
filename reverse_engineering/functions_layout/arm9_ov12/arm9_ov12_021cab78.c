@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_021d4f18::vfunc_04 [class-virtual] slot 4 of vtable 021d4f18 (own slot, not
-   inherited) */
+/* JUS-CLASS ALFont_021d4fb8_Part_021d4f18::vfunc_04 [class-virtual] slot 4 of vtable 021d4f18 (own
+   slot, not inherited) */
 
-int jus_Class_021d4f18::vfunc_04(undefined4 param_1,uint param_2)
+int ALFont_021d4fb8_Part_021d4f18::vfunc_04(undefined4 param_1,uint param_2)
 
 {
   int iVar1;

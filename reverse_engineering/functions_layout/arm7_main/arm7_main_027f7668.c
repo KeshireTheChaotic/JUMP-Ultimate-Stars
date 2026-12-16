@@ -1,14 +1,17 @@
 
-bool FUN_027f7668(undefined4 param_1)
+/* JUS-SDK jus_Rtc_TryReadAlarm1 [behavioral] RTC command 0x96, 3 byte(s), only if status2 low
+   nibble = 4; returns 0 without transfer otherwise, 1 on transfer */
+
+bool jus_Rtc_TryReadAlarm1(undefined4 param_1)
 
 {
   bool bVar1;
   ushort local_10 [4];
   
-  FUN_027f74fc(local_10);
+  jus_Rtc_ReadStatus2(local_10);
   bVar1 = (local_10[0] & 0xf) == 4;
   if (bVar1) {
-    FUN_027f717c(0x86,0x10,param_1,3);
+    jus_Rtc_Transfer(0x86,0x10,param_1,3);
   }
   return bVar1;
 }

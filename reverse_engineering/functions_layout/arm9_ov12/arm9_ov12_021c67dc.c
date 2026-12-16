@@ -1,5 +1,8 @@
 
-void FUN_021c67dc(int param_1,int param_2)
+/* JUS-CLASS ALTextImp::vfunc_25 [class-virtual] slot 25 of vtable 021d46e8 (own slot, not
+   inherited) */
+
+void ALTextImp::vfunc_25(int param_1,int param_2)
 
 {
   short sVar1;

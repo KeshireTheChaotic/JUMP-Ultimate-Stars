@@ -69,6 +69,18 @@ public interface ISound
     void PlayAuxiliarySequence(int id) { }
     /// <summary>FUN_0207367c(frames): fade the music out.</summary>
     void FadeOutMusic(int frames) { }
+    /// <summary>FUN_0207372c(frames): FUN_0205b9e0 on the auxiliary handle 0x0214BCB8 (fade it out).</summary>
+    void FadeOutAuxiliary(int frames) { }
+    /// <summary>FUN_020735e4: NNS_SndHeapLoadState(heap, DAT_0214BC14), which frees the sound data loaded after
+    /// the current BGM (FUN_020734e0 saves that level right after loading the BGM), i.e. a scene's own data.
+    /// The music keeps playing; the next scene's FUN_020734e0 stops it when the id changes. The native
+    /// player keeps every file loaded, so nothing is freed; the heap's disposal callbacks (FUN_0205cb14) that
+    /// stop sequences using freed data are not modelled, because the port does not track which data a scene
+    /// loaded.</summary>
+    void ReleaseSceneSoundData() { }
+    /// <summary>FUN_0207330c, the sound frame task registered by FUN_02073134 (callback of the task
+    /// FUN_02026f94 creates): ages the recent-effect list of <see cref="PlayEffect"/>.</summary>
+    void FrameTick() { }
     /// <summary>FUN_02073410: stop all sound at once (soft reset).</summary>
     void StopAll() { }
     /// <summary>Movie audio: append mono 16-bit samples at <paramref name="rate"/> Hz to the stream.</summary>

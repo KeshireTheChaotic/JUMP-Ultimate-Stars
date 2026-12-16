@@ -11,6 +11,9 @@ namespace Jus.Host;
 ///   --data dir    extracted game data (otherwise Data beside the executable, else JUS_DATA_ROOT); no ROM needed;
 ///   --rom path    explicitly use a ROM instead; --save-seed path seeds the first local save.
 ///   --mute        no audio output (scripted --frames runs are always silent).
+///   --scale N     initial window size N x (256x384); --fullscreen / --windowed (F11 or Alt+Enter toggles).
+///   Settings: %LOCALAPPDATA%\JUS\jus.json (created on first run; see <see cref="HostConfig"/>); the
+///   command line overrides it, and scripted --frames runs ignore it.
 ///   --renderer vulkan|d3d12|gdi  presentation backend (default vulkan; falls back to GDI);
 ///   --present-capture file       with --frames: write the last presented frame as it is in the swap chain.
 ///   --resize "WxH@N,…"           set the client area to W x H at frame N (0x0 minimises), for testing.
@@ -33,13 +36,33 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        var opt = Options.Parse(args);
+        Options opt;
+        try { opt = Options.Parse(args); }
+        catch (Exception ex) when (ex is FormatException or IndexOutOfRangeException or ArgumentException or OverflowException)
+        {
+            Win32.ShowError(0, $"Invalid command line: {ex.Message}");
+            return 2;
+        }
         _scripted = opt.Frames is not null;
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JUS");
         Directory.CreateDirectory(data);
         using var log = new StreamWriter(Path.Combine(data, "jus.log"), append: false) { AutoFlush = true };
 
         Action<string> logLine = msg => { log.WriteLine(msg); Debug.WriteLine(msg); };
+        // Scripted runs stay reproducible: only their command line counts.
+        if (!_scripted) opt = HostConfig.Load(Path.Combine(data, "jus.json"), createIfMissing: true, logLine).Apply(opt);
+        if (_scripted) return Run(opt, data, logLine);
+        try { return Run(opt, data, logLine); }
+        catch (Exception ex)
+        {
+            logLine($"Fatal: {ex}");
+            Win32.ShowError(_hwnd, $"JUS stopped because of an error:\n\n{ex.Message}\n\nDetails are in {Path.Combine(data, "jus.log")}.");
+            return 1;
+        }
+    }
+
+    private static int Run(Options opt, string data, Action<string> logLine)
+    {
         IAssetSource assets;
         try
         {
@@ -49,10 +72,15 @@ internal static class Program
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
         {
             logLine($"{ex.Message} Use --data <extracted directory>, JUS_DATA_ROOT, or Data beside JUS.exe. --rom <path> selects ROM mode.");
+            if (!_scripted)
+                Win32.ShowError(0, $"The game data was not found.\n\n{ex.Message}\n\n" +
+                    "Extract it from your own JUS.nds with \"jus extract Data <rom>\" and put the Data folder beside JUS.exe, " +
+                    $"or set \"Data\" (or \"Rom\") in {Path.Combine(data, "jus.json")}.");
             return 2;
         }
 
-        _hwnd = CreateWindow();
+        _hwnd = CreateWindow(opt.Scale ?? 2);
+        if (opt.Fullscreen == true) Win32.SetFullscreen(_hwnd, true);
         nint dc = Win32.GetDC(_hwnd);
         using var top = new GdiScreen(dc);
         using var bottom = new GdiScreen(dc);
@@ -149,7 +177,7 @@ internal static class Program
         Bmp.Write(Path.Combine(dir, prefix + "bottom.bmp"), _platform.Bottom.Presented);
     }
 
-    private static nint CreateWindow()
+    private static nint CreateWindow(int scale)
     {
         _wndProc = WndProc;
         nint instance = Win32.GetModuleHandle(0);
@@ -165,7 +193,7 @@ internal static class Program
             lpszClassName = Marshal.StringToHGlobalUni(cls),
         };
         if (Win32.RegisterClassEx(wc) == 0) throw new InvalidOperationException($"RegisterClassEx failed: {Marshal.GetLastPInvokeError()}");
-        var r = new Win32.RECT { right = IScreen.Width * 2, bottom = IScreen.Height * 4 };
+        var r = new Win32.RECT { right = IScreen.Width * scale, bottom = IScreen.Height * 2 * scale };
         Win32.AdjustWindowRect(ref r, Win32.WS_OVERLAPPEDWINDOW, false);
         nint hwnd = Win32.CreateWindowEx(0, cls, "JUS", Win32.WS_OVERLAPPEDWINDOW | Win32.WS_VISIBLE,
             Win32.CW_USEDEFAULT, Win32.CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, instance, 0);
@@ -214,6 +242,12 @@ internal static class Program
                 int vk = (int)wParam;
                 bool repeat = ((long)lParam & (1L << 30)) != 0;
                 if (_scripted) return 0;
+                // F11, or Alt+Enter (WM_SYSKEYDOWN with the context bit 29): borderless fullscreen
+                if (vk == 0x7A || (vk == 0x0D && msg == Win32.WM_SYSKEYDOWN && ((long)lParam & (1L << 29)) != 0))
+                {
+                    if (!repeat) Win32.SetFullscreen(hwnd, !Win32.IsFullscreen);
+                    return 0;
+                }
                 if (vk == 0x70)
                 {
                     if (!repeat && _controls is not null)
@@ -281,11 +315,16 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
 {
     /// <summary>--resize "WxH@frame,…": client-area sizes to set at given frames (0x0 = minimise).</summary>
     public Dictionary<long, (int W, int H)> Resizes { get; init; } = [];
+    /// <summary>--scale N: initial window size as N x (256x384); null = jus.json / 2.</summary>
+    public int? Scale { get; init; }
+    /// <summary>--fullscreen / --windowed; null = jus.json.</summary>
+    public bool? Fullscreen { get; init; }
 
     public static Options Parse(string[] args)
     {
         long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
+        int? scale = null; bool? fullscreen = null;
         var resizes = new Dictionary<long, (int, int)>();
         var presses = new Dictionary<long, PadButtons>();
         var at = new HashSet<long>();
@@ -301,6 +340,9 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--save-seed": saveSeed = args[++i]; break;
                 case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
+                case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); break;
+                case "--fullscreen": fullscreen = true; break;
+                case "--windowed": fullscreen = false; break;
                 case "--renderer": renderer = args[++i]; break;
                 case "--present-capture": capture = args[++i]; break;
                 case "--resize":
@@ -322,7 +364,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

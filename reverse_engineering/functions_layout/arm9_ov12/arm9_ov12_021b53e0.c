@@ -1,5 +1,8 @@
 
-void FUN_021b53e0(int *param_1)
+/* JUS-CLASS ALWidgetBaseImp::vfunc_25 [class-virtual] slot 25 of vtable 021d3498 (own slot, not
+   inherited) */
+
+void ALWidgetBaseImp::vfunc_25(int *param_1)
 
 {
   int iVar1;

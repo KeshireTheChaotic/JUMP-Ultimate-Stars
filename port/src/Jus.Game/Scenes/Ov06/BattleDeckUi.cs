@@ -489,6 +489,34 @@ public sealed class BattleDeck
         }
     }
 
+    /// <summary>The rest of the deck creation FUN_020769CC: FUN_02077C0C's +0x49 for each battle koma (chr_b, see
+    /// <see cref="BattleCharaParams.Entry49"/>), FUN_02077768 — every node's +0x4A / +0x4B / +0x4C cleared, then each battle
+    /// koma's own type-2 abilities (sub 4: +0x5CC + 1, max 0x10, FUN_020779A4; sub 5 / 6 / 7: +0x4A / +0x4B / +0x4C), then
+    /// the help koma (<see cref="BattleHelpEffects"/>: subs 5 / 6 on their target, sub 4 on the deck, sub 7 on the help node,
+    /// whose per-node update 0x02077E6C reads nothing) — and last the gauge level +0x5CD = min(0x10, +0x5CC). Battle_Add
+    /// 0x0214CD20 builds every deck this way, and nothing else writes +0x5CD before the battle starts.</summary>
+    public void InitAbilityEntries(Func<BattleDeckKoma, BattleCharaParams?> prm, BattleHelpEffects? help)
+    {
+        foreach (var k in _nodes)
+        {
+            k.RegenInPlay = k.GaugeInPlayA = k.GaugeInPlayB = 0;
+            if (k.Kind != 0 || prm(k) is not { } p) continue;
+            k.Regen = p.Entry49;
+            k.RegenInPlay = p.Entry4A;                                           // u8 (FUN_02077D40 reads a byte)
+            k.GaugeInPlayA = (sbyte)p.Entry4B;                                   // s8
+            k.GaugeInPlayB = (sbyte)p.Entry4C;
+            for (int i = 0; i < p.LimitAdds; i++) GaugeLevelMax = Math.Min(GaugeLevelMax + 1, 0x10);
+        }
+        if (help is not null)
+        {
+            foreach (var (t, v) in help.Entry4A) t.RegenInPlay = v;
+            foreach (var (t, v) in help.Entry4B) t.GaugeInPlayA = (sbyte)v;
+            foreach (var (h, v) in help.Entry4C) h.GaugeInPlayB = (sbyte)v;
+            for (int i = 0; i < help.LimitAdds; i++) GaugeLevelMax = Math.Min(GaugeLevelMax + 1, 0x10);
+        }
+        GaugeLevel = Math.Min(0x10, GaugeLevelMax);
+    }
+
     /// <summary>FUN_02078660(deck, doSwitch, notCurrent): the first battle koma (+0x40 == 0) in list order that is not
     /// down (+0x3C bit 0x1000). Without <paramref name="doSwitch"/> it only reports whether one exists. With it, a
     /// koma other than the current one (or any, unless <paramref name="notCurrent"/>) becomes current: the old

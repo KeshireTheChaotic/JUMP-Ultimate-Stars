@@ -105,7 +105,8 @@ public sealed partial class BattleScene
     {
         var raw = _game.Globals.Battle;
         foreach (var palette in _itemPalettes) palette.Update();
-        _items?.Task(raw.I32(0x10), raw.I32(0x18));                                // 0x020AFEA0 / 0x020AFEA8
+        if (_hitStop.Runs(0x20000))                                                 // the map task's group (BattleMapInit 0x02161CB4)
+            _items?.Task(raw.I32(0x10), raw.I32(0x18));                            // 0x020AFEA0 / 0x020AFEA8
     }
 
     /// <summary>FUN_0215D258(chara, kind, i).</summary>

@@ -1,8 +1,8 @@
 
-/* JUS-CLASS ALFont_021d4974::vfunc_07 [class-virtual] slot 7 of vtable 021d4974 (own slot, not
+/* JUS-CLASS ALTextDS_021d4974::vfunc_07 [class-virtual] slot 7 of vtable 021d4974 (own slot, not
    inherited) */
 
-int ALFont_021d4974::vfunc_07(int param_1,uint param_2)
+int ALTextDS_021d4974::vfunc_07(int param_1,uint param_2)
 
 {
   int iVar1;

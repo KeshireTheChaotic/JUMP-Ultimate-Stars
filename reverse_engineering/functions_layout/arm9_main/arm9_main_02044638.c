@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_02097098::~jus_Class_02097098 [class-default] slot 0/1 of vtable 02097098;
-   resets vtables (destructor) */
+/* JUS-CLASS TextureImpInstance_Derived_02097098::~TextureImpInstance_Derived_02097098
+   [class-derived] slot 0/1 of vtable 02097098; resets vtables (destructor) */
 
-undefined4 * jus_Class_02097098::~jus_Class_02097098(undefined4 *param_1)
+undefined4 *
+TextureImpInstance_Derived_02097098::~TextureImpInstance_Derived_02097098(undefined4 *param_1)
 
 {
   undefined4 *puVar1;

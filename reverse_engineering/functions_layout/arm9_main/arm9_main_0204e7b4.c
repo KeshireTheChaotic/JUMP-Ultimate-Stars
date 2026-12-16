@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_020940d0::vfunc_07 [class-virtual] slot 7 of vtable 020940d0 (own slot, not
-   inherited) */
+/* JUS-CLASS TextureInstance_Derived_020940d0::vfunc_07 [class-virtual] slot 7 of vtable 020940d0
+   (own slot, not inherited) */
 
-undefined4 jus_Class_020940d0::vfunc_07(undefined4 param_1)
+undefined4 TextureInstance_Derived_020940d0::vfunc_07(undefined4 param_1)
 
 {
   int iVar1;

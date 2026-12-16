@@ -13,7 +13,8 @@ void FUN_02022060(int param_1,int param_2)
       iVar1 = FUN_0201a228(0x6c);
       uVar2 = 0;
       if (iVar1 != 0) {
-        uVar2 = jus_Class_020966d0::jus_Class_020966d0(iVar1,piVar3,0);
+        uVar2 = ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::
+                ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0(iVar1,piVar3,0);
       }
       (**(code **)(*piVar3 + 0xc))();
       *(undefined4 *)(param_1 + 0x50) = uVar2;
@@ -24,7 +25,8 @@ void FUN_02022060(int param_1,int param_2)
       iVar1 = FUN_0201a228(0x6c);
       uVar2 = 0;
       if (iVar1 != 0) {
-        uVar2 = jus_Class_020966d0::jus_Class_020966d0(iVar1,piVar3,0);
+        uVar2 = ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::
+                ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0(iVar1,piVar3,0);
       }
       (**(code **)(*piVar3 + 0xc))();
       *(undefined4 *)(param_2 + 0x50) = uVar2;

@@ -1,5 +1,8 @@
 
-void FUN_02049d44(int param_1,undefined4 *param_2)
+/* JUS-CLASS jus_Class_02096320::vfunc_14 [class-virtual] slot 14 of vtable 02096320 (own slot, not
+   inherited) */
+
+void jus_Class_02096320::vfunc_14(int param_1,undefined4 *param_2)
 
 {
   undefined4 local_10;

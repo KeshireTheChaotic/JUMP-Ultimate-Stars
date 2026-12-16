@@ -16,15 +16,15 @@ void FUN_020418b8(void)
   local_8[0] = in_r3;
   if ((DAT_020a0fb0 & 1) == 0) {
     DAT_020a0f34 = &PTR_vfunc_06_020941d8;
-    FUN_0200f2b0(&DAT_020a0f34,jus_Class_020941c0::vfunc_08,&DAT_020a1488);
+    FUN_0200f2b0(&DAT_020a0f34,jus_ResHandlerALIG::vfunc_08,&DAT_020a1488);
     DAT_020a0fb0 = DAT_020a0fb0 | 1;
   }
   puVar1 = &DAT_020a1ffc + DAT_020a0de0;
   DAT_020a0de0 = DAT_020a0de0 + 1;
   *puVar1 = &DAT_020a0f34;
   if ((DAT_020a0f54 & 1) == 0) {
-    jus_Class_020941c0::jus_Class_020941c0(&DAT_020a0f30);
-    FUN_0200f2b0(&DAT_020a0f30,jus_Class_020941c0::vfunc_02 + 1,&DAT_020a1494);
+    jus_ResHandlerALIG::jus_ResHandlerALIG(&DAT_020a0f30);
+    FUN_0200f2b0(&DAT_020a0f30,jus_ResHandlerALIG::vfunc_02 + 1,&DAT_020a1494);
     DAT_020a0f54 = DAT_020a0f54 | 1;
   }
   puVar1 = &DAT_020a1ffc + DAT_020a0de0;
@@ -32,7 +32,7 @@ void FUN_020418b8(void)
   *puVar1 = &DAT_020a0f30;
   if ((DAT_020a0f04 & 1) == 0) {
     DAT_020a0f5c = &PTR_vfunc_06_02094148;
-    FUN_0200f2b0(&DAT_020a0f5c,jus_Class_02094130::vfunc_08,&DAT_020a14a0);
+    FUN_0200f2b0(&DAT_020a0f5c,jus_ResHandlerDSIG::vfunc_08,&DAT_020a14a0);
     DAT_020a0f04 = DAT_020a0f04 | 1;
   }
   puVar1 = &DAT_020a1ffc + DAT_020a0de0;
@@ -51,8 +51,8 @@ void FUN_020418b8(void)
   }
   FUN_020355bc(&DAT_020a0f1c);
   if ((DAT_020a0ef4 & 1) == 0) {
-    jus_Class_020942c8::jus_Class_020942c8(&DAT_020a0eec);
-    FUN_0200f2b0(&DAT_020a0eec,jus_Class_020942c8::vfunc_03,&DAT_020a14ac);
+    jus_ResHandlerDSTX::jus_ResHandlerDSTX(&DAT_020a0eec);
+    FUN_0200f2b0(&DAT_020a0eec,jus_ResHandlerDSTX::vfunc_03,&DAT_020a14ac);
     DAT_020a0ef4 = DAT_020a0ef4 | 1;
   }
   puVar1 = &DAT_020a19e4 + DAT_020a0cfc;
@@ -63,7 +63,7 @@ void FUN_020418b8(void)
   FUN_02023cd0(0x20205250);
   if ((DAT_020a0ee8 & 1) == 0) {
     DAT_020a0ef0 = &PTR_vfunc_09_020944f0;
-    FUN_0200f2b0(&DAT_020a0ef0,jus_HwTexPltt_Part_020944cc::vfunc_14);
+    FUN_0200f2b0(&DAT_020a0ef0,jus_Class_020944cc::vfunc_14);
     DAT_020a0ee8 = DAT_020a0ee8 | 1;
   }
   FUN_020289f0(&DAT_020a0ef0);
@@ -100,7 +100,7 @@ void FUN_020418b8(void)
   iVar2 = FUN_0201a228(0x58);
   uVar3 = 0;
   if (iVar2 != 0) {
-    uVar3 = jus_Class_02099cf8::jus_Class_02099cf8();
+    uVar3 = ALObjectImp_020990e0_Derived_02099cf8::ALObjectImp_020990e0_Derived_02099cf8();
   }
   if ((DAT_020a0f84 & 1) == 0) {
     DAT_020a0f84 = DAT_020a0f84 | 1;

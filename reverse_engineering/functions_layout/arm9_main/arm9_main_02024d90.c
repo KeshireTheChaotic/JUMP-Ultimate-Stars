@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02098c48::vfunc_07 [class-virtual] slot 7 of vtable 02098c48 (own slot, not
+/* JUS-CLASS jus_Prop_2DPos::vfunc_07 [class-virtual] slot 7 of vtable 02098c48 (own slot, not
    inherited) */
 
-undefined2 * jus_Class_02098c48::vfunc_07(undefined4 param_1,undefined4 param_2)
+undefined2 * jus_Prop_2DPos::vfunc_07(undefined4 param_1,undefined4 param_2)
 
 {
   int local_10;

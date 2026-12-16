@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094238::jus_Class_02094238 [class-default] stores vtable 02094238 into
+/* JUS-CLASS jus_ResHandlerALOD::jus_ResHandlerALOD [class-magic-check] stores vtable 02094238 into
    *this (constructor) */
 
-void jus_Class_02094238::jus_Class_02094238(undefined4 *param_1)
+void jus_ResHandlerALOD::jus_ResHandlerALOD(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

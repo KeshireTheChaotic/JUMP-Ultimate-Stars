@@ -6,7 +6,8 @@ namespace Jus.Game.Scenes.Ov00;
 /// <summary>Optional host hook for the live sound settings Option changes. The original calls
 /// FUN_0207336c (music volume, 0..127), FUN_020733b8 (effect volume) and FUN_0205af08 (mono: SND master
 /// pan 0x40 via FUN_020566ac, stereo: reset via FUN_02056680). A host's <see cref="ISound"/> may
-/// implement it; otherwise the values only go to the save.</summary>
+/// implement it (the Windows host does); otherwise the values only go to the save. The boot path
+/// FUN_02071DAC applies the save's values through the same calls (<see cref="JusGame.Start"/>).</summary>
 public interface IOptionSoundSettings
 {
     void SetMusicVolume(int volume);
@@ -40,7 +41,7 @@ public interface IOptionSoundSettings
 /// FUN_02158E38: SE 0x78/1, then FUN_021586AC: if anything changed, FUN_02071E24 (save +0x8D8 bit
 /// 0x100000 = mono), FUN_02071EA8 (+0x8DC music volume), FUN_02071ED8 (+0x8DD effect volume),
 /// FUN_02071AD4 (+0x8DE helper), each requesting an autosave; fade to black (3, 1); cleanup 0x02157EDC:
-/// exit code = +0xA4 (0 normally; 1–5 from Erase data), music faded out (FUN_020735e4).
+/// exit code = +0xA4 (0 normally; 1–5 from Erase data), scene sound data released (FUN_020735e4).
 ///
 /// ALWidget input (ov12): see <see cref="HandleInput"/> (pad messages from FUN_02028F98 with the repeat of
 /// <see cref="PadRepeat"/>, touch events from 0x021B6E38, FUN_021B74BC / FUN_021B6470 / 0x021B6FE4).
@@ -238,7 +239,7 @@ public sealed class OptionScene : ISceneTask
                 if (fadeDone)                                                // cleanup 0x02157EDC
                 {
                     _game.Globals.Director.ExitCode = ExitCode;              // DAT_020afcb8 = +0xA4
-                    _game.Platform.Sound.FadeOutMusic(0);                    // FUN_020735e4
+                    _game.Platform.Sound.ReleaseSceneSoundData();                    // FUN_020735e4
                     Finished = true;
                 }
                 break;

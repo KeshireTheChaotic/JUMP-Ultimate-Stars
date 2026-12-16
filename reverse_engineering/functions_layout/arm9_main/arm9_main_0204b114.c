@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_0209be5c::vfunc_06 [class-virtual] slot 6 of vtable 0209be5c (own slot, not
-   inherited) */
+/* JUS-CLASS jus_TagNDGR_0209c0b4_Derived_0209be5c::vfunc_06 [class-virtual] slot 6 of vtable
+   0209be5c (own slot, not inherited) */
 
-void jus_Class_0209be5c::vfunc_06(undefined4 param_1)
+void jus_TagNDGR_0209c0b4_Derived_0209be5c::vfunc_06(undefined4 param_1)
 
 {
   int iVar1;
@@ -11,7 +11,7 @@ void jus_Class_0209be5c::vfunc_06(undefined4 param_1)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_0209be5c(iVar1,param_1);
+  jus_TagNDGR_0209c0b4_Derived_0209be5c(iVar1,param_1);
   return;
 }
 

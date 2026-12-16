@@ -1,5 +1,8 @@
 
-void FUN_0204b860(void)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_12 [class-virtual] slot 12
+   of vtable 02096408 (own slot, not inherited) */
+
+void ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_12(void)
 
 {
   return;

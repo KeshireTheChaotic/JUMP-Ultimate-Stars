@@ -12,9 +12,10 @@
   </PropertyGroup>
 
   <!-- Extracted game data (`jus extract Data <rom>` in port/; never committed) lives next to JUS.exe,
-       so the game runs from Data\ without the ROM. -->
+       so the game runs from Data\ without the ROM. Never published: a release (Properties\PublishProfiles)
+       carries no game data. -->
   <ItemGroup>
-    <None Include="..\..\Data\**\*" Link="Data\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\..\Data\**\*" Link="Data\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

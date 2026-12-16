@@ -35,8 +35,9 @@ void FUN_02020f7c(void)
     DAT_020a0ed4 = piVar3;
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099238::jus_Class_02099238(puVar4,&DAT_0209d480,&DAT_0209d484);
-      *puVar4 = &jus_Class_02099fa8::vftable;
+      ALCollision_02099c4c_Derived_02099238::ALCollision_02099c4c_Derived_02099238
+                (puVar4,&DAT_0209d480,&DAT_0209d484);
+      *puVar4 = &jus_Prop_ID::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
@@ -54,7 +55,7 @@ void FUN_02020f7c(void)
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
       jus_Class_02098708::jus_Class_02098708(puVar4,s_2DPos_0209d544,&DAT_0209d5a4);
-      *puVar4 = &jus_Class_02098c48::vftable;
+      *puVar4 = &jus_Prop_2DPos::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x68);
@@ -71,19 +72,22 @@ void FUN_02020f7c(void)
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099a48::jus_Class_02099a48(puVar4,s_2DRot_0209d53c,&DAT_0209d59c);
-      *puVar4 = &jus_Class_0209a70c::vftable;
+      ALCollision_02099c4c_Derived_02099a48::ALCollision_02099c4c_Derived_02099a48
+                (puVar4,s_2DRot_0209d53c,&DAT_0209d59c);
+      *puVar4 = &jus_Prop_2DRot::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099a48::jus_Class_02099a48(puVar4,s_Marker_0209d58c,&DAT_0209d584);
+      ALCollision_02099c4c_Derived_02099a48::ALCollision_02099c4c_Derived_02099a48
+                (puVar4,s_Marker_0209d58c,&DAT_0209d584);
       *puVar4 = &jus_Prop_Marker::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099a48::jus_Class_02099a48(puVar4,s_LifeType_0209d618,&DAT_0209d5e8);
+      ALCollision_02099c4c_Derived_02099a48::ALCollision_02099c4c_Derived_02099a48
+                (puVar4,s_LifeType_0209d618,&DAT_0209d5e8);
       *puVar4 = &jus_Prop_LifeType::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
@@ -101,7 +105,8 @@ void FUN_02020f7c(void)
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099238::jus_Class_02099238(puVar4,s_ParentNodeID_0209d724,&DAT_0209d6a8);
+      ALCollision_02099c4c_Derived_02099238::ALCollision_02099c4c_Derived_02099238
+                (puVar4,s_ParentNodeID_0209d724,&DAT_0209d6a8);
       *puVar4 = &jus_Prop_ParentNodeID::vftable;
     }
     DAT_02093c1c = puVar4;
@@ -120,25 +125,29 @@ void FUN_02020f7c(void)
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_020992e4::jus_Class_020992e4(puVar4,&DAT_0209d514,&DAT_0209d4a4);
+      ALCollision_02099c4c_Derived_020992e4::ALCollision_02099c4c_Derived_020992e4
+                (puVar4,&DAT_0209d514,&DAT_0209d4a4);
       *puVar4 = &jus_Prop_Disp::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_020992e4::jus_Class_020992e4(puVar4,s_ZWriteEnable_0209d764,&DAT_0209d7e4);
+      ALCollision_02099c4c_Derived_020992e4::ALCollision_02099c4c_Derived_020992e4
+                (puVar4,s_ZWriteEnable_0209d764,&DAT_0209d7e4);
       *puVar4 = &jus_Prop_ZWriteEnable::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_020992e4::jus_Class_020992e4(puVar4,s_ZTestEnable_0209d708,&DAT_0209d754);
+      ALCollision_02099c4c_Derived_020992e4::ALCollision_02099c4c_Derived_020992e4
+                (puVar4,s_ZTestEnable_0209d708,&DAT_0209d754);
       *puVar4 = &jus_Prop_ZTestEnable::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099844::jus_Class_02099844(puVar4,s_BlendMode_0209d69c,&DAT_0209d7d4);
+      ALCollision_02099c4c_Derived_02099844::ALCollision_02099c4c_Derived_02099844
+                (puVar4,s_BlendMode_0209d69c,&DAT_0209d7d4);
       *puVar4 = &jus_Prop_BlendMode::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
@@ -151,12 +160,13 @@ void FUN_02020f7c(void)
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
       ALCollision_02099c4c::ALCollision_02099c4c(puVar4,&DAT_0209d490,&DAT_0209d4f4);
-      *puVar4 = &jus_Class_0209a054::vftable;
+      *puVar4 = &jus_Prop_Tag::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);
     puVar4 = (undefined4 *)FUN_0201a228(0x14);
     if (puVar4 != (undefined4 *)0x0) {
-      jus_Class_02099a48::jus_Class_02099a48(puVar4,s_ParentCalcType_0209d7c4,&DAT_0209d6e4);
+      ALCollision_02099c4c_Derived_02099a48::ALCollision_02099c4c_Derived_02099a48
+                (puVar4,s_ParentCalcType_0209d7c4,&DAT_0209d6e4);
       *puVar4 = &jus_Prop_ParentCalcType::vftable;
     }
     (**(code **)(*DAT_020a0ed4 + 0x3c))(DAT_020a0ed4,puVar4);

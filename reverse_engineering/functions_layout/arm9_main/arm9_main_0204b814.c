@@ -1,5 +1,8 @@
 
-void FUN_0204b814(int param_1)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_16 [class-virtual] slot 16
+   of vtable 02096408 (own slot, not inherited) */
+
+void ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_16(int param_1)
 
 {
   undefined4 *puVar1;

@@ -1,5 +1,8 @@
 
-void FUN_020279d0(int *param_1)
+/* JUS-CLASS ALObjectImp_020990e0::vfunc_25 [class-virtual] slot 25 of vtable 020990e0 (own slot,
+   not inherited) */
+
+void ALObjectImp_020990e0::vfunc_25(int *param_1)
 
 {
   undefined4 uVar1;

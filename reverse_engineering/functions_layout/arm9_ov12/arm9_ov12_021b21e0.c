@@ -24,7 +24,7 @@ int * ALMotionDynamic_021d266c::ALMotionDynamic_021d266c
   undefined4 local_1c;
   undefined4 local_18;
   
-  jus_Class_0209cef8::jus_Class_0209cef8();
+  ALCollision_02094f78_Derived_0209cef8::ALCollision_02094f78_Derived_0209cef8();
   *param_1 = (int)&vftable;
   param_1[0x12] = 0;
   iVar1 = thunk_FUN_0201a228(0x44,s_ALMotionDynamic_cpp_021d28a0,&DAT_021d27e0,0x3c);

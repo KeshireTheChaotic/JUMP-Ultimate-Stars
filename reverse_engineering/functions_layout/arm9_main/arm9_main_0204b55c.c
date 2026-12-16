@@ -1,8 +1,5 @@
 
-/* JUS-CLASS jus_TagPAL4::vfunc_15 [class-virtual] slot 15 of vtable 02096dfc (own slot, not
-   inherited) */
-
-void jus_TagPAL4::vfunc_15(int *param_1)
+void FUN_0204b55c(int *param_1)
 
 {
   undefined4 uVar1;

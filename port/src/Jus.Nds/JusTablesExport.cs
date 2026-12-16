@@ -224,6 +224,9 @@ public static class JusTablesExport
                 ["0216C4F0"] = Hex(OvRaw(1, 0x0216C4F0u, 0xC0)),
                 ["0216C5B0"] = Hex(OvRaw(1, 0x0216C5B0u, 0x118)),
                 ["02169D74"] = Hex(OvRaw(1, 0x02169D74u, 12)),
+                // DeckSelectPersonal.cpp DeckSelect_PersonalCreate 0x0215E900: the digit fields 0x02169DE0 (2 × 6), the text
+                // fields 0x02169DEC (4 × {font, x, y, palette}) and the BG colours 0x02169DFC (kind 1) / 0x02169E12 (kind 2)
+                ["02169DE0"] = Hex(OvRaw(1, 0x02169DE0u, 0x48)),
                 // StageSelect.cpp: four local button records and two records used with the preview on the touch screen.
                 ["02169E28"] = Hex(OvRaw(1, 0x02169E28u, 3 * 0x18)),
                 ["02169E70"] = Hex(OvRaw(1, 0x02169E70u, 4 * 0x18)),
@@ -302,6 +305,11 @@ public static class JusTablesExport
                 // with a null pointer at 0x0215BDD8); codes below 0x2B use the series codes 0x0209E840
                 ["stageCodesHigh"] = Enumerable.Range(0, 15).Select(i =>
                     OvStr(2, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215BD9Cu + (uint)i * 4, 4)))).ToArray(),
+                // 0x0215C1D8 (2 × 0x28): JGalaxyBattle's B / Y button records (ALWidgetImp::Create 0x0215001C →
+                // FUN_0214DA4C): u32 idle motion, u32 pressed motion, u32 disabled motion, u32 sprite bank (the first
+                // 0x10 bytes; position and collision box at +0x10 / +0x1C are written by the static initializer 0x0215B688)
+                ["missionButtons"] = Enumerable.Range(0, 2).Select(i =>
+                    ReadWords(OvRaw(2, 0x0215C1D8u + (uint)i * 0x28, 0x10))).ToArray(),
             },
             // ov05 KomaList (DeckMake / KomaBook): bottom-button kinds per list mode 0x0216D53F (3 × {s8 count, s8
             // kinds[7]}, ALWidgetImp::Create 0x02150AF0), the button records 0x0216F7B8 (7 × 0x24: u32 group, u32

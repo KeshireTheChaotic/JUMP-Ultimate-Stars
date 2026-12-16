@@ -34,9 +34,9 @@ public sealed partial class BattleScene
             else
             {
                 link?.SuddenDeathOut();                                              // FUN_02156FB4
-                if (_fighters[i] is { } fighter && _pursuers.TryGetValue(fighter, out var pursuer))
+                if (_fighters[i] is { } fighter && _pursuers.TryGetValue(fighter, out var pursuer) && pursuer.Current != -1)
                 {
-                    pursuer.Order.Visible = false;                                   // FUN_02161800
+                    pursuer.Order.Visible = false;                                   // FUN_02161800(p, 0): nothing while +0x18 = −1
                     pursuer.Awake = false;
                 }
                 _marker?.Hide(i);                                                    // FUN_02168660(work +0xF0, i)

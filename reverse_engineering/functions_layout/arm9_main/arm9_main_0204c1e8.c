@@ -1,5 +1,8 @@
 
-undefined4 FUN_0204c1e8(void)
+/* JUS-CLASS jus_Class_02095b3c::vfunc_19 [class-virtual] slot 19 of vtable 02095b3c (own slot, not
+   inherited) */
+
+undefined4 jus_Class_02095b3c::vfunc_19(void)
 
 {
   return 0;

@@ -56,7 +56,8 @@ int * FUN_020365c4(undefined4 param_1,int *param_2,undefined4 param_3,undefined4
       iVar6 = FUN_0201a228(0x48);
       iVar8 = 0;
       if (iVar6 != 0) {
-        iVar8 = jus_Class_02095ba4::jus_Class_02095ba4(iVar6,piVar1);
+        iVar8 = TextureImpInstance_Derived_02095ba4::TextureImpInstance_Derived_02095ba4
+                          (iVar6,piVar1);
       }
       *(undefined4 *)(iVar8 + 8) = *puVar9;
       FUN_020324dc(&DAT_020a1d78,iVar8);

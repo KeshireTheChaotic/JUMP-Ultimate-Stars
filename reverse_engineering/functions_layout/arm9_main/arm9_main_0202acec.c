@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_020966d0::vfunc_06 [class-virtual] slot 6 of vtable 020966d0 (own slot, not
-   inherited) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::vfunc_06 [class-virtual] slot 6
+   of vtable 020966d0 (own slot, not inherited) */
 
-void jus_Class_020966d0::vfunc_06(int param_1,byte param_2)
+void ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::vfunc_06(int param_1,byte param_2)
 
 {
   if (*(byte *)(param_1 + 0x24) != (*(byte *)(param_1 + 0x24) & param_2)) {

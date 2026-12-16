@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094238::vfunc_08 [class-virtual] slot 8 of vtable 02094238 (own slot, not
+/* JUS-CLASS jus_ResHandlerALOD::vfunc_08 [class-virtual] slot 8 of vtable 02094238 (own slot, not
    inherited) */
 
-void jus_Class_02094238::vfunc_08(void)
+void jus_ResHandlerALOD::vfunc_08(void)
 
 {
   return;

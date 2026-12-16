@@ -15,7 +15,7 @@ undefined4 * jus_HwDisplayMain::jus_HwDisplayMain(undefined4 *param_1)
   iVar1 = FUN_0201a228(8);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_02093cf4::jus_Class_02093cf4(iVar1,param_1);
+    uVar2 = ScreenInstance_Derived_02093cf4::ScreenInstance_Derived_02093cf4(iVar1,param_1);
   }
   param_1[0x22] = uVar2;
   return param_1;

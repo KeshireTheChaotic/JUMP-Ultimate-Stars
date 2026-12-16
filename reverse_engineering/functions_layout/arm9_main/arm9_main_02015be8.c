@@ -24,7 +24,8 @@ void FUN_02015be8(undefined4 param_1,undefined4 param_2,undefined4 param_3,undef
   (**(code **)(*DAT_020a0c7c + 0x3c))(DAT_020a0c7c,puVar1);
   puVar1 = (undefined4 *)FUN_0201a228(0x14);
   if (puVar1 != (undefined4 *)0x0) {
-    jus_Class_020992e4::jus_Class_020992e4(puVar1,s_ParentLink_0209d6cc,&DAT_0209d7b4);
+    ALCollision_02099c4c_Derived_020992e4::ALCollision_02099c4c_Derived_020992e4
+              (puVar1,s_ParentLink_0209d6cc,&DAT_0209d7b4);
     *puVar1 = &jus_Prop_ParentLink::vftable;
   }
   (**(code **)(*DAT_020a0c7c + 0x3c))(DAT_020a0c7c,puVar1);

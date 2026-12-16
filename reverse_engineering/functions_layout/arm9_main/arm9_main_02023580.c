@@ -14,7 +14,8 @@ void FUN_02023580(int param_1)
   iVar1 = FUN_0201a228(0x3c);
   uVar2 = 0;
   if (iVar1 != 0) {
-    uVar2 = jus_Class_02096408::jus_Class_02096408(iVar1,piVar3,0);
+    uVar2 = ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::
+            ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408(iVar1,piVar3,0);
   }
   (**(code **)(*piVar3 + 0xc))();
   *(undefined4 *)(param_1 + 0x50) = uVar2;

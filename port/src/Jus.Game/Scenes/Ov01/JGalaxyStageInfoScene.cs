@@ -239,7 +239,7 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
     private void Finish()
     {
         _game.Globals.Director.ExitCode = _exitCode;                  // DAT_020AFCB8 = +0x3C
-        _game.Platform.Sound.FadeOutMusic(0);                         // FUN_020735E4
+        _game.Platform.Sound.ReleaseSceneSoundData();                         // FUN_020735E4
         AlWidgetState.InputLockAll = false;                           // 0x021B65CC
         Finished = true;
     }

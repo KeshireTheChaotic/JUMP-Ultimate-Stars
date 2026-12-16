@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_HwTexPltt_Part_020944cc::vfunc_20 [class-virtual] slot 20 of vtable 020944cc (own
-   slot, not inherited) */
+/* JUS-CLASS jus_Class_020944cc::vfunc_20 [class-virtual] slot 20 of vtable 020944cc (own slot, not
+   inherited) */
 
-undefined4 * jus_HwTexPltt_Part_020944cc::vfunc_20(void)
+undefined4 * jus_Class_020944cc::vfunc_20(void)
 
 {
   int *piVar1;
@@ -22,7 +22,9 @@ undefined4 * jus_HwTexPltt_Part_020944cc::vfunc_20(void)
           iVar2 = FUN_0201a228(0x58);
           puVar3 = (undefined4 *)0x0;
           if (iVar2 != 0) {
-            puVar3 = (undefined4 *)jus_Class_02096150::jus_Class_02096150(iVar2,piVar1,0);
+            puVar3 = (undefined4 *)
+                     TextureImpInstance_Derived_02096150::TextureImpInstance_Derived_02096150
+                               (iVar2,piVar1,0);
           }
         }
         else {
@@ -33,7 +35,9 @@ undefined4 * jus_HwTexPltt_Part_020944cc::vfunc_20(void)
         iVar2 = FUN_0201a228(0x58);
         puVar3 = (undefined4 *)0x0;
         if (iVar2 != 0) {
-          puVar3 = (undefined4 *)jus_Class_020961c4::jus_Class_020961c4(iVar2,piVar1,0);
+          puVar3 = (undefined4 *)
+                   TextureImpInstance_Derived_020961c4::TextureImpInstance_Derived_020961c4
+                             (iVar2,piVar1,0);
         }
       }
     }
@@ -61,7 +65,9 @@ undefined4 * jus_HwTexPltt_Part_020944cc::vfunc_20(void)
     iVar2 = FUN_0201a228(0x80);
     puVar3 = (undefined4 *)0x0;
     if (iVar2 != 0) {
-      puVar3 = (undefined4 *)jus_Class_02097098::jus_Class_02097098(iVar2,piVar1,0);
+      puVar3 = (undefined4 *)
+               TextureImpInstance_Derived_02097098::TextureImpInstance_Derived_02097098
+                         (iVar2,piVar1,0);
     }
   }
   return puVar3;

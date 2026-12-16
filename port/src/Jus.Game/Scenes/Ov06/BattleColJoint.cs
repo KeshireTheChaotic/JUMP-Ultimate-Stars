@@ -10,6 +10,22 @@ public sealed class BattleColJoint
     public short X18, Y1A;                      // +0x18 / +0x1A: the offset (px)
     /// <summary>+0x1D: 1 released, 2 it set B +0x40 bit 0x80, 4 it set B +0x44 bit 2.</summary>
     public byte Flags1D;
+
+    /// <summary>The null joint FUN_02082780 / FUN_02082984 link into both +0x28 lists when FUN_0207BF50 finds the pool
+    /// empty (entry +8 = 0). A, B and the nodes are the pair's, for bookkeeping only: the original entry holds nothing.</summary>
+    public bool IsNull { get; init; }
+    /// <summary>The freeze a read through the null joint causes (<see cref="JusGame.Halt"/>).</summary>
+    public Action<string>? Abort { get; init; }
+
+    /// <summary>A reader that dereferences the entry's joint: through the null joint it reads address 8 / 0xC / 0x10, which
+    /// no MPU region covers (crt0 0x02000A8C, regions from 0x02000B28: none below 0x01000000) → data abort → the endless
+    /// loop 0x0205495C. True (after the abort) for the null joint.</summary>
+    public bool Faults(string reader)
+    {
+        if (!IsNull) return false;
+        Abort?.Invoke($"{reader} read a null +0x28 joint (joint pool empty) → data abort");
+        return true;
+    }
 }
 
 /// <summary>
@@ -47,12 +63,49 @@ public sealed class BattleColJoint
 /// stopping its velocity into that side.</item>
 /// <item>FUN_0207FB60 (0xA5000) → FUN_0207CCD4 for the released objects: +0x64 and +0x28 released (<see cref="ReleaseRemoved"/>).</item>
 /// </list>
-/// Not translated: the shared pool of 0x80 joints (kinds 0/1/2 live in three classes here, so exhaustion — which would
-/// make FUN_0207BF50 return 0 and leave null entries in +0x28 — is not modelled), FUN_0207D858 (a removed record with
-/// +0x14 bit 0x1000000 releases its owner's +0x64; the port never removes single records).
+/// The three kinds share one pool of 0x80 joints (<see cref="BattleJointPool"/>). With the pool empty FUN_02082780 /
+/// FUN_02082984 still link the null result into both objects' +0x28 lists (<see cref="BattleColJoint.IsNull"/>). Its
+/// readers: the counts (FUN_02081AB0, the hit reactions, note condition 10, the shot's +0x400) only test the list; the
+/// stage contact 0x0207EBA8 (joint +8), FUN_0207FBD0's held test (joint +8) and FUN_02080F14's already-joined test
+/// (joint +0x10) read address 8 / 0x10 → data abort; FUN_0207D418 passes 0 to FUN_0207C070, which returns at once, so it
+/// loops forever on the entry. Each of these freezes the game (<see cref="Abort"/> = <see cref="JusGame.Halt"/>). The
+/// +0x28 link entries come from the collision manager's own list +0xD8, whose exhaustion is not traced.
 /// </summary>
+public sealed class BattleJointPool
+{
+    /// <summary>Battle_ColJointManCreate 0x0207BD40: 0x1040 bytes = the header and 0x80 joints of 0x20 bytes.</summary>
+    public const int Size = 0x80;
+    /// <summary>The free list +0x18.</summary>
+    public int Free { get; private set; } = Size;
+    /// <summary>The released list +0x20 (FUN_0207C070, and the kind-0 joints done in the joint task's second loop).</summary>
+    public int Released { get; private set; }
+
+    /// <summary>FUN_0207BEF4 / FUN_0207BF50: a joint from the free list (false: the list is empty and they return 0).</summary>
+    public bool Take()
+    {
+        if (Free == 0) return false;
+        Free--;
+        return true;
+    }
+
+    /// <summary>A joint to the released list +0x20.</summary>
+    public void Release(int count = 1) => Released += count;
+
+    /// <summary>FUN_0207C3A8 at the start of the joint task FUN_0207C190 (0xA2000): the released joints become free.</summary>
+    public void Recycle()
+    {
+        Free += Released;
+        Released = 0;
+    }
+}
+
 public sealed class BattleColJoints
 {
+    /// <summary>The joint manager's shared pool.</summary>
+    public BattleJointPool? Pool { get; set; }
+    /// <summary>The freeze of a read through a null +0x28 joint (<see cref="JusGame.Halt"/>).</summary>
+    public Action<string>? Abort { get; set; }
+
     private readonly List<BattleColJoint> _list = [];                                   // manager +8
     private readonly List<(BattleHitBox Hurt, BattleHitBox Attack)> _b8 = [], _c0 = [];  // collision manager +0xB8 / +0xC0
 
@@ -76,7 +129,8 @@ public sealed class BattleColJoints
     /// <summary>FUN_02080F14's skip: attack +0x14 &amp; 0x3000000 and a joint in the victim's +0x28 whose +0x10 is the pair's
     /// attack node.</summary>
     public static bool AlreadyJoined(BattleHitBox hurt, BattleHitBox attack) =>
-        (attack.Flags14 & 0x3000000) != 0 && attack.Node is { } n && hurt.Owner.Joints.Exists(j => j.NodeA == n);
+        (attack.Flags14 & 0x3000000) != 0 && attack.Node is { } n
+        && hurt.Owner.Joints.Exists(j => !j.Faults("FUN_02080F14 (joint +0x10)") && j.NodeA == n);
 
     /// <summary>LAB_020811A8 of FUN_02080F14 (0x020811C4…0x0208121C) for the victim.</summary>
     public void ReleaseOnHit(BattleHitObject vic)
@@ -93,7 +147,17 @@ public sealed class BattleColJoints
     /// <summary>FUN_0207D418(col).</summary>
     public void ReleaseAll(BattleHitObject o)
     {
-        while (o.Joints.Count != 0) Release(o.Joints[0]);
+        while (o.Joints.Count != 0)
+        {
+            var j = o.Joints[0];
+            if (j.IsNull)
+            {
+                // FUN_0207C070(0) returns without unlinking: FUN_0207D418 spins on the same entry for ever
+                j.Abort?.Invoke("FUN_0207D418 looped on a null +0x28 joint (joint pool empty): endless loop");
+                return;
+            }
+            Release(j);
+        }
     }
 
     /// <summary>FUN_0207C070 for a kind-1 joint.</summary>
@@ -107,11 +171,13 @@ public sealed class BattleColJoints
         if ((j.Flags1D & 4) != 0) { j.B.Flags44 &= ~2u; j.Flags1D &= 0xFB; }
         j.B.Flags78 &= 0xFFFDFFFF;
         j.Flags1D |= 1;
+        Pool?.Release();
     }
 
-    /// <summary>FUN_0207BF50(a, b, 1, nodeA, nodeB, x, y).</summary>
-    public BattleColJoint Create(BattleHitObject a, BattleHitObject b, BattleColNode nodeA, BattleColNode nodeB, short x, short y)
+    /// <summary>FUN_0207BF50(a, b, 1, nodeA, nodeB, x, y); null when the pool is empty.</summary>
+    public BattleColJoint? Create(BattleHitObject a, BattleHitObject b, BattleColNode nodeA, BattleColNode nodeB, short x, short y)
     {
+        if (Pool?.Take() == false) return null;
         var j = new BattleColJoint { A = a, B = b, NodeA = nodeA, NodeB = nodeB, X18 = a.FacingLeft ? x : (short)-x, Y1A = y };
         b.Move.Flags |= 0x400;
         b.Move.Vx = b.Move.Vy = 0;
@@ -158,7 +224,8 @@ public sealed class BattleColJoints
     private void Join(BattleHitBox hurt, BattleHitBox attack)
     {
         if (attack.Node is not { } na || hurt.Node is not { } nb) return;
-        var j = Create(attack.Owner, hurt.Owner, na, nb, attack.Data.KnockX, attack.Data.KnockY);
+        var j = Create(attack.Owner, hurt.Owner, na, nb, attack.Data.KnockX, attack.Data.KnockY)
+            ?? new BattleColJoint { A = attack.Owner, B = hurt.Owner, NodeA = na, NodeB = nb, IsNull = true, Abort = Abort };   // pool empty: entry +8 = 0
         hurt.Owner.Joints.Add(j);                                                       // the victim's +0x28 first
         attack.Owner.Joints.Add(j);
     }
@@ -202,6 +269,7 @@ public sealed class BattleColJoints
         uint add = 0;
         foreach (var j in obj.Joints)
         {
+            if (j.Faults("the stage contact 0x0207EBA8 (joint +8)")) break;
             if (j.A != obj) continue;
             uint b78 = j.B.Flags78;
             if ((b78 & 0x10) != 0) { add |= 1; if (m.Vy < 0) m.Vy = 0; }

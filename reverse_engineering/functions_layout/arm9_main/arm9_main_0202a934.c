@@ -1,8 +1,11 @@
 
-/* JUS-CLASS jus_Class_020966d0::~jus_Class_020966d0 [class-default] slot 0/1 of vtable 020966d0;
-   resets vtables (destructor) */
+/* JUS-CLASS
+   ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::~ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0
+   [class-derived] slot 0/1 of vtable 020966d0; resets vtables (destructor) */
 
-undefined4 * jus_Class_020966d0::~jus_Class_020966d0(undefined4 *param_1)
+undefined4 *
+ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0::
+~ALWidgetBase_0209c1e0_Part_0209647c_Derived_020966d0(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

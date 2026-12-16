@@ -13,12 +13,19 @@ namespace Jus.Game.Scenes.Ov06;
 /// FUN_02014AE0, e.g. the invincibility blink of FUN_0215A978) and when the koma switch shows the new koma's node.</item>
 /// <item>3D layer: the HUD window and markers (Battle_WindowCreate 0x02153F68 / Battle_MarkerCreate 0x02167F20 on
 /// display 0x0203B404, DrawPrio 0x48 / 0x49 / 0x4C), the tutorial's top stage (Battle_TutorialCreate 0x02150FA0), the
-/// effects (<see cref="BattleEffects"/>), shots (0x8A000) and gimmick objects (0x89000). Object nodes whose DrawPrio
-/// is not traced (<see cref="IBattleObjNode.DrawPrio"/> null: grips, support objects) are drawn first, behind
-/// the ordered drawables — a port placement, not the original's order.</item>
+/// effects (<see cref="BattleEffects"/>), shots (0x8A000) and gimmick objects (0x89000). Items 0x4E000 / boxes 0x4F000 and
+/// grips 0xA3000 come from FUN_02085AAC's last argument (BattleMapItemInit 0x021652D8, FUN_021657D4, BattleMapGripInit
+/// 0x02166EC8). Other nodes with no traced DrawPrio (<see cref="IBattleObjNode.DrawPrio"/> null) are drawn first,
+/// behind the ordered drawables (a port placement).</item>
+/// <item>Support objects (OBJ): FUN_0215F3E0 gives a support deck entry +0x14 = 0xA1 (battle koma 0xA2), which
+/// FUN_0215F578 sets as the CharaData node's DrawPrio (0xA1000 → OBJ priority 2, in front of the characters), and the
+/// support object uses that CharaData node (FUN_021690CC → FUN_020839C0(obj, CharaData +8)). Both kinds are created on
+/// the display Battle_CharaCreate passes (0x0203B3E4 +0x88), and the DSTX create 0x020433EC takes the sprite class from
+/// that display, so supports are OBJ like the characters. No support display set has an SP01 DrawPrio track.</item>
 /// </list>
 /// Stage priority bands (FUN_02085314) feed the compositor by scanline.
-/// The characters' own Alpha / DrawPrio tracks on SP01 remain open.
+/// Not applied: the SP01 Alpha tracks (a few support display sets, 8 character motions): the OBJ draw
+/// jus_TagSPD2::vfunc_07 0x0203F5C8, which draws the characters and supports, reads no colour alpha.
 /// </summary>
 public sealed partial class BattleScene
 {
@@ -28,6 +35,8 @@ public sealed partial class BattleScene
 
     /// <summary>The CharaData SP01 DrawPrio of a battle koma (FUN_0215F3E0: entry +0x14 = 0xA2).</summary>
     public const int CharaDrawPrio = 0xA2 << 12;
+    /// <summary>The CharaData SP01 DrawPrio of a support koma (FUN_0215F3E0: entry +0x14 = 0xA1).</summary>
+    public const int SupportDrawPrio = 0xA1 << 12;
 
     private void DrawTop(IScreen top)
     {
@@ -66,6 +75,17 @@ public sealed partial class BattleScene
             var sprite = f.Sprite;
             list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy))));
         }
+        if (_objMan is not null)
+            foreach (var o in _objMan.Live)
+            {
+                if (o.Node is not BattleSupportNode node || o.Move is not { } m) continue;
+                if (!_objectOrder.TryGetValue(node, out var e)) e = (new Widget { DrawPrio = SupportDrawPrio }, node.Visible);
+                if (node.Visible && !e.Shown) { e.Order.Visible = false; e.Order.Visible = true; }   // FUN_02014AE0 on show
+                _objectOrder[node] = (e.Order, node.Visible);
+                if (!node.Visible) continue;
+                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                list.Add((e.Order, new(e.Order.DrawPrio, 0xFF, s => node.Draw(s, sx, sy))));
+            }
         return Sorted(list);
     }
 
@@ -81,6 +101,7 @@ public sealed partial class BattleScene
             {
                 if (o.Chara is not null || o.Node is not { } node || o.Move is not { } m) continue;
                 live.Add(node);
+                if (node is BattleSupportNode) continue;                            // OBJ (ObjDrawables)
                 var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
                 var d = new BattleTopCompositor.Drawable(node.DrawPrio ?? 0, 0xFF, s => node.Draw(s, sx, sy));
                 if (node.DrawPrio is not { } dp) { unordered.Add(d); continue; }

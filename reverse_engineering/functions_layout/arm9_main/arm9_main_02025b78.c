@@ -1,8 +1,10 @@
 
-/* JUS-CLASS jus_Class_0209bf88::jus_Class_0209bf88 [class-default] stores vtable 0209bf88 into
-   *this (constructor) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Derived_0209bf88::ALWidgetBase_0209c1e0_Derived_0209bf88
+   [class-derived] stores vtable 0209bf88 into *this (constructor) */
 
-undefined4 * jus_Class_0209bf88::jus_Class_0209bf88(undefined4 *param_1,int param_2)
+undefined4 *
+ALWidgetBase_0209c1e0_Derived_0209bf88::ALWidgetBase_0209c1e0_Derived_0209bf88
+          (undefined4 *param_1,int param_2)
 
 {
   ALWidgetBase_0209c1e0::ALWidgetBase_0209c1e0();

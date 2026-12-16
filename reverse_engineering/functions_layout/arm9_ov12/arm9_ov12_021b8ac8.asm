@@ -1,0 +1,16 @@
+021b8ac8  push {r3,r4,r5,lr}
+021b8aca  add r4,r1,#0x0
+021b8acc  add r5,r0,#0x0
+021b8ace  ldr r0,[r4,#0x44]
+021b8ad0  cmp r0,#0x0
+021b8ad2  bne 0x021b8ae0
+021b8ad4  add r0,r4,#0x0
+021b8ad6  ldr r2,[r0,#0x0]
+021b8ad8  add r1,r5,#0x0
+021b8ada  add r2,#0xd4
+021b8adc  ldr r2,[r2,#0x0]
+021b8ade  blx r2
+021b8ae0  add r0,r5,#0x0
+021b8ae2  add r1,r4,#0x0
+021b8ae4  blx 0x020155c0
+021b8ae8  pop {r3,r4,r5,pc}

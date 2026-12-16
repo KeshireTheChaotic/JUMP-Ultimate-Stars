@@ -185,7 +185,7 @@ public sealed class TopMenuScene : ISceneTask
             case Phase.FadeOut:
                 if (_game.Fade.Step())
                 {
-                    _game.Platform.Sound.FadeOutMusic(0);                         // FUN_020735e4
+                    _game.Platform.Sound.ReleaseSceneSoundData();                         // FUN_020735e4
                     _game.Globals.Director.ExitCode = _cursor;                    // DAT_020afcb8 = +0x7C
                     Finished = true;
                 }

@@ -153,6 +153,7 @@ public sealed class JGalaxyScene : ISceneTask
         _map?.Update();
         _view?.Update();
         _list?.Update();
+        if (_list is not null && _list.TakeBack()) Switch(1);   // B button handler 0x02150910 → FUN_0214D348(…, 1)
         if (_view is { RevealFinished: true } && _phase is Phase.Run or Phase.FadeIn)
         {
             _mode = _revealReturnMode;                              // 0x02154ED8: +0x56 = +0x360
@@ -183,9 +184,7 @@ public sealed class JGalaxyScene : ISceneTask
         }
         else if (_mode == 2 && _list is not null)
         {
-            int r = _list.HandleInput();
-            if (r > 0) { _action = 3; Switch(6); }                  // 0x02150A3C
-            else if (r < 0) Switch(1);                              // 0x02150910
+            if (_list.HandleInput() > 0) { _action = 3; Switch(6); }   // 0x02150A3C
         }
     }
 
@@ -346,7 +345,7 @@ public sealed class JGalaxyScene : ISceneTask
     private void Close()
     {
         _rules.Settle(requestSave: _action == 0);
-        _game.Platform.Sound.FadeOutMusic(0);                       // FUN_020735E4
+        _game.Platform.Sound.ReleaseSceneSoundData();                       // FUN_020735E4
         _game.Globals.Director.ExitCode = JGalaxyRules.ExitCode(_action, _mode, _extra);
         _phase = Phase.Closed;
         Finished = true;

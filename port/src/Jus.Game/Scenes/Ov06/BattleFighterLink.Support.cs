@@ -61,6 +61,7 @@ public sealed partial class BattleFighterLink
             {
                 s.Life = data.Life;                                              // +0x20 = (s16) data +6
                 s.Player = Player;                                               // +0x18
+                s.Node!.TaskGroup = 0x10u << Player;                             // FUN_0215F3E0's support entry group
                 s.Callback = SupportFrame;                                       // +0x10 = FUN_02157958
                 var col = s.Obj!.Col!;
                 if ((koma.Node.Koma.LowNibble) == 1)                             // data +2 == 1

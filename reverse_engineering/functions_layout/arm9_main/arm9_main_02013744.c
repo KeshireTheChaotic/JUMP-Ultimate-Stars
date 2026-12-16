@@ -1,13 +1,10 @@
 
-/* JUS-CLASS jus_TagIPCT::vfunc_25 [class-virtual] slot 25 of vtable 0209aea0 (own slot, not
-   inherited) */
-
-void jus_TagIPCT::vfunc_25(int param_1)
+void FUN_02013744(int param_1)
 
 {
   int iVar1;
   
-  FUN_0201309c();
+  ALCollision_02094f78_Derived_0209af58::vfunc_25();
   iVar1 = (**(code **)(**(int **)(param_1 + 0x30) + 0x30))();
   if (iVar1 == 0) {
     return;

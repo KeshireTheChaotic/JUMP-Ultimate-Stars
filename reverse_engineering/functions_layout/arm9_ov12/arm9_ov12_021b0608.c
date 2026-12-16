@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_021d1be8::~jus_Class_021d1be8 [class-default] slot 0/1 of vtable 021d1be8;
-   resets vtables (destructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_021d1be8::~ALCollision_02094f78_Derived_021d1be8
+   [class-derived] slot 0/1 of vtable 021d1be8; resets vtables (destructor) */
 
-undefined4 * jus_Class_021d1be8::~jus_Class_021d1be8(undefined4 *param_1)
+undefined4 *
+ALCollision_02094f78_Derived_021d1be8::~ALCollision_02094f78_Derived_021d1be8(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

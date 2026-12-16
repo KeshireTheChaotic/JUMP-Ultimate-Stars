@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094088::vfunc_12 [class-virtual] slot 12 of vtable 02094088 (own slot, not
+/* JUS-CLASS jus_ResHandlerNCCL::vfunc_12 [class-virtual] slot 12 of vtable 02094088 (own slot, not
    inherited) */
 
-void jus_Class_02094088::vfunc_12(undefined4 param_1,undefined4 param_2)
+void jus_ResHandlerNCCL::vfunc_12(undefined4 param_1,undefined4 param_2)
 
 {
   int iVar1;

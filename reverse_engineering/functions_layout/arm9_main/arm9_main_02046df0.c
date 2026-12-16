@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_0209574c::vfunc_22 [class-virtual] slot 22 of vtable 0209574c (own slot, not
-   inherited) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Derived_0209c808_Part_0209574c::vfunc_22 [class-virtual] slot 22
+   of vtable 0209574c (own slot, not inherited) */
 
-void jus_Class_0209574c::vfunc_22(int param_1,int param_2,undefined4 param_3,undefined4 param_4)
+void ALWidgetBase_0209c1e0_Derived_0209c808_Part_0209574c::vfunc_22
+               (int param_1,int param_2,undefined4 param_3,undefined4 param_4)
 
 {
   code *pcVar1;

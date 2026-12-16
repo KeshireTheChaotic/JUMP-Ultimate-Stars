@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_020992e4::vfunc_46 [class-virtual] slot 46 of vtable 020992e4 (own slot, not
-   inherited) */
+/* JUS-CLASS ALCollision_02099c4c_Derived_020992e4::vfunc_46 [class-virtual] slot 46 of vtable
+   020992e4 (own slot, not inherited) */
 
-void jus_Class_020992e4::vfunc_46(int *param_1,int *param_2)
+void ALCollision_02099c4c_Derived_020992e4::vfunc_46(int *param_1,int *param_2)
 
 {
   int iVar1;

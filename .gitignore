@@ -8,6 +8,8 @@
 *.zip
 # Extracted game data for the native port (copied next to JUS.exe at build time)
 port/Data/
+# Release builds (dotnet publish -p:PublishProfile=Release-win-x64)
+port/artifacts/
 
 #Tests
 /port/tests/Jus.Game.Tests/TmpSnapTests.cs

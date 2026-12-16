@@ -1,5 +1,8 @@
 
-void FUN_0201c118(int *param_1)
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::vfunc_22 [class-virtual] slot 22 of vtable
+   0209cef8 (own slot, not inherited) */
+
+void ALCollision_02094f78_Derived_0209cef8::vfunc_22(int *param_1)
 
 {
   if (((*(byte *)((int)param_1 + 0x32) & 0xf) >> 3 != 0) ||

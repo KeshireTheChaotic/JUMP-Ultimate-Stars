@@ -84,26 +84,60 @@ public sealed partial class SoundEngine
     /// <summary>Number of sequences still playing (for tests and hosts).</summary>
     public int ActiveSequences { get { lock (_players) return _players.Count; } }
 
-    /// <summary>NNS_SndArcPlayerStartSeq: play sequence <paramref name="seq"/> of the archive.</summary>
-    public void StartSequence(int seq)
+    /// <summary>NNS_SndArcPlayerStartSeq: play sequence <paramref name="seq"/> of the archive. Returns its
+    /// handle (null if it did not start).</summary>
+    public SoundHandle? StartSequence(int seq)
     {
         var info = seq >= 0 && seq < _sdat.Sequences.Count ? _sdat.Sequences[seq] : null;
-        if (info is null) return;
+        if (info is null) return null;
         var data = SeqFile(info.FileId);
-        Start(new SeqPlayer(this, data.Data, 0, info.Bank, info.Volume, info.ChannelPriority, info.PlayerPriority, info.Player, (seq, -1)));
+        return Start(new SeqPlayer(this, data.Data, 0, info.Bank, info.Volume, info.ChannelPriority, info.PlayerPriority, info.Player, (seq, -1)));
     }
 
     /// <summary>NNS_SndArcPlayerStartSeqArc: play sequence <paramref name="index"/> of sequence archive
     /// <paramref name="archive"/> (e.g. 0x78 = SEQ_STATIC, the system sound effects).</summary>
-    public void StartSequenceArchive(int archive, int index)
+    public SoundHandle? StartSequenceArchive(int archive, int index)
     {
         int file = archive >= 0 && archive < _sdat.SequenceArchives.Count ? _sdat.SequenceArchives[archive] : -1;
-        if (file < 0) return;
+        if (file < 0) return null;
         var data = SeqFile(file);
         var e = index >= 0 && index < data.Entries.Count ? data.Entries[index] : null;
-        if (e is null) return;
-        Start(new SeqPlayer(this, data.Data, e.Offset, e.Bank, e.Volume, e.ChannelPriority, e.PlayerPriority, e.Player, (archive, index)));
+        if (e is null) return null;
+        return Start(new SeqPlayer(this, data.Data, e.Offset, e.Bank, e.Volume, e.ChannelPriority, e.PlayerPriority, e.Player, (archive, index)));
     }
+
+    /// <summary>FUN_0205B910 + FUN_0205B8C4(handle, volume, frames): the handle's volume byte (+0x41) and its
+    /// fader target, both <paramref name="volume"/> (0..127). Nothing happens for a handle that has ended
+    /// (the original's handle is cleared then).</summary>
+    public void SetVolume(SoundHandle? handle, int volume, int frames = 0)
+    {
+        if (handle is null) return;
+        lock (_players)
+        {
+            var p = handle.Player;
+            if (p.Done || !_players.Contains(p)) return;
+            p.ExtVolume = Math.Clamp(volume, 0, 127);
+            p.MoveVolume(volume, frames);
+        }
+    }
+
+    /// <summary>Fade one handle out over <paramref name="fadeFrames"/> sound frames (0 = stop now).</summary>
+    public void Stop(SoundHandle? handle, int fadeFrames)
+    {
+        if (handle is null) return;
+        lock (_players)
+        {
+            var p = handle.Player;
+            if (fadeFrames <= 0) p.Finish(true);
+            else p.FadeOut(fadeFrames);
+            _players.RemoveAll(x => x.Done);
+        }
+    }
+
+    /// <summary>SND master pan (command 0x18, ARM7 FUN_037FEF6C): ≥ 0 writes this pan to all 16 channels'
+    /// pan registers (mono: FUN_0205AF08(1) → FUN_020566AC(0x40)); −1 restores each channel's own pan
+    /// (FUN_02056680).</summary>
+    public int MasterPan { get; set; } = -1;
 
     /// <summary>FUN_0205B944 sends the pause command to players that already exist.
     /// Sequences started later, such as menu sounds, can still play.</summary>
@@ -145,7 +179,7 @@ public sealed partial class SoundEngine
         }
     }
 
-    private void Start(SeqPlayer p)
+    private SoundHandle? Start(SeqPlayer p)
     {
         lock (_players)
         {
@@ -153,12 +187,13 @@ public sealed partial class SoundEngine
             var same = _players.Where(x => x.Player == p.Player).OrderBy(x => x.PlayerPriority).ToList();
             while (same.Count >= max)
             {
-                if (same[0].PlayerPriority > p.PlayerPriority) return;   // a higher-priority sequence keeps the player
+                if (same[0].PlayerPriority > p.PlayerPriority) return null;   // a higher-priority sequence keeps the player
                 same[0].Finish(true);
                 _players.Remove(same[0]);
                 same.RemoveAt(0);
             }
             _players.Add(p);
+            return new SoundHandle(p);
         }
     }
 
@@ -204,8 +239,9 @@ public sealed partial class SoundEngine
                     int s = c.NextSample(ref _noiseSeed);
                     // channel volume register × data shift, then linear pan (DS mixer)
                     int v = s * c.Volume >> 7 >> c.ShiftBits;
-                    l += v * (127 - c.Pan) >> 7;
-                    r += v * c.Pan >> 7;
+                    int pan = MasterPan >= 0 ? MasterPan : c.Pan;
+                    l += v * (127 - pan) >> 7;
+                    r += v * pan >> 7;
                 }
                 // 16 channels at full scale fill the DS DAC (one channel ≤ 1/16); ×4 here so music sits
                 // around −30 dBFS on a PC instead of −40.
@@ -368,4 +404,14 @@ public sealed partial class SoundEngine
     internal short GlobalVar(int i) => _globalVars[i & 15];
     internal void SetGlobalVar(int i, short v) => _globalVars[i & 15] = v;
     internal int Random(int min, int max) => min >= max ? min : _rng.Next(min, max + 1);
+}
+
+/// <summary>A started sequence (the NNS sound handle the game keeps, e.g. 0x0214BCB4 music, 0x0214BCBC
+/// the last sound effect).</summary>
+public sealed class SoundHandle
+{
+    internal SoundHandle(SeqPlayer player) => Player = player;
+    internal SeqPlayer Player { get; }
+    /// <summary>The sequence has ended or was stopped.</summary>
+    public bool Ended => Player.Done;
 }

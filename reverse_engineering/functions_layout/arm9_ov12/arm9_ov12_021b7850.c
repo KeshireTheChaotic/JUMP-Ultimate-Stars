@@ -10,7 +10,7 @@ ALNodeImp::Create(undefined4 *param_1,int param_2,undefined4 param_3,undefined4 
   undefined4 uVar2;
   int *piVar3;
   
-  jus_Class_021d3950::jus_Class_021d3950();
+  ALWidgetBaseImp_Derived_021d3950::ALWidgetBaseImp_Derived_021d3950();
   *param_1 = &CommonWindow::vftable;
   param_1[0x4f] = *(undefined4 *)(param_2 + 0x13c);
   param_1[0x50] = *(undefined4 *)(param_2 + 0x140);

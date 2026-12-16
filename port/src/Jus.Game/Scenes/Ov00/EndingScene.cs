@@ -20,7 +20,7 @@ namespace Jus.Game.Scenes.Ov00;
 ///   vfunc 0x124 = FUN_020489B8), i.e. the touch trigger.
 /// - FUN_0214EC4C(next) (also called by a part when it ends): unless a change is already under way
 ///   (+0x18), fade to black (3, 1) and switch with task 0x0214EAC0: end the current part, create the
-///   next, fade in again (2, 1); after part 2 (next = 3) stop the music (FUN_020735e4) and finish.
+///   next, fade in again (2, 1); after part 2 (next = 3) release the scene sound data (FUN_020735e4) and finish.
 ///
 /// Part 2 (EndingCopyright) is translated: top screen BG2 ending/hyouki_bg over BG3
 /// ending/hyouki_galaxy, shown when the part starts; bottom screen five strips ending/copyright00..04
@@ -104,7 +104,7 @@ public sealed class EndingScene : ISceneTask
                 Part = _next;
                 if (Part == 3)
                 {
-                    _game.Platform.Sound.FadeOutMusic(0);                    // FUN_020735e4
+                    _game.Platform.Sound.ReleaseSceneSoundData();                    // FUN_020735e4
                     Finished = true;
                     return;
                 }

@@ -14,8 +14,8 @@ namespace Jus.Game.Scenes.Ov05;
 /// koma; buttons B, Y, R, L) with the callback FUN_0215F0FC; music 6 (FUN_020734e0(6), FUN_0207361c(6, 0)); fade
 /// from black, speed 1; FUN_0215f1c4 waits for it, unlocks input (func_0x021B65CC), enables the list
 /// (FUN_0214FE78), then idles (FUN_0215f208). Callback FUN_0215F0FC (<see cref="ListEvent"/>): event 0 arg 0 (B)
-/// → list off (FUN_0214FE54), next step FUN_0215f20c (fade to black, speed 1) → FUN_0215f234 (destroy, stop
-/// the music FUN_020735e4, unlock), returns 1; arg 2 (Y) = KomaState page (FUN_02154efc), returns 1; event 1 =
+/// → list off (FUN_0214FE54), next step FUN_0215f20c (fade to black, speed 1) → FUN_0215f234 (destroy, release
+/// the scene sound data FUN_020735e4, unlock), returns 1; arg 2 (Y) = KomaState page (FUN_02154efc), returns 1; event 1 =
 /// the cursor moved, KomaState shows that koma (FUN_02155064), returns 0; event 2 (A on a koma) returns 0, so the
 /// list just ends the press (FUN_021516B4).
 ///
@@ -97,7 +97,7 @@ public sealed class KomaBookScene : ISceneTask
                 {
                     if (!_game.Fade.Step()) return;
                     _list = null;                              // FUN_0214fa38
-                    _game.Platform.Sound.FadeOutMusic(0);      // FUN_020735e4
+                    _game.Platform.Sound.ReleaseSceneSoundData();      // FUN_020735e4
                     AlWidgetState.InputLockAll = false;        // func_0x021b65cc
                     _step = null;
                     Finished = true;

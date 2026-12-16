@@ -405,6 +405,6 @@ public sealed class ResultMissionPanel
     public void Destroy()
     {
         if (Music is 0x30 or 0x31) _game.Platform.Sound.FadeOutMusic(8);
-        _game.Platform.Sound.FadeOutMusic(0);
+        _game.Platform.Sound.ReleaseSceneSoundData();      // FUN_020735E4
     }
 }

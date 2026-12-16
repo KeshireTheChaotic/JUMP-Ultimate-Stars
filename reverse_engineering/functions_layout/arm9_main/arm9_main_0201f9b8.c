@@ -1,5 +1,8 @@
 
-void FUN_0201f9b8(int *param_1,int *param_2)
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::vfunc_46 [class-virtual] slot 46 of vtable
+   0209cef8 (own slot, not inherited) */
+
+void ALCollision_02094f78_Derived_0209cef8::vfunc_46(int *param_1,int *param_2)
 
 {
   if (param_1[0xe] == *param_2) {

@@ -26,13 +26,13 @@ int * FUN_0204583c(int *param_1,undefined4 param_2,int param_3,undefined4 param_
   puVar3 = (undefined4 *)FUN_0201a228(0x14);
   if (puVar3 != (undefined4 *)0x0) {
     FUN_0203a880();
-    *puVar3 = &jus_Class_02094130::vftable;
+    *puVar3 = &jus_ResHandlerDSIG::vftable;
   }
   *param_1 = (int)puVar3;
   puVar3 = (undefined4 *)FUN_0201a228(0x14);
   if (puVar3 != (undefined4 *)0x0) {
     FUN_0203a880();
-    *puVar3 = &jus_Class_02094130::vftable;
+    *puVar3 = &jus_ResHandlerDSIG::vftable;
   }
   param_1[1] = (int)puVar3;
   *(undefined4 **)(*param_1 + 8) = puVar3;

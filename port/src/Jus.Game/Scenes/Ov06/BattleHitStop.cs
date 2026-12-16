@@ -18,10 +18,21 @@ namespace Jus.Game.Scenes.Ov06;
 /// note, the attacker's own player keeps moving), and the status effect 0x13's start function FUN_02159344 (frames =
 /// status data +2; the status slots are not translated).
 ///
-/// UNKNOWN: what the world-task group mask pauses (the groups the chara node, motion and note-track tasks are created
-/// in were not read), so whether the frozen players' sprite motion and notes hold is not known and not modelled.
-/// Also not read: FUN_02083810's manager +0x8C → +0xF0 +0x28 bit 0, map FUN_02162D18/28, shots FUN_0216AC78/ACA0,
-/// object control FUN_02168CCC/CE0 and the display's +0x8F8 (6 during the stop, FUN_0214E374).
+/// What the mask pauses (traced 2026-12-16): every ALObject is linked into the world's list +0x23C by its ctor
+/// (ALObjectImp 0x0202716C, which copies the parent's world +0x34 and group +0x3C); node vfunc 0x94
+/// (ALObjectImp::vfunc_37 0x0202843C) sets the group +0x3C = g | 0x80000000. FUN_020316E4 stores the mask at world
+/// +0x248 and re-checks each object (FUN_02027EDC): it runs only while (mask &amp; (group | 0x80000000)) ≠ 0, else its
+/// task and the motion controllers on its list +0x1C leave the run list (FUN_02027E7C → FUN_0201199C). The stop's mask
+/// has no bit 31, so only these groups run: bits 8, 11–16, 18–27 and the movers' 1 &lt;&lt; player (<see cref="Runs"/>).
+/// Groups (ov06): chara task FUN_02156DDC and its note track 0x1000 &lt;&lt; p (Battle_CharaCreate 0x02156A38,
+/// FUN_02155634) run; the battle koma's CharaData motion node 1 &lt;&lt; p (FUN_0215F3E0 entry +0x10 → FUN_0215F578)
+/// and the pursuer FUN_021618E4 1 &lt;&lt; p run for movers only; the support koma's motion node 0x10 &lt;&lt; p (FUN_0215F3E0)
+/// and its note track 0x10 &lt;&lt; p (FUN_021574CC → FUN_02155658) never run; the map task 0x02162E54 (item task
+/// FUN_021650D0, BattleMapInit 0x02161CB4) and the gimmick task (BattleMapGimmick_Create 0x02163188) are 0x20000 and
+/// the gimmick object nodes (FUN_02163630 / FUN_021635C0) 0x400: paused. HUD / effects (0x100, 0x800, 0x100000…) run.
+/// The other calls of the stop are made by the scene's flow host (BattleScene EnterHitStop / LeaveHitStop): FUN_02083810
+/// (object moves), the map's FUN_02162D18 / D28 (map +0x3C bit 3: conveyors ignored), shots FUN_0216AC78 / ACA0, object
+/// control FUN_02168CCC / CE0 and the display brightness (FUN_0214E374).
 /// </summary>
 public sealed class BattleHitStop
 {
@@ -34,6 +45,10 @@ public sealed class BattleHitStop
 
     /// <summary>The player's character task is FUN_02156F48 (only <see cref="BattleHitReaction.Update"/> with hitStop).</summary>
     public bool Frozen(int player) => Active && (MoverMask & (1 << player)) == 0;
+
+    /// <summary>FUN_02027EDC's test for an object of group <paramref name="group"/> (node vfunc 0x94's argument): it runs
+    /// while (world +0x248 &amp; (group | 0x80000000)) ≠ 0.</summary>
+    public bool Runs(uint group) => ((uint)WorldTaskMask & (group | 0x80000000u)) != 0;
 
     /// <summary>The first hit-stop frame. <paramref name="all"/> = the move objects (+0x5C) of the collision objects in
     /// the manager's category lists named by the s16 table 0x0209FF80 (manager +0x24 + index·8, until −1), skipping a

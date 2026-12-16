@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_0209cef8::~jus_Class_0209cef8 [class-default] slot 0/1 of vtable 0209cef8;
-   resets vtables (destructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::~ALCollision_02094f78_Derived_0209cef8
+   [class-derived] slot 0/1 of vtable 0209cef8; resets vtables (destructor) */
 
-int * jus_Class_0209cef8::~jus_Class_0209cef8(int *param_1)
+int * ALCollision_02094f78_Derived_0209cef8::~ALCollision_02094f78_Derived_0209cef8(int *param_1)
 
 {
   *param_1 = (int)&vftable;
@@ -10,7 +10,7 @@ int * jus_Class_0209cef8::~jus_Class_0209cef8(int *param_1)
   if ((int *)param_1[0x11] != (int *)0x0) {
     (**(code **)(*(int *)param_1[0x11] + 0xc))();
   }
-  jus_Class_02097558::jus_Class_02097558(param_1);
+  ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558(param_1);
   return param_1;
 }
 

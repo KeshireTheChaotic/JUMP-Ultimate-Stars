@@ -1,9 +1,9 @@
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-/* JUS-CLASS ALTextImp_021d4c54::vfunc_07 [class-virtual] slot 7 of vtable 021d4c54 (own slot, not
+/* JUS-CLASS ALTextDS_021d4c54::vfunc_07 [class-virtual] slot 7 of vtable 021d4c54 (own slot, not
    inherited) */
 
-void ALTextImp_021d4c54::vfunc_07
+void ALTextDS_021d4c54::vfunc_07
                (int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {

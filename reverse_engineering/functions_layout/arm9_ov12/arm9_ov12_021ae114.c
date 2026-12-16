@@ -1,14 +1,14 @@
 
-/* JUS-CLASS jus_Class_021d12d8::jus_Class_021d12d8 [class-default] stores vtable 021d12d8 into
-   *this (constructor) */
+/* JUS-CLASS ALWidgetBaseImp_Derived_021d12d8::ALWidgetBaseImp_Derived_021d12d8 [class-derived]
+   stores vtable 021d12d8 into *this (constructor) */
 
-undefined4 * jus_Class_021d12d8::jus_Class_021d12d8(undefined4 *param_1)
+undefined4 * ALWidgetBaseImp_Derived_021d12d8::ALWidgetBaseImp_Derived_021d12d8(undefined4 *param_1)
 
 {
   undefined4 uVar1;
   int *piVar2;
   
-  jus_Class_021d1124::jus_Class_021d1124();
+  ALWidgetBaseImp_Derived_021d1124::ALWidgetBaseImp_Derived_021d1124();
   *param_1 = &vftable;
   FUN_021ae1dc(param_1 + 0x55);
   FUN_021ae1e8(param_1 + 0x58);

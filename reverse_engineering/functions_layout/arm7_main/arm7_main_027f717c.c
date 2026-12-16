@@ -1,5 +1,8 @@
 
-void FUN_027f717c(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+/* JUS-SDK jus_Rtc_Transfer [behavioral] Select -> SendCommand(r0 | r1) -> ReadData for r0=0x86 or
+   WriteData for r0=6 -> Deselect; buffer r2, length r3 */
+
+void jus_Rtc_Transfer(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {
   jus_Rtc_Select();

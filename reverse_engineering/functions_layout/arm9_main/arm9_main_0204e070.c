@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_020941c0::vfunc_09 [class-virtual] slot 9 of vtable 020941c0 (own slot, not
+/* JUS-CLASS jus_ResHandlerALIG::vfunc_09 [class-virtual] slot 9 of vtable 020941c0 (own slot, not
    inherited) */
 
-undefined4 jus_Class_020941c0::vfunc_09(undefined4 param_1)
+undefined4 jus_ResHandlerALIG::vfunc_09(undefined4 param_1)
 
 {
   int iVar1;

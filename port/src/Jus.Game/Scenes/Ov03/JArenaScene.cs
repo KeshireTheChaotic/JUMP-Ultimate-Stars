@@ -91,7 +91,8 @@ public sealed class JArenaScene : ISceneTask
     }
 
     /// <summary>FUN_0214CFF8: start the current job if it has a function and +0x1F is clear; otherwise tear
-    /// the scene down (unless +0x18 bit 2: FUN_0207367c(8), FUN_0207372c(8), FUN_020735e4 = music out).</summary>
+    /// the scene down (unless +0x18 bit 2: FUN_0207367c(8) music fade, FUN_0207372c(8) auxiliary fade,
+    /// FUN_020735e4 scene sound data).</summary>
     private void StartOrFinish()
     {
         _job = null;
@@ -101,7 +102,13 @@ public sealed class JArenaScene : ISceneTask
             _job = job;
             return;
         }
-        if ((Flags & 4) == 0) _game.Platform.Sound.FadeOutMusic(0);
+        if ((Flags & 4) == 0)
+        {
+            var snd = _game.Platform.Sound;
+            snd.FadeOutMusic(8);                           // FUN_0207367c(8)
+            snd.FadeOutAuxiliary(8);                       // FUN_0207372c(8)
+            snd.ReleaseSceneSoundData();                   // FUN_020735e4
+        }
         Finished = true;
     }
 
@@ -196,25 +203,3 @@ public sealed class JArenaScene : ISceneTask
         BitConverter.TryWriteBytes(b.AsSpan(0xC), 0);
     }
 }
-
-/// <summary>A J Arena job that is not translated yet (everything but job 0): it shows the job id and
-/// does nothing else. Its exits are not known without translating the job, so none is invented Ã¢â‚¬â€ the
-/// scene stays on this job. (The class keeps its old name for compatibility.)</summary>
-public sealed class JArenaStandInJob(JArenaScene host, int job) : IJArenaJob
-{
-    private bool _logged;
-
-    public int Id => job;
-
-    public void Update()
-    {
-        var p = host.Game.Platform;
-        if (!_logged) { p.Log($"J Arena job 0x{job:X2} not translated"); _logged = true; }
-        p.TopScreen.Brightness = p.BottomScreen.Brightness = 0;
-        p.TopScreen.Clear(0xFF000000);
-        p.BottomScreen.Clear(0xFF101030);
-        p.BottomScreen.DrawText(8, 8, $"J ARENA job 0x{job:X2} (not translated)");
-    }
-}
-
-

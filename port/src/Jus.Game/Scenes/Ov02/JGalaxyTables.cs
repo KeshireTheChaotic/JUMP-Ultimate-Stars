@@ -26,6 +26,9 @@ public sealed class JGalaxyTables
     public int[] BattlePaletteCodes { get; init; } = [];
     /// <summary>ov02 0x0215BD9C: FUN_0214E008's file stems for stage codes ≥ 0x2B (index code − 0x2B).</summary>
     public string[] StageCodesHigh { get; init; } = [];
+    /// <summary>ov02 0x0215C1D8: the mission list's B / Y button records {idle, pressed, disabled motion, bank}
+    /// (FUN_0214DA4C).</summary>
+    public int[][] MissionButtons { get; init; } = [];
 
     /// <summary>0x0215B024[count·0x10 + slot·4 + dir], dir 0 left, 1 up, 2 right, 3 down.</summary>
     public int StageLink(int count, int slot, int dir) => StageLinks[count * 0x10 + slot * 4 + dir];
@@ -54,6 +57,9 @@ public sealed class JGalaxyTables
             StageCodesHigh = j.TryGetProperty("stageCodesHigh", out var h)
                 ? [.. h.EnumerateArray().Select(e => e.GetString() ?? "")]
                 : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy stage codes: re-run `jus extract`"),
+            MissionButtons = j.TryGetProperty("missionButtons", out var mb)
+                ? [.. mb.EnumerateArray().Select(e => e.EnumerateArray().Select(v => v.GetInt32()).ToArray())]
+                : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy mission buttons: re-run `jus extract`"),
         };
     }
 

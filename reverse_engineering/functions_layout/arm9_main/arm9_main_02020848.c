@@ -5,7 +5,7 @@
 void jus_TagNDGR_0209bd30::vfunc_46(void)
 
 {
-  FUN_020247b8();
+  jus_TagNDGR_0209c0b4::vfunc_46();
   return;
 }
 

@@ -1,8 +1,8 @@
 
-/* JUS-CLASS ALTextImp_021d46e8::~ALTextImp_021d46e8 [class-source-file] slot 0/1 of vtable
-   021d46e8; resets vtables (destructor) */
+/* JUS-CLASS ALTextImp::~ALTextImp [class-source-file] slot 0/1 of vtable 021d46e8; resets vtables
+   (destructor) */
 
-undefined4 * ALTextImp_021d46e8::~ALTextImp_021d46e8(undefined4 *param_1)
+undefined4 * ALTextImp::~ALTextImp(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

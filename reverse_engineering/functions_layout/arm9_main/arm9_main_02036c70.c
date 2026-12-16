@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_0209c6bc::~jus_Class_0209c6bc [class-default] slot 0/1 of vtable 0209c6bc;
-   resets vtables (destructor) */
+/* JUS-CLASS ALWidgetBase_0209c1e0_Derived_0209c6bc::~ALWidgetBase_0209c1e0_Derived_0209c6bc
+   [class-derived] slot 0/1 of vtable 0209c6bc; resets vtables (destructor) */
 
-undefined4 * jus_Class_0209c6bc::~jus_Class_0209c6bc(undefined4 *param_1)
+undefined4 *
+ALWidgetBase_0209c1e0_Derived_0209c6bc::~ALWidgetBase_0209c1e0_Derived_0209c6bc(undefined4 *param_1)
 
 {
   int iVar1;

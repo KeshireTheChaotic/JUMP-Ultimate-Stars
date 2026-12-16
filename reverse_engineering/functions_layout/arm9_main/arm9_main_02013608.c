@@ -26,7 +26,7 @@ jus_TagIPCT::~jus_TagIPCT
       (**(code **)(*piVar2 + 0x60))(piVar2,0xc,FUN_020137a4,param_1,param_4);
     }
   }
-  jus_Class_02097558::jus_Class_02097558(param_1);
+  ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558(param_1);
   iVar1 = FUN_0201a9ec(param_1);
   if (iVar1 == 0) {
     FUN_0201a958(param_1,1);

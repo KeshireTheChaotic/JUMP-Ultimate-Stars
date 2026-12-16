@@ -50,6 +50,8 @@ public sealed class BattleStageObjNode(IReadOnlyList<(DstxBank Bank, AlmtMotionS
     public bool? Loop { get; set; }
     /// <summary>The drawable's DrawPrio where the creator sets one (the gimmick objects: FUN_02163630, 0x89000).</summary>
     public int? DrawPrio { get; set; }
+    /// <summary>Node vfunc 0x94 where the creator calls it (the gimmick objects: FUN_02163630, 0x400).</summary>
+    public uint? TaskGroup { get; set; }
     public int MotionId => _sprite?.MotionId ?? -1;
     public int Frame => _sprite?.Frame ?? 0;
     public Ov06CharaSprite? Sprite => _sprite;
@@ -142,8 +144,8 @@ internal sealed class BattleEmptyNode : IBattleObjNode
 /// Objects: FUN_0216378C(entry, p34, p3C) = FUN_02083624(FUN_02163630, …) at the record's position (+4 / +8, 24.8 px), the
 /// shot data as collision +0x6C, move +0x34 |= 2, collision +0x40 |= 0x40000000, motion 0x401200 + record +0xD, +0x39 =
 /// record +0xC (the CPU's field-object kind). All p34 values put them in category 5 (FUN_02083CD8).
-/// Not translated: the layer animations a conveyor switch pauses (FUN_02084CB8 / FUN_02084D0C, map +0x28). Records 1 / 3
-/// use shot types 0x18 / 8 (BattleObjShotTypes.cs).
+/// A conveyor switch also pauses or resumes its layer animations (FUN_02084CB8 / FUN_02084D0C, map +0x28; see
+/// <see cref="BattleMapLayerAnims.SetPaused"/>). Records 1 / 3 use shot types 0x18 / 8 (BattleObjShotTypes.cs).
 /// </summary>
 public sealed class BattleMapGimmicks
 {
@@ -281,6 +283,7 @@ public sealed class BattleMapGimmicks
         {
             if (node is null) return null;
             node.DrawPrio = 0x89000;                                                  // FUN_02163630: FUN_021512BC(node, 0x89000)
+            node.TaskGroup = 0x400;                                                   // FUN_02163630: vfunc 0x94(0x400)
             node.Visible = true;                                                      // FUN_02163630: vfunc 0xD8(1)
             o.SetNode(node);
             return e;

@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094300::jus_Class_02094300 [class-default] stores vtable 02094300 into
+/* JUS-CLASS jus_ResHandlerALTX::jus_ResHandlerALTX [class-magic-check] stores vtable 02094300 into
    *this (constructor) */
 
-void jus_Class_02094300::jus_Class_02094300(undefined4 *param_1)
+void jus_ResHandlerALTX::jus_ResHandlerALTX(undefined4 *param_1)
 
 {
   *param_1 = &vftable;

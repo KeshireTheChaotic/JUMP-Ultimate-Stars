@@ -8,7 +8,8 @@ void FUN_0204b04c(undefined4 param_1,undefined4 param_2)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_0209cac0::jus_Class_0209cac0(iVar1,param_1,param_2);
+  ALCollision_02094f78_Derived_0209cac0::ALCollision_02094f78_Derived_0209cac0
+            (iVar1,param_1,param_2);
   return;
 }
 

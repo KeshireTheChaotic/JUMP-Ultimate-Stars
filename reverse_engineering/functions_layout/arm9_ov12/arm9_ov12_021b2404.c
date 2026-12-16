@@ -6,7 +6,7 @@ int * ALMotionDynamic_021d266c::ALMotionDynamic_021d266c
                 (int *param_1,undefined4 param_2,int *param_3)
 
 {
-  jus_Class_0209cef8::jus_Class_0209cef8();
+  ALCollision_02094f78_Derived_0209cef8::ALCollision_02094f78_Derived_0209cef8();
   *param_1 = (int)&vftable;
   param_1[0x12] = 0;
   param_1[0x11] = (int)param_3;

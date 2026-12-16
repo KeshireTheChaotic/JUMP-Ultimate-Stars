@@ -1,5 +1,8 @@
 
-void FUN_020350b4(int param_1,uint param_2,undefined4 param_3)
+/* JUS-CLASS jus_TagNRML::vfunc_17 [class-virtual] slot 17 of vtable 02094c84 (own slot, not
+   inherited) */
+
+void jus_TagNRML::vfunc_17(int param_1,uint param_2,undefined4 param_3)
 
 {
   int iVar1;

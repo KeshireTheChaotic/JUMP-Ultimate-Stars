@@ -104,7 +104,7 @@ public sealed partial class BattleHitResolver
         if ((p.Flags & 4) != 0 || (obj.Flags40 & 0x8000000) != 0 || (obj.Flags40 & 0x80) != 0) return;
         // 0x0207FF5C…0x02080080: an object with +0x44 bit 2 (held, BattleColJoint.cs) only goes on with a joint in its +0x28
         // whose holder (+8) is B's owner
-        if ((a.Owner.Flags44 & 2) != 0 && !a.Owner.Joints.Exists(j => j.A == b.Owner)) return;
+        if ((a.Owner.Flags44 & 2) != 0 && !a.Owner.Joints.Exists(j => !j.Faults("FUN_0207FBD0 (joint +8)") && j.A == b.Owner)) return;
         if ((fa & 0x800000) != 0 && (b.Flags1C & 0x10000000) == 0 && (b.Owner.Flags40 & 0x18000000) == 0 && (a.Mask20 & fb) == 0)
         {
             // push box: the other object is pushed by this one's velocity

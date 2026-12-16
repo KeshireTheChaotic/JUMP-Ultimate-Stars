@@ -31,6 +31,32 @@ the seed is never written. External mode does not search for a ROM or save.
 Explicit ROM mode retains the adjacent `JUS.sav` seed when no seed is specified.
 Startup data-source errors are recorded in `jus.log` and return exit code 2.
 
+## Host settings and release build
+
+`%LOCALAPPDATA%\JUS\jus.json` is created on the first interactive run. It holds
+`Renderer` (vulkan, d3d12, gdi), `Scale` (initial window size, 1–8 × 256x384),
+`Fullscreen`, `Mute`, and the paths `Data`, `Rom`, `Save` and `SaveSeed` (null =
+the defaults above; environment variables are expanded). Command-line options
+(`--renderer`, `--scale N`, `--fullscreen` / `--windowed`, `--mute`, `--data`,
+`--rom`, `--save`, `--save-seed`) override it. Scripted `--frames` runs ignore the
+file. Key bindings stay in `controls.json` (F1).
+
+F11 or Alt+Enter toggles borderless fullscreen on the window's monitor (no
+display-mode change; the flip-model swap chains get independent flip there).
+
+In an interactive run, missing game data or an unexpected error opens an error
+dialog (the details stay in `jus.log`) instead of exiting silently.
+
+Release build (self-contained single `JUS.exe`, no .NET install needed, no game
+data included):
+
+```powershell
+dotnet publish src/Jus.Host -p:PublishProfile=Release-win-x64
+```
+
+The output is `artifacts/publish/JUS-win-x64`. Put an extracted `Data` folder
+beside `JUS.exe`, or set `Data` in `jus.json`.
+
 This first implementation replaces the file source, not the asset formats or
 game logic. ALAR/DSCP decoding and resource IDs are unchanged. Changes to external
 archives take effect when they are loaded again; restart the host for a clean reload.

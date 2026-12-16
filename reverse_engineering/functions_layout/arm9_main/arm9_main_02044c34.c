@@ -5,7 +5,7 @@
 undefined4 jus_Class_02096f88::vfunc_33(undefined4 param_1)
 
 {
-  jus_Class_02097098::jus_Class_02097098();
+  TextureImpInstance_Derived_02097098::TextureImpInstance_Derived_02097098();
   return param_1;
 }
 

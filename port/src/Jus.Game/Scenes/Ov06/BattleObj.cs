@@ -24,6 +24,10 @@ public interface IBattleObjNode
     /// <summary>The node drawable's DrawPrio on the 3D display (0x0203B404), where the creating code sets one (null:
     /// not traced; <see cref="BattleTopCompositor"/> then draws the node behind the ordered 3D drawables).</summary>
     int? DrawPrio => null;
+    /// <summary>The node's task group (node +4 vfunc 0x94) where the creating code sets one; null = the group copied
+    /// from the creator (not traced). During the hit-stop the node's motion runs only while
+    /// <see cref="BattleHitStop.Runs"/>.</summary>
+    uint? TaskGroup => null;
 }
 
 /// <summary>

@@ -1,8 +1,10 @@
 
-/* JUS-CLASS jus_Class_02095ba4::jus_Class_02095ba4 [class-default] stores vtable 02095ba4 into
-   *this (constructor) */
+/* JUS-CLASS TextureImpInstance_Derived_02095ba4::TextureImpInstance_Derived_02095ba4
+   [class-derived] stores vtable 02095ba4 into *this (constructor) */
 
-undefined4 * jus_Class_02095ba4::jus_Class_02095ba4(undefined4 *param_1,undefined4 param_2)
+undefined4 *
+TextureImpInstance_Derived_02095ba4::TextureImpInstance_Derived_02095ba4
+          (undefined4 *param_1,undefined4 param_2)
 
 {
   TextureImpInstance::TextureImpInstance();

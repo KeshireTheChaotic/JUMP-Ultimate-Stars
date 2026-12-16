@@ -16,8 +16,9 @@ namespace Jus.Game.Scenes.Ov06;
 /// <item>Statuses read elsewhere: BattleCharacter (8, 0x15, 0x16, 0x1E, 0x22, 0x24), BattleGuard (0x1B), BattleHitReaction
 /// (0xB, 0x23 halve the damage; 0x12 → state 0x11), the deck callback (0x18, 0x19), the CPU (0x0215922C).</item>
 /// </list>
-/// Not translated (display / statistics only): the status icon widget (slot +8, motion 0x2FD000 + row +5, tasks
-/// FUN_02159A60 / FUN_02159AF4 — the archive of group 0x2FD is not loaded by the port's effect system); the chara +0xB0 widget of statuses 0x1C / slot-1 end (FUN_0214E2F4 / FUN_02028330: it plays the
+/// The status icon widgets (slot +8, motion 0x2FD000 + row +5, nodes of FUN_021586D0 with tasks FUN_02159A60 /
+/// FUN_02159AF4) are drawn by BattleScene.CharacterOverlays.cs (battle/status_icon.aar). Not translated (display /
+/// statistics only): the chara +0xB0 widget of statuses 0x1C / slot-1 end (FUN_0214E2F4 / FUN_02028330: it plays the
 /// attacker's chara +0xB4 motion, whose writer was not found); the drawn object-group filter of display +0x4C
 /// (<see cref="IBattleStatusWorld.ObjectGroups"/> keeps the battle-work masks only). FUN_02087724() (communication
 /// state; 2 skips statuses 0x11 / 0x1C / 0x1D) is taken as "not 2": wireless battles are not ported.

@@ -1,5 +1,8 @@
 
-undefined4 FUN_02012704(int param_1)
+/* JUS-CLASS ALCollision_02094f78_Derived_02097558::vfunc_24 [class-virtual] slot 24 of vtable
+   02097558 (own slot, not inherited) */
+
+undefined4 ALCollision_02094f78_Derived_02097558::vfunc_24(int param_1)
 
 {
   int iVar1;

@@ -1,9 +1,11 @@
 
-/* JUS-CLASS jus_Class_02096408::jus_Class_02096408 [class-default] stores vtable 02096408 into
-   *this (constructor) */
+/* JUS-CLASS
+   ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408
+   [class-derived] stores vtable 02096408 into *this (constructor) */
 
 undefined4 *
-jus_Class_02096408::jus_Class_02096408
+ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::
+ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408
           (undefined4 *param_1,int *param_2,undefined4 param_3,undefined4 param_4)
 
 {
@@ -13,7 +15,7 @@ jus_Class_02096408::jus_Class_02096408
   undefined4 uStack_10;
   
   uStack_10 = param_4;
-  jus_Class_0209647c::jus_Class_0209647c();
+  ALWidgetBase_0209c1e0_Part_0209647c::ALWidgetBase_0209c1e0_Part_0209647c();
   *param_1 = &vftable;
   uVar1 = (**(code **)(*param_2 + 0x60))();
   param_1[0xc] = uVar1;

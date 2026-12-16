@@ -14,7 +14,7 @@ undefined4 * jus_TagDLSE::~jus_TagDLSE(undefined4 *param_1)
   if (iVar1 == 0) {
     FUN_0201a958(uVar2,1);
   }
-  jus_Class_02097558::jus_Class_02097558(param_1);
+  ALCollision_02094f78_Derived_02097558::ALCollision_02094f78_Derived_02097558(param_1);
   return param_1;
 }
 

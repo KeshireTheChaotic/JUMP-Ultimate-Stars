@@ -1,5 +1,8 @@
 
-void FUN_02049bc4(void)
+/* JUS-CLASS jus_Class_0209b410::vfunc_34 [class-virtual] slot 34 of vtable 0209b410 (own slot, not
+   inherited) */
+
+void jus_Class_0209b410::vfunc_34(void)
 
 {
   return;

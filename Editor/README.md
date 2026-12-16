@@ -11,6 +11,13 @@ scope: no physics or collision response, no live projectile travel, no
 frame-perfect runtime composition (scroll phase, blending, draw order) and no AI or
 battle-state simulation. Previews show the authored source data only.
 
+**Standalone architecture:** The Editor must run independently of the native port.
+The port is a development reference, not a runtime or build dependency. Screen
+composition uses the Editor's Python format libraries, original game assets and
+bundled trace metadata. No .NET executable, ROM or port-generated capture is
+required for the Screen Workspace. Motion ticks sample authored ALMT cells;
+selection outlines are optional. Dynamic game state is not simulated.
+
 ## Run
 
 ```powershell

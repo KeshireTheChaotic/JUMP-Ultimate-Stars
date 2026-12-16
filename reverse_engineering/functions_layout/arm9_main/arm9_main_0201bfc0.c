@@ -1,5 +1,8 @@
 
-undefined4 FUN_0201bfc0(int *param_1,int param_2)
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::vfunc_60 [class-virtual] slot 60 of vtable
+   0209cef8 (own slot, not inherited) */
+
+undefined4 ALCollision_02094f78_Derived_0209cef8::vfunc_60(int *param_1,int param_2)
 
 {
   undefined4 auStack_8 [2];

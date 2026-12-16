@@ -1,5 +1,8 @@
 
-void FUN_02036370(int param_1)
+/* JUS-CLASS TextureImpInstance::vfunc_05 [class-virtual] slot 5 of vtable 02095c0c (own slot, not
+   inherited) */
+
+void TextureImpInstance::vfunc_05(int param_1)
 
 {
   int iVar1;

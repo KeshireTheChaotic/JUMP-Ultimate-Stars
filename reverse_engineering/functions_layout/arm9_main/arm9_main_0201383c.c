@@ -1,8 +1,5 @@
 
-/* JUS-CLASS jus_TagIPCT::vfunc_22 [class-virtual] slot 22 of vtable 0209aea0 (own slot, not
-   inherited) */
-
-void jus_TagIPCT::vfunc_22(int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+void FUN_0201383c(int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {
   int iVar1;

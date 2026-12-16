@@ -1,8 +1,8 @@
 
-/* JUS-CLASS ALFont_021d4974::ALFont_021d4974 [class-source-file] stores vtable 021d4974 into *this
-   (constructor) */
+/* JUS-CLASS ALTextDS_021d4974::ALTextDS_021d4974 [class-source-file] stores vtable 021d4974 into
+   *this (constructor) */
 
-int * ALFont_021d4974::ALFont_021d4974
+int * ALTextDS_021d4974::ALTextDS_021d4974
                 (int *param_1,undefined4 param_2,int param_3,undefined4 param_4)
 
 {

@@ -1,5 +1,10 @@
 
-undefined4 * FUN_0202a7c0(int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_19 [class-virtual] slot 19
+   of vtable 02096408 (own slot, not inherited) */
+
+undefined4 *
+ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_19
+          (int *param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
 
 {
   undefined4 *puVar1;

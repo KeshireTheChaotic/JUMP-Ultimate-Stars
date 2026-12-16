@@ -102,12 +102,17 @@ internal sealed class SeqPlayer
     private readonly List<Track> _tracks = [];
     private readonly short[] _vars = Enumerable.Repeat((short)-1, 16).ToArray();
     private int _tempo = 120, _counter = 240;
-    private int _fadeFrames, _fadeLeft;
+    // NNS player fader (handle +0x1C: start, target, elapsed, frames; FUN_0205E090 set, FUN_0205E044 step,
+    // FUN_0205E05C value, FUN_0205E02C done). FUN_0205B3C4 starts it at 0x7F00.
+    private int _faderStart, _faderTarget = 0x7F00, _faderElapsed, _faderFrames;
+    private bool _stopping;                         // handle +0x2C == 2 (FUN_0205B49C with frames)
 
     public readonly Bank? Bank;
     public readonly int BankNo, Volume, ChannelPriority, PlayerPriority, Player, ChannelMask;
     public readonly (int A, int B) Id;
     public int MasterVolume = 127;
+    /// <summary>Handle +0x41, set by FUN_0205B910 (127 at start, FUN_0205B3C4).</summary>
+    public int ExtVolume = 127;
     public bool Done { get; private set; }
 
     public SeqPlayer(SoundEngine e, byte[] data, int offset, int bank, int volume, int channelPriority, int playerPriority, int player, (int, int) id)
@@ -119,19 +124,47 @@ internal sealed class SeqPlayer
         _tracks.Add(new Track(offset));
     }
 
-    /// <summary>Sequence-level attenuation in 0.1 dB: info volume, master volume (0xC2) and a fade-out.</summary>
+    /// <summary>Sequence-level attenuation in 0.1 dB: info volume, master volume (0xC2), plus the ARM9 player
+    /// volume of FUN_0205B5FC: Decibel (0x02091DB0) of handle +0x41 and of the fader's value >> 8.</summary>
     public int LevelDb
     {
         get
         {
             var t = _e.Tables;
             int db = t.DecibelSquare[Volume] + t.DecibelSquare[MasterVolume];
-            if (_fadeFrames > 0) db += t.DecibelSquare[Math.Clamp(127 * _fadeLeft / _fadeFrames, 0, 127)];
+            db += t.Decibel[Math.Clamp(ExtVolume, 0, 127)] + t.Decibel[Math.Clamp(FaderValue >> 8, 0, 127)];
             return db;
         }
     }
 
-    public void FadeOut(int frames) { _fadeFrames = frames; _fadeLeft = frames; }
+    /// <summary>FUN_0205E05C: start + elapsed·(target − start) / frames while elapsed &lt; frames, else target.</summary>
+    private int FaderValue => _faderElapsed < _faderFrames
+        ? _faderStart + _faderElapsed * (_faderTarget - _faderStart) / _faderFrames
+        : _faderTarget;
+
+    /// <summary>FUN_0205E090: move the fader from its current value to <paramref name="target"/> over
+    /// <paramref name="frames"/> frames.</summary>
+    private void SetFader(int target, int frames)
+    {
+        _faderStart = FaderValue;
+        _faderTarget = target;
+        _faderFrames = frames;
+        _faderElapsed = 0;
+    }
+
+    /// <summary>FUN_0205B8C4 (NNS_SndPlayerMoveVolume): fader to <paramref name="volume"/> &lt;&lt; 8, ignored
+    /// while the handle is stopping (+0x2C == 2).</summary>
+    public void MoveVolume(int volume, int frames)
+    {
+        if (!_stopping) SetFader(Math.Clamp(volume, 0, 127) << 8, frames);
+    }
+
+    /// <summary>FUN_0205B49C with frames: fader to 0, status 2; the player stops once the fader is done.</summary>
+    public void FadeOut(int frames)
+    {
+        SetFader(0, frames);
+        _stopping = true;
+    }
 
     public void Finish(bool kill)
     {
@@ -142,7 +175,8 @@ internal sealed class SeqPlayer
     public void Frame()
     {
         if (Done) return;
-        if (_fadeFrames > 0 && --_fadeLeft <= 0) { Finish(true); return; }
+        if (_faderElapsed < _faderFrames) _faderElapsed++;           // FUN_0205E044
+        if (_stopping && _faderElapsed >= _faderFrames) { Finish(true); return; }   // FUN_0205E02C → FUN_0205B2D8
         while (_counter >= 240)
         {
             _counter -= 240;

@@ -17,7 +17,7 @@ int * ALTextDS_021d4a2c::~ALTextDS_021d4a2c(int *param_1)
   if (param_1[0x65] != 0) {
     FUN_0201b268();
   }
-  ALTextImp_021d46e8::ALTextImp_021d46e8(param_1);
+  ALTextImp::ALTextImp(param_1);
   FUN_0201b244(param_1);
   return param_1;
 }

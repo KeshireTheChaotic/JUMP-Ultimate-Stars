@@ -52,6 +52,8 @@ public sealed partial class BattleScene
                     icon.Generation = slot.IconGeneration;
                     widget.SetMotion(slot.IconMotion);
                 }
+                widget.Asleep = !_hitStop.Runs(1u << i);                            // group 1 << player (FUN_021586D0)
+                if (widget.Asleep) continue;                                        // the tasks FUN_02159A60 / AF4 too
                 int offset = chara.StatusSlots[1 - j].Id != 0 ? (j == 0 ? -8 : 8) : 0;
                 widget.X = (x + offset) << 12;                                      // FUN_02159A60 / FUN_02159AF4
                 widget.Y = (y - 0x40) << 12;
@@ -107,6 +109,16 @@ public sealed partial class BattleScene
                 if (note.S16(8) != 0) state.Snap = true;
             }
         };
+    }
+
+    /// <summary>FUN_02161888(pursuer), after FUN_02157024 in the KO states 0x0215C488 / 0x0215C5D4 / 0x0215C824: +0x28 = 1
+    /// (the next step snaps to the character) and the drawable's flip = the character's (FUN_021618C8, vfunc 0x5C).</summary>
+    private void SnapPursuer(int player)
+    {
+        if (_fighters.ElementAtOrDefault(player) is not { } fighter || !_pursuers.TryGetValue(fighter, out var state)) return;
+        state.Snap = true;
+        state.Flip = fighter.FacingLeft;
+        state.Node?.SetFacing(state.Flip);
     }
 
     private void StepPursuer(Fighter fighter)

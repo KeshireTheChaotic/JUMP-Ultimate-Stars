@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_0209be5c::jus_Class_0209be5c [class-default] stores vtable 0209be5c into
-   *this (constructor) */
+/* JUS-CLASS jus_TagNDGR_0209c0b4_Derived_0209be5c::jus_TagNDGR_0209c0b4_Derived_0209be5c
+   [class-derived] stores vtable 0209be5c into *this (constructor) */
 
-undefined4 * jus_Class_0209be5c::jus_Class_0209be5c(undefined4 *param_1)
+undefined4 *
+jus_TagNDGR_0209c0b4_Derived_0209be5c::jus_TagNDGR_0209c0b4_Derived_0209be5c(undefined4 *param_1)
 
 {
   int *piVar1;

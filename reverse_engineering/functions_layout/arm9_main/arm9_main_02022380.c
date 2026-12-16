@@ -6,7 +6,7 @@ void FUN_02022380(int *param_1,undefined4 param_2,undefined4 param_3,undefined4 
   undefined4 *puVar2;
   
   (**(code **)(*param_1 + 0xd8))(param_1,0,*(code **)(*param_1 + 0xd8),param_4,param_4);
-  FUN_020279d0(param_1);
+  ALObjectImp_020990e0::vfunc_25(param_1);
   puVar2 = (undefined4 *)param_1[7];
   while (puVar2 != (undefined4 *)0x0) {
     piVar1 = puVar2 + -8;

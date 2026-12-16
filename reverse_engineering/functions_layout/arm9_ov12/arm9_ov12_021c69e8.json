@@ -1,0 +1,1 @@
+{"module":"arm9_ov12","address":"021c69e8","name":"vfunc_37","thumb":true,"body_bytes":6,"calling_convention":"unknown","return_type":"undefined","parameter_count":0,"calls":["021cb4e8"],"unresolved_call_targets":[],"status":"decompiled","asm_file":"arm9_ov12_021c69e8.asm","c_file":"arm9_ov12_021c69e8.c"}

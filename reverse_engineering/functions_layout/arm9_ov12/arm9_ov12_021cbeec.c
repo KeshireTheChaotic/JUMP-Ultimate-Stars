@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_021d4f18::vfunc_05 [class-virtual] slot 5 of vtable 021d4f18 (own slot, not
-   inherited) */
+/* JUS-CLASS ALFont_021d4fb8_Part_021d4f18::vfunc_05 [class-virtual] slot 5 of vtable 021d4f18 (own
+   slot, not inherited) */
 
-undefined4 jus_Class_021d4f18::vfunc_05(void)
+undefined4 ALFont_021d4fb8_Part_021d4f18::vfunc_05(void)
 
 {
   return 0;

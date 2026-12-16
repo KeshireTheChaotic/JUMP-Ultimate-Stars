@@ -65,7 +65,8 @@ public sealed class BattleMapGrips
             var r = _records[i];
             var obj = man.Create(o =>
             {
-                var node = new BattleStageObjNode(sources) { Visible = true };     // FUN_02085AAC(obj, 0x300000, …)
+                // FUN_02085AAC(obj, 0x300000, display +0x88, 0x400, 0xA3): the node's DrawPrio binding (+0x64 vfunc 0x10) = 0xA3 << 12
+                var node = new BattleStageObjNode(sources) { Visible = true, DrawPrio = 0xA3000 };
                 o.SetNode(node);
                 return r;
             }, 0x10000, 0, 0, 0, works, _ => (r.X, r.Y));
@@ -109,7 +110,7 @@ public sealed class BattleMapGrips
             chara.Flags40 |= left ? 2u : 4u;
             short r9 = (short)(left ? -4 : 4);
             Effect?.Invoke(0x230003, grip.Move.X >> 8, grip.Move.Y >> 8);
-            var j = Attach(grip, chara, gn, cn, r9, 4, colObjOf(chara));
+            if (Attach(grip, chara, gn, cn, r9, 4, colObjOf(chara)) is not { } j) continue;   // +0x64 = 0 (pool empty)
             _held[grip] = j;
             _held[chara] = j;
         }
@@ -119,8 +120,9 @@ public sealed class BattleMapGrips
     /// flipped (node +0x64 +0x48; the grips never flip); the character's move +0x34 |= 0x400 (frozen), its engine nodes
     /// +0x18 |= 0x40 (FUN_0207B3C0), vx = vy = 0; the grip record's +0x18 bit 0x2000 → +0x1D |= 2 and the character's +0x40
     /// |= 0x80, bit 0x10000 → +0x1D |= 4 and +0x44 |= 2.</summary>
-    private Joint Attach(BattleHitObject grip, BattleHitObject chara, BattleColNode gn, BattleColNode cn, short x, short y, BattleColObj? co)
+    private Joint? Attach(BattleHitObject grip, BattleHitObject chara, BattleColNode gn, BattleColNode cn, short x, short y, BattleColObj? co)
     {
+        if (Pool?.Take() == false) return null;                                   // FUN_0207BF50 returns 0
         var j = new Joint { Grip = grip, Chara = chara, GripNode = gn, CharaNode = cn, OffX = (short)-x, OffY = y, CharaObj = co };
         chara.Move.Flags |= 0x400;
         SetNoOrigin(co, true);
@@ -171,6 +173,7 @@ public sealed class BattleMapGrips
         j.Chara.Flags78 &= 0xFFFDFFFF;
         j.Flags1D |= 1;
         _joints.Remove(j);
+        Pool?.Release();
     }
 
     /// <summary>FUN_0207D180(col): the object's joint (+0x64) released, then +0x40 &amp;= ~6.</summary>
@@ -186,6 +189,9 @@ public sealed class BattleMapGrips
     {
         if (_held.TryGetValue(col, out var j)) Release(j);
     }
+
+    /// <summary>The joint manager's shared pool (<see cref="BattleJointPool"/>).</summary>
+    public BattleJointPool? Pool { get; set; }
 
     /// <summary>+0x64 ≠ 0.</summary>
     public bool Holds(BattleHitObject col) => _held.ContainsKey(col);

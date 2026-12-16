@@ -153,7 +153,7 @@ public sealed class TitleScene : ISceneTask
             case Phase.WaitFadeOut:                                             // 0x02150DEC
                 if (_game.Fade.Step())
                 {
-                    _game.Platform.Sound.FadeOutMusic(0);                       // FUN_020735e4: stop the music
+                    _game.Platform.Sound.ReleaseSceneSoundData();                       // FUN_020735e4
                     _game.Globals.Director.ExitCode = _result;                  // DAT_020afcb8 = +0x82
                     Finished = true;
                 }

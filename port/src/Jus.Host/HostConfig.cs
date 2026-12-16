@@ -1,0 +1,81 @@
+using System.Text.Json;
+
+namespace Jus.Host;
+
+/// <summary>Host settings file, %LOCALAPPDATA%\JUS\jus.json. Host-only (window, renderer, paths, audio),
+/// not game state; the key bindings stay in controls.json (F1 panel). Command-line options override it.
+/// Missing or invalid entries fall back to the built-in defaults.</summary>
+internal sealed class HostConfig
+{
+    /// <summary>vulkan, d3d12 or gdi.</summary>
+    public string Renderer { get; set; } = "vulkan";
+    /// <summary>Initial window size as a multiple of the 256x384 screen pair (1..8).</summary>
+    public int Scale { get; set; } = 2;
+    /// <summary>Start in borderless fullscreen (F11 / Alt+Enter toggles).</summary>
+    public bool Fullscreen { get; set; }
+    public bool Mute { get; set; }
+    /// <summary>Extracted game data directory; null = Data beside JUS.exe, then JUS_DATA_ROOT.</summary>
+    public string? Data { get; set; }
+    /// <summary>A ROM to read instead of extracted data (exclusive with <see cref="Data"/>).</summary>
+    public string? Rom { get; set; }
+    /// <summary>Cartridge backup file; null = %LOCALAPPDATA%\JUS\JUS.sav.</summary>
+    public string? Save { get; set; }
+    /// <summary>Seeds the save on first run only; never written.</summary>
+    public string? SaveSeed { get; set; }
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static HostConfig Load(string path, bool createIfMissing, Action<string> log)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                var c = JsonSerializer.Deserialize<HostConfig>(File.ReadAllText(path), JsonOptions) ?? new HostConfig();
+                c.Normalise(log);
+                return c;
+            }
+            var d = new HostConfig();
+            if (createIfMissing) d.Write(path);
+            return d;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            log($"Could not read {path}: {ex.Message}; using defaults.");
+            return new HostConfig();
+        }
+    }
+
+    public void Write(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    private void Normalise(Action<string> log)
+    {
+        string r = (Renderer ?? "vulkan").ToLowerInvariant();
+        if (r is not ("vulkan" or "d3d12" or "gdi")) { log($"jus.json: unknown renderer '{Renderer}', using vulkan."); r = "vulkan"; }
+        Renderer = r;
+        if (Scale is < 1 or > 8) { log($"jus.json: scale {Scale} out of range 1..8, using 2."); Scale = 2; }
+        Data = Blank(Data); Rom = Blank(Rom); Save = Blank(Save); SaveSeed = Blank(SaveSeed);
+        if (Data is not null && Rom is not null) { log("jus.json: both data and rom are set; using data."); Rom = null; }
+    }
+
+    private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : Environment.ExpandEnvironmentVariables(s);
+
+    /// <summary>Command-line options win over the file. --data/--rom replace each other's file value.</summary>
+    public Options Apply(Options cli) => cli with
+    {
+        Renderer = cli.Renderer ?? Renderer,
+        Mute = cli.Mute || Mute,
+        Data = cli.Data ?? (cli.Rom is null ? Data : null),
+        Rom = cli.Rom ?? (cli.Data is null ? Rom : null),
+        SavePath = cli.SavePath ?? Save,
+        SaveSeed = cli.SaveSeed ?? SaveSeed,
+        Scale = cli.Scale ?? Scale,
+        Fullscreen = cli.Fullscreen ?? Fullscreen,
+    };
+}

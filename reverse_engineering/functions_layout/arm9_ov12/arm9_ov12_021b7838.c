@@ -1,8 +1,11 @@
 
-void thunk_FUN_021b53e0(void)
+/* JUS-CLASS ALWidgetBaseImp_Derived_021d3950::vfunc_25 [class-virtual] slot 25 of vtable 021d3950
+   (own slot, not inherited) */
+
+void ALWidgetBaseImp_Derived_021d3950::vfunc_25(void)
 
 {
-  FUN_021b53e0();
+  ALWidgetBaseImp::vfunc_25();
   return;
 }
 

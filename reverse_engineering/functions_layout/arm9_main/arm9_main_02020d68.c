@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02094130::vfunc_27 [class-virtual] slot 27 of vtable 02094130 (own slot, not
+/* JUS-CLASS jus_ResHandlerDSIG::vfunc_27 [class-virtual] slot 27 of vtable 02094130 (own slot, not
    inherited) */
 
-undefined4 jus_Class_02094130::vfunc_27(undefined4 param_1)
+undefined4 jus_ResHandlerDSIG::vfunc_27(undefined4 param_1)
 
 {
   int iVar1;

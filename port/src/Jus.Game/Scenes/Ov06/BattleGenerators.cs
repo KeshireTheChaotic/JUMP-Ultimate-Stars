@@ -71,7 +71,10 @@ public sealed class BattleGeneratorNode(string name)
 /// Not translated: the ParentLink path's vfunc 0xA0(0x8C000) = FUN_02012964 (the effect node's own task priority,
 /// re-inserted in the run list: its task FUN_0206CEAC runs at 0x8C000 instead of with the motions; it only reads the
 /// character's flip, which the characters' task 0x85000 has already set, so the port runs it in the motion step) and
-/// its vfunc 0x24 (the node's user value from the character motion's vfunc 0xD0 / 0x14C / 0x20; not read).
+/// its vfunc 0x24 (traced 2026-12-16: the task callback's user value at object +0x10 — the way Battle_CharaCreate hands
+/// the chara to FUN_02156DDC — here the value from the character motion's vfunc 0xD0 / 0x14C / 0x20; the callback
+/// FUN_0206CEAC reads +0x44 / +0x50 / +0x64 only, and FUN_0206C650 / C760 / CE84 / CA28 / 0x020239DC never read +0x10, so
+/// nothing in the effect code uses it).
 /// </summary>
 public sealed class BattleGenerators
 {

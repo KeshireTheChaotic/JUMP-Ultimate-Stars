@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_02099238::jus_Class_02099238 [class-default] stores vtable 02099238 into
-   *this (constructor) */
+/* JUS-CLASS ALCollision_02099c4c_Derived_02099238::ALCollision_02099c4c_Derived_02099238
+   [class-derived] stores vtable 02099238 into *this (constructor) */
 
-undefined4 * jus_Class_02099238::jus_Class_02099238(undefined4 *param_1)
+undefined4 *
+ALCollision_02099c4c_Derived_02099238::ALCollision_02099c4c_Derived_02099238(undefined4 *param_1)
 
 {
   ALCollision_02099c4c::ALCollision_02099c4c();

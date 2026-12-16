@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_0209cef8::jus_Class_0209cef8 [class-default] stores vtable 0209cef8 into
-   *this (constructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_0209cef8::ALCollision_02094f78_Derived_0209cef8
+   [class-derived] stores vtable 0209cef8 into *this (constructor) */
 
-int * jus_Class_0209cef8::jus_Class_0209cef8(int *param_1,int *param_2,int *param_3)
+int * ALCollision_02094f78_Derived_0209cef8::ALCollision_02094f78_Derived_0209cef8
+                (int *param_1,int *param_2,int *param_3)
 
 {
   byte bVar1;
@@ -10,7 +11,7 @@ int * jus_Class_0209cef8::jus_Class_0209cef8(int *param_1,int *param_2,int *para
   byte bVar3;
   int iVar4;
   
-  jus_Class_0209b010::jus_Class_0209b010();
+  ALCollision_02094f78_Derived_0209b010::ALCollision_02094f78_Derived_0209b010();
   *param_1 = (int)&vftable;
   *(undefined2 *)((int)param_1 + 0x2a) = *(undefined2 *)((int)param_2 + 0x2a);
   *(short *)(param_1 + 0xb) = (short)param_2[0xb];

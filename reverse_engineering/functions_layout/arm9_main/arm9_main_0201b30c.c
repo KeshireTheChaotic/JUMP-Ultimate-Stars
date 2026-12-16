@@ -1,8 +1,9 @@
 
-/* JUS-CLASS jus_Class_02099cf8::~jus_Class_02099cf8 [class-default] slot 0/1 of vtable 02099cf8;
-   resets vtables (destructor) */
+/* JUS-CLASS ALObjectImp_020990e0_Derived_02099cf8::~ALObjectImp_020990e0_Derived_02099cf8
+   [class-derived] slot 0/1 of vtable 02099cf8; resets vtables (destructor) */
 
-undefined4 * jus_Class_02099cf8::~jus_Class_02099cf8(undefined4 *param_1)
+undefined4 *
+ALObjectImp_020990e0_Derived_02099cf8::~ALObjectImp_020990e0_Derived_02099cf8(undefined4 *param_1)
 
 {
   int iVar1;

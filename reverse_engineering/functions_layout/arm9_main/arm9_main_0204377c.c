@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_020940d0::vfunc_02 [class-virtual] slot 2 of vtable 020940d0 (own slot, not
-   inherited) */
+/* JUS-CLASS TextureInstance_Derived_020940d0::vfunc_02 [class-virtual] slot 2 of vtable 020940d0
+   (own slot, not inherited) */
 
-int jus_Class_020940d0::vfunc_02(int param_1)
+int TextureInstance_Derived_020940d0::vfunc_02(int param_1)
 
 {
   int *piVar1;

@@ -1,5 +1,8 @@
 
-void FUN_0204b8f0(undefined4 param_1)
+/* JUS-CLASS ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_04 [class-virtual] slot 4
+   of vtable 02096408 (own slot, not inherited) */
+
+void ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408::vfunc_04(undefined4 param_1)
 
 {
   int iVar1;
@@ -8,7 +11,7 @@ void FUN_0204b8f0(undefined4 param_1)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_02096408::jus_Class_02096408(iVar1,param_1,1);
+  ALWidgetBase_0209c1e0_Part_0209647c_Derived_02096408(iVar1,param_1,1);
   return;
 }
 

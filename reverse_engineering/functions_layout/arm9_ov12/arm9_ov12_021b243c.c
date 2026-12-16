@@ -14,7 +14,7 @@ int * ALMotionDynamic_021d266c::ALMotionDynamic_021d266c
   int *local_24;
   int *local_20;
   
-  jus_Class_0209cef8::jus_Class_0209cef8();
+  ALCollision_02094f78_Derived_0209cef8::ALCollision_02094f78_Derived_0209cef8();
   *param_1 = (int)&vftable;
   param_1[0x12] = 0;
   uVar1 = (**(code **)(**(int **)(param_2 + 0x44) + 0x1c))();

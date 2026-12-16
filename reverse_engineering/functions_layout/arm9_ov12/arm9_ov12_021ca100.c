@@ -28,19 +28,19 @@ void ALTextDS::SetFont(int param_1,int *param_2)
         iVar1 = thunk_FUN_0201a228(0x7c,s_ALTextDS_cpp_021d4e30,s_SetFont_021d48f4,0x51c);
         piVar2 = (int *)0x0;
         if (iVar1 != 0) {
-          piVar2 = (int *)ALFont_021d4974::ALFont_021d4974
+          piVar2 = (int *)ALTextDS_021d4974::ALTextDS_021d4974
                                     (iVar1,param_2,*(undefined4 *)(param_1 + 0x34));
         }
-        FUN_021c662c(param_1,piVar2);
+        ALTextImp::vfunc_24(param_1,piVar2);
         (**(code **)(*piVar2 + 0xc))();
       }
     }
     else {
-      FUN_021c662c(param_1);
+      ALTextImp::vfunc_24(param_1);
     }
   }
   else {
-    FUN_021c662c(param_1,param_2);
+    ALTextImp::vfunc_24(param_1,param_2);
   }
   uVar3 = (**(code **)(*param_2 + 0x2c))();
   *(bool *)(param_1 + 0x175) = 8 < uVar3;

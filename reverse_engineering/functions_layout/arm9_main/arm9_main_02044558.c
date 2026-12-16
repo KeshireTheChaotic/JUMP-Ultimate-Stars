@@ -1,8 +1,8 @@
 
-/* JUS-CLASS jus_Class_02096150::vfunc_24 [class-virtual] slot 24 of vtable 02096150 (own slot, not
-   inherited) */
+/* JUS-CLASS TextureImpInstance_Derived_02096150::vfunc_24 [class-virtual] slot 24 of vtable
+   02096150 (own slot, not inherited) */
 
-int jus_Class_02096150::vfunc_24(int param_1)
+int TextureImpInstance_Derived_02096150::vfunc_24(int param_1)
 
 {
   int iVar1;

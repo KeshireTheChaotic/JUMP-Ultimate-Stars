@@ -1,5 +1,8 @@
 
-void FUN_02049c84(undefined4 param_1,undefined4 param_2)
+/* JUS-CLASS jus_Class_02096320::vfunc_21 [class-virtual] slot 21 of vtable 02096320 (own slot, not
+   inherited) */
+
+void jus_Class_02096320::vfunc_21(undefined4 param_1,undefined4 param_2)
 
 {
   int iVar1;
@@ -8,7 +11,7 @@ void FUN_02049c84(undefined4 param_1,undefined4 param_2)
   if (iVar1 == 0) {
     return;
   }
-  jus_Class_02096320::jus_Class_02096320(iVar1,param_1,param_2);
+  jus_Class_02096320(iVar1,param_1,param_2);
   return;
 }
 

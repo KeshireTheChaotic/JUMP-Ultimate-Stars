@@ -160,15 +160,33 @@ public sealed class TextCanvas
     }
 }
 
-/// <summary>A text widget: a <see cref="TextCanvas"/> drawn with its top-left corner at the widget's
-/// position (the anchor is inferred; the engine draws the bitmap as a node in the widget tree).</summary>
+/// <summary>A BG text layer's offset (jus_HwBgLayer +0x918 / +0x91C = BGxHOFS / BGxVOFS, written by FUN_0203D36C) and
+/// its "set from the next text" flag +0x954 (set by the constructor 0x0203C0DC and when the layer is shown,
+/// vfunc_23 0x0203C4BC; cleared by the first text drawn).</summary>
+public sealed class TextLayerOffset
+{
+    public int X, Y;
+    public bool Pending = true;
+}
+
+/// <summary>A text widget: ALTextDS_021d4a2c::vfunc_07 0x021C8510 (the text node made by FUN_02042BB4, registered as
+/// the ov12 text factory 0x021D52A8 by FUN_02042BA0) writes its glyph tiles into a BG layer. The node's world position
+/// is truncated toward zero to pixels (px, py); if the layer's flag is set, the layer offset becomes (px &amp; 7, py &amp; 7)
+/// (FUN_0203D658). The bitmap goes to tile column trunc((offset.X + px) / 8) and row trunc((offset.Y + py) / 8), so on
+/// screen its top-left is at column·8 − offset.X, row·8 − offset.Y. Without a shared <see cref="TextLayer"/> each widget
+/// has its own.</summary>
 public sealed class TextWidget(TextCanvas canvas) : Widget
 {
     public TextCanvas Canvas => canvas;
+    /// <summary>The BG layer the text is written to; widgets on one layer share its offset.</summary>
+    public TextLayerOffset TextLayer { get; set; } = new();
 
     public override void Draw(IScreen screen)
     {
         var (x, y) = WorldPosition;
-        canvas.Draw(screen, x >> 12, y >> 12, Alpha / 4096.0);
+        int px = x / 4096, py = y / 4096;                                  // (v + (v >> 11 >>> 20)) >> 12: toward zero
+        if (TextLayer.Pending) { TextLayer.Pending = false; TextLayer.X = px & 7; TextLayer.Y = py & 7; }
+        int col = (TextLayer.X + px) / 8, row = (TextLayer.Y + py) / 8;          // also toward zero
+        canvas.Draw(screen, col * 8 - TextLayer.X, row * 8 - TextLayer.Y, Alpha / 4096.0);
     }
 }

@@ -313,7 +313,7 @@ public sealed class ResultScene : ISceneTask
                 if (_game.Fade.Step())                               // 0x02166414
                 {
                     if (Music is 0x30 or 0x31) _game.Platform.Sound.FadeOutMusic(8);   // FUN_0207367C(8)
-                    _game.Platform.Sound.FadeOutMusic(0);           // FUN_020735E4
+                    _game.Platform.Sound.ReleaseSceneSoundData();           // FUN_020735E4
                     _game.Globals.Director.ExitCode = 0;            // +0x95
                     AlWidgetState.InputLockAll = false;
                     Finished = true;

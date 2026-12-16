@@ -148,7 +148,20 @@ public sealed class JusGame
     {
         var result = Globals.Save.Load(Platform.Save);
         Platform.Log($"save: {result} (progress flags 0x{Globals.Save.ProgressFlags:X}, play {Globals.Save.PlayFrames / 60} s)");
+        ApplySoundSettings();
         Director.Init();
+    }
+
+    /// <summary>The sound part of FUN_02071DAC (boot, after the load in FUN_0206DF9C): FUN_02071E24(save +0x8D8
+    /// bit 0x100000) → mono, FUN_02071EA8(+0x8DC) → music volume, FUN_02071ED8(+0x8DD) → effect volume. They
+    /// write the save only when the value differs, which it never does here.</summary>
+    private void ApplySoundSettings()
+    {
+        if (Platform.Sound is not Scenes.Ov00.IOptionSoundSettings s) return;
+        var save = Globals.Save;
+        s.SetMono((save.ProgressFlags & 0x100000) != 0);
+        s.SetMusicVolume(save.Image.Data[0x8DC]);
+        s.SetEffectVolume(save.Image.Data[0x8DD]);
     }
 
     private Engine.BgmData? _bgm;
@@ -221,6 +234,10 @@ public sealed class JusGame
             _resetRequested = false;
             SoftReset();
         }
+        // The sound frame task (FUN_0207330c) is registered at boot before the director (FUN_0206DDB4 runs
+        // FUN_0206DF9C → FUN_02073134, then FUN_0206E134); its run order relative to the director and the
+        // scene tasks (task priorities) is not traced. It runs first here.
+        Platform.Sound.FrameTick();
         Director.Update();
         Director.Current?.Update();
         FrameCount++;

@@ -1,9 +1,9 @@
 
-/* JUS-CLASS jus_TagDLSE_Part_0209af58::jus_TagDLSE_Part_0209af58 [class-owned] stores vtable
-   0209af58 into *this (constructor) */
+/* JUS-CLASS ALCollision_02094f78_Derived_0209af58::ALCollision_02094f78_Derived_0209af58
+   [class-derived] stores vtable 0209af58 into *this (constructor) */
 
 undefined4 *
-jus_TagDLSE_Part_0209af58::jus_TagDLSE_Part_0209af58
+ALCollision_02094f78_Derived_0209af58::ALCollision_02094f78_Derived_0209af58
           (undefined4 *param_1,int param_2,undefined4 param_3,undefined4 param_4)
 
 {
@@ -23,7 +23,8 @@ jus_TagDLSE_Part_0209af58::jus_TagDLSE_Part_0209af58
   else {
     iVar2 = param_2;
   }
-  jus_Class_0209b010::jus_Class_0209b010(param_1,iVar2,&local_18);
+  ALCollision_02094f78_Derived_0209b010::ALCollision_02094f78_Derived_0209b010
+            (param_1,iVar2,&local_18);
   *param_1 = &vftable;
   param_1[0xb] = param_3;
   param_1[0xc] = param_4;

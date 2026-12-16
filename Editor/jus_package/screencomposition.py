@@ -73,6 +73,13 @@ def place_widget(root, spec: dict, tick: int = 0) -> PlacedWidget:
     move = next((m for m in anim.moves if m.id == target_id), None)
     if move is None:
         raise ValueError(f'{archive}: missing authored ALMT move 0x{target_id:08X}')
+    # Original AL motion clock FUN_0201BDEC / FUN_02013A3C.
+    # Tick is an authored motion-time index, not a global game frame.
+    tick = max(0, tick)
+    if move.flags & almt.MOVE_FLAG_LOOP and move.duration > 0:
+        tick %= move.duration
+    else:
+        tick = min(tick, move.duration)
     frame = selection_frame(move, tick)
     sprite, dtx, source = scenes.screen_sprite(root, archive, spec['sprite'])
     if frame < 0 or frame >= sprite.frame_count:

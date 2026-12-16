@@ -17,7 +17,12 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="..\..\src\Jus.Host\AssetSelection.cs" Link="Host\AssetSelection.cs" />
+    <Compile Include="..\..\src\Jus.Host\InputBindings.cs" Link="Host\InputBindings.cs" />
+    <Compile Include="..\..\src\Jus.Host\XInputController.cs" Link="Host\XInputController.cs" />
+    <Compile Include="..\..\src\Jus.Host\ControlsPanel.cs" Link="Host\ControlsPanel.cs" />
+    <Compile Include="..\..\src\Jus.Host\FileSave.cs" Link="Host\FileSave.cs" />
     <Compile Include="..\..\src\Jus.Host\RomAssets.cs" Link="Host\RomAssets.cs" />
+    <Compile Remove="TmpSnapTests.cs" Condition="'$(IncludeLocalSnapshotTests)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>

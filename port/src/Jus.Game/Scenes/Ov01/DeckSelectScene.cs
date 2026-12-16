@@ -19,8 +19,11 @@ namespace Jus.Game.Scenes.Ov01;
 /// <para>Mode set-up (InitDeckData calls table 0x02169D8C[mode]): translated for mode 5 (0x0215C4D0: tab = 0x020AFEB0,
 /// cursor = 0x020AFEB4, the first Y button +0x78 hidden and disabled (0x0215A9CC), the list's press handler 0x0215C7F4;
 /// tab 0 without user decks → tab 1) and mode 4 (0x0215C528: tab 0, cursor = 0x020AFEB4, tabs 1 and 2 hidden
-/// (0x0215AA74), both Y buttons hidden). Other modes (0x0215C580 / 0x0215C5C4 / 0x0215C748 / 0x0215B31C / … : stand-by
-/// bars, wireless wrappers) are not translated; they keep tab 0 / cursor 0.</para>
+/// (0x0215AA74), both Y buttons hidden), mode 6 (VS CPU, 0x0215C748: mode 5's set-up on slot DAT_020AFEDD of
+/// 0x020AFEB0/B4, Start +0x74 hidden too, press handler 0x0215CA44 = 0x0215C7F4 on that slot) and modes 7–11.
+/// Not translated: modes 0/2/3 (0x0215C580 / 0x0215C5C4: SelectStandby + SelectStandbyBar; only the communication
+/// links with table 0x02092440 = {0, 2, 3} reach them) and mode 12 (0x0215CD90: no FUN_0206E524 call passes 12); they
+/// keep tab 0 / cursor 0.</para>
 /// <para>Presentation (0x0215754C; FUN_02043264 is not called, so the main engine is the top screen):</para>
 /// <list type="bullet">
 /// <item>Sub BG1 deck_sel00 (+0x20), sub BG2 deck_sel01 (+0x24, y = 8), sub BG3 info/bg (+0x28, a jus_TagIPCT "Position"
@@ -85,9 +88,20 @@ public sealed class DeckSelectScene : ISceneTask
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _personalArt,_passwordArt;
     private readonly byte[] _personalNames,_locations;
     private bool _personalView;
+    /// <summary>DeckSelect_PersonalCreate's first argument (0x0215754C switch on +0x310: 5/6 → 0, 1/4 → 1, the rest → 2).</summary>
+    private int _personalKind;
+    /// <summary>0x02169DE0: digit fields (2 × 6), text fields 0x02169DEC (4 × 4), BG colours 0x02169DFC / 0x02169E12.</summary>
+    private readonly byte[] _personalLayout;
+    /// <summary>DeckSelectPersonal +0xC, set by FUN_0215EFFC from FUN_0215A778; null hides the digits (FUN_0215F124(0)).</summary>
+    private byte[]? _panelRecord;
+    /// <summary>The four text fields (+0x28..+0x34) as task 0x0215EE38 last set them (initially "", 0x0216CB8C); they
+    /// are only rewritten while +0xC is set, so a null record keeps them.</summary>
+    private readonly byte[][] _panelTexts=[[],[],[],[]];
     private byte[]? _password;
     private int _passwordScroll,_passwordSlide;
     public bool PersonalView=>_personalView;
+    /// <summary>The record the personal panel shows (DeckSelectPersonal +0xC), null = digits hidden.</summary>
+    public byte[]? PanelRecord=>_panelRecord;
     public byte[]? Password=>_password?.ToArray();
     public int PasswordScroll=>_passwordScroll;
     private readonly List<DeckEntry>[] _pages = [[], [], []];
@@ -135,7 +149,9 @@ public sealed class DeckSelectScene : ISceneTask
         _game = game;
         var p = game.Platform;
         _mode = game.Globals.Director.Unk14 != 0 ? 6 : mode & 0xFF;
-        _vsCpuSlot = _mode == 6 ? Math.Clamp((int)game.Globals.Stage.Raw[1], 1, 3) : 0; // jus_Scene04_Create 0x0206E884
+        // 0x0215C748 indexes 0x020AFEB0 / 0x020AFEB4 by DAT_020AFEDD (stage work +1) as it is; the arrays have 4 entries
+        _vsCpuSlot = _mode == 6 ? game.Globals.Stage.Raw[1] : 0;
+        if (_vsCpuSlot > 3) { p.Log($"DeckSelect: mode 6 slot {_vsCpuSlot} reads past 0x020AFEB0[4] in 0x0215C748; slot 0 used"); _vsCpuSlot = 0; }
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
         var tables = game.Tables ?? throw new InvalidDataException("jus/arm9tables.json is missing (deck folders 0x0209E590): re-run `jus extract`");
         var data = game.Globals.Save.Image.Data;
@@ -184,17 +200,19 @@ public sealed class DeckSelectScene : ISceneTask
         _smallFont=AlftFont.Load(p.Assets,"font/DSFont.aft");
         _personalNames=Dscp.Unpack(p.Assets.Read("bin/pname.bin"));
         _locations=Dscp.Unpack(p.Assets.Read("bin/location.bin"));
+        _personalLayout=tables.ReadRange(0x02169DE0,0x48);
         var sel00 = DsigImage.Load(res, "deckselect/deck_sel00.dig");
         var info = DsigImage.Load(res, "info/bg.dig");
         int header;
         switch (_mode)
         {
-            case 1 or 4: ApplyNcl(sel00, res.Read("deckselect/deck_a_sel00.ncl")); ApplyNcl(info, res.Read("JArena/arena_bg.ncl")); header = 0x880001; break;
+            case 1 or 4: ApplyNcl(sel00, res.Read("deckselect/deck_a_sel00.ncl")); ApplyNcl(info, res.Read("JArena/arena_bg.ncl")); header = 0x880001; _personalKind = 1; break;
             case 5: header = 0x880000; break;
             case 6: ApplyNcl(sel00, res.Read("deckselect/deck_c_sel00.ncl")); header = 0x880003; break;
-            case < 0xD: ApplyNcl(sel00, res.Read("deckselect/deck_t_sel00.ncl")); ApplyNcl(info, res.Read("Commu/com_bg.ncl")); header = 0x880002; break;
+            case < 0xD: ApplyNcl(sel00, res.Read("deckselect/deck_t_sel00.ncl")); ApplyNcl(info, res.Read("Commu/com_bg.ncl")); header = 0x880002; _personalKind = 2; break;
             default: header = -1; p.Log($"DeckSelect: mode {_mode} ≥ 0xD leaves the header motion unset in 0x0215754C"); break;
         }
+        ApplyPersonalColours(p);
         _sel00 = new TileBackground(sel00, AltmMap.Load(res, "deckselect/deck_sel00.atm"));
         _sel01 = new TileBackground(DsigImage.Load(res, "deckselect/deck_sel01.dig"), AltmMap.Load(res, "deckselect/deck_sel01.atm"));
         _info = new TileBackground(info, AltmMap.Load(res, "info/bg.atm"));
@@ -251,7 +269,7 @@ public sealed class DeckSelectScene : ISceneTask
         }
         _bButton = (SpriteWidget)Button(0, Back, null);                 // 0x0215A274
         _startButton = (SpriteWidget)Button(1, StartButton, null);      // 0x0215A298
-        _y1Button = (SpriteWidget)Button(2, null, null);                // 0x0215A30C (not translated)
+        _y1Button = (SpriteWidget)Button(2, null, null);                // 0x0215A30C: SelectStandby (+0x2E0), comm modes 0/2/3 only; not translated
         _y2Button = (SpriteWidget)Button(3, TogglePersonal, null);       // 0x0215A354
         for (int i = 0; i < 3; i++)
         {
@@ -289,15 +307,15 @@ public sealed class DeckSelectScene : ISceneTask
             Hide(_y1Button);                                            // 0x0215A9CC(+0x78)
             if (_tab == 0 && _pages[0].Count == 0) _tab = 1;
         }
-        else if (_vsCpuSlot != 0)
+        else if (_mode == 6)                                            // 0x0215C748: mode 5's set-up on slot DAT_020AFEDD
         {
             int kind = game.Globals.Battle.Raw[0x20 + _vsCpuSlot];
             int index = game.Globals.Battle.Raw[0x24 + _vsCpuSlot];
             _tab = kind == 0 ? 0 : kind == 2 ? 2 : 1;
             _cursor = Math.Max(0, _pages[_tab].FindIndex(e => e.Kind == kind && e.Index == index));
-            if (_pages[_tab].Count == 0 && _pages[1].Count != 0) _tab = 1;
-            Hide(_y1Button);
-            Hide(_startButton);
+            Hide(_y1Button);                                            // 0x0215A9CC(+0x78)
+            Hide(_startButton);                                         // 0x0215A9CC(+0x74)
+            if (_tab == 0 && _pages[0].Count == 0) _tab = 1;            // FUN_02071F54 = save deck count 0x020B0D6C
         }
         else if (_mode == 4)
         {
@@ -668,12 +686,22 @@ public sealed class DeckSelectScene : ISceneTask
         if (n == 0 || _pages[_tab].Count <= _cursor)
         {
             _disp.Show(null, _abilities, tables, _game.Platform.Log);   // FUN_02076C18 + FUN_0207974C + FUN_0207907C
+            SetPanelRecord(null);                                       // FUN_0215EFFC(+0x2F4, 0)
             _plate.Visible = false;
             return;
         }
         if(_personalView)
         {
-            _disp.Show(null,_abilities,tables,_game.Platform.Log);_plate.Visible=false;return;
+            _disp.Show(null,_abilities,tables,_game.Platform.Log);_plate.Visible=false; // FUN_0207974C + FUN_02079C30(0xE0)
+            if(_tab==1)SetPanelRecord(PersonalRecord(_pages[_tab][_cursor]));          // +0x2B0 + row·0x40
+            else if(_tab==2)
+            {
+                // FUN_02072050(row): marks save +0x1CFC + row·0x4C (0x4C bytes) dirty through FUN_02073114
+                int index=_pages[_tab][_cursor].Index;
+                _game.Globals.Save.Dirty.Add((0x1CFC+index*0x4C,0x4C));
+                SetPanelRecord(PersonalRecord(_pages[_tab][_cursor]));
+            }
+            return;
         }
         var record = _pages[_tab][_cursor].Record;
         _shownDeck.Load(record);                                        // FUN_020769CC
@@ -835,12 +863,15 @@ public sealed class DeckSelectScene : ISceneTask
         VsSceneArt.Draw(_manageBank,0x881000,91,y+6+19*_actionCursor,screen);
     }
 
-    // 0215A354 / 0215E900: personal records, not the deck-name field.
+    /// <summary>0x0215A354 (Thumb, read with DecompileThumbAt): SE 0x78/0, node +0x154 shown/hidden, +0x300 toggled,
+    /// DeckSelectPersonal FUN_0215F008(+0x2F4, +0x300), list refocused, FUN_0215A778 (the panel's record: tab 1 the
+    /// built-in +0x2B0 + row·0x40, tab 2 FUN_02072050(row), none past the list), unlock. No tab or cursor check: the
+    /// button is disabled on tab 0 (state 8), and an empty list opens the panel without a record.</summary>
     private void TogglePersonal()
     {
-        AlWidgetState.InputLockAll=false; // 0215A3AE
-        if(_tab==0||_cursor>=_pages[_tab].Count)return;
-        _personalView=!_personalView;ShowDeck();_game.Platform.Sound.PlayEffect(0x78,0);
+        _game.Platform.Sound.PlayEffect(0x78,0);
+        _personalView=!_personalView;ShowDeck();
+        AlWidgetState.InputLockAll=false;                              // func_0x021B65CC
     }
     public byte[]? SelectedPersonal=>_cursor<_pages[_tab].Count?PersonalRecord(_pages[_tab][_cursor]):null;
     private byte[] PersonalRecord(DeckEntry e)
@@ -848,27 +879,66 @@ public sealed class DeckSelectScene : ISceneTask
         var raw=_game.Globals.Save.Image.Data;
         if(e.Kind==0)return raw.AsSpan(0xAB8,0x4C).ToArray();
         if(e.Kind==2)return raw.AsSpan(0x1CFC+e.Index*0x4C,0x4C).ToArray();
+        // FUN_02070B5C: 0x40 bytes cleared, then the first 0x40 bytes of deck/<folder>/p###.bin (+0x2B0 + row·0x40)
         var record=new byte[0x4C];
         var r=_deckResources.Read($"deck/{_game.Tables!.DeckFolders[e.Kind]}/p{e.Index:D3}.bin");
-        r.AsSpan(0,Math.Min(r.Length,record.Length)).CopyTo(record);return record;
+        r.AsSpan(0,Math.Min(r.Length,0x40)).CopyTo(record);return record;
     }
     private static byte[] Lookup(byte[] raw,int id,int stride)
     {
         if(id>=BinaryPrimitives.ReadInt32LittleEndian(raw))return [];
         int p=4+id*stride;return VsSceneArt.CString(raw,p+BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(p)));
     }
+    /// <summary>DeckSelect_PersonalCreate 0x0215E900: kind 1 writes 1 colour at 0xB1 from 0x02169DFC and 10 at 0xC2 from
+    /// 0x02169DFE, kind 2 the same from 0x02169E12 / 0x02169E14 (FUN_02029C68 into personal_bg2's palette); kind 0 none.</summary>
+    private void ApplyPersonalColours(IPlatform p)
+    {
+        if(_personalKind==0)return;
+        int src=_personalKind==1?0x1C:0x32;                            // 0x02169DFC / 0x02169E12 - 0x02169DE0
+        var pal=_personalBg.Image.Palette555;
+        if(pal.Length<0xC2+10){p.Log($"DeckSelect: personal_bg2 has {pal.Length} colours, < 0xCC");return;}
+        pal[0xB1]=BinaryPrimitives.ReadUInt16LittleEndian(_personalLayout.AsSpan(src));
+        for(int i=0;i<10;i++)pal[0xC2+i]=BinaryPrimitives.ReadUInt16LittleEndian(_personalLayout.AsSpan(src+2+2*i));
+        _personalBg.Image.Refresh();
+    }
+    /// <summary>FUN_0215EFFC + task 0x0215EE38: with a record, the text fields are set to its name (+0, 0x14 bytes),
+    /// the popular name FUN_02075788(pname, min(+0x34, count − 1)) (≤ 24 bytes), the location FUN_02075678(location,
+    /// +0x35) (≤ 32 bytes) and the comment +0x14 (≤ 32 bytes, FUN_02074178 limits).</summary>
+    private void SetPanelRecord(byte[]? record)
+    {
+        _panelRecord=record;
+        if(record is null)return;
+        _panelTexts[0]=VsSceneArt.CString(record[..0x14],0);
+        int names=BinaryPrimitives.ReadInt32LittleEndian(_personalNames);
+        _panelTexts[1]=Limit(Lookup(_personalNames,Math.Min(record[0x34],names-1),4),12);
+        _panelTexts[2]=Limit(Lookup(_locations,record[0x35],8),16);
+        _panelTexts[3]=Limit(VsSceneArt.CString(record,0x14),16);
+        static byte[] Limit(byte[] b,int n)=>b.Length>n*2?b[..(n*2)]:b;
+    }
     private void DrawPersonal(IScreen screen)
     {
-        _personalBg.Draw(screen);VsSceneArt.Draw(_personalArt,0x800000,128,0,screen);
-        if(SelectedPersonal is not byte[] r)return;
-        VsSceneArt.Text(_smallFont,r[..0x14],screen,112,49,0);
-        VsSceneArt.Text(_font,Lookup(_personalNames,r[0x34],4),screen,112,65,6);
-        VsSceneArt.Text(_font,Lookup(_locations,r[0x35],8),screen,48,89,0);
-        VsSceneArt.Text(_font,r[0x14..0x34],screen,48,105,0);
-        for(int k=0;k<2;k++)
+        _personalBg.Draw(screen);
+        VsSceneArt.Draw(_personalArt,0x800000+_personalKind,0x80,0,screen);      // FUN_0215F178(.., 0x800000, kind, 0x80, 0)
+        for(int f=0;f<4;f++)                                           // text fields 0x02169DEC: {font, x, y, palette}
         {
-            var digits=Math.Min(9999,(int)BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(0x38+2*k))).ToString("D4");
-            for(int j=0;j<4;j++)VsSceneArt.Draw(_personalArt,0x800003+digits[j]-'0',32+38*k+7*j,151,screen);
+            int t=0xC+f*4;
+            VsSceneArt.Text(_personalLayout[t]==0?_font:_smallFont,_panelTexts[f],screen,_personalLayout[t+1],_personalLayout[t+2],_personalLayout[t+3]);
+        }
+        if(_panelRecord is not byte[] r)return;                        // FUN_0215F124(0)
+        for(int k=0;k<2;k++)                                           // digit fields 0x02169DE0: {count, x, y, base, zeros}
+        {
+            int d=k*6,count=_personalLayout[d],x=_personalLayout[d+1],y=_personalLayout[d+2],baseId=_personalLayout[d+3];
+            int step=baseId==3?7:6;
+            int v=BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(0x38+2*k));
+            var digits=new int[count];
+            for(int j=count-1;j>=0;j--){digits[j]=v%10;v/=10;}         // the top quotient is dropped
+            bool shown=_personalLayout[d+4]!=0;
+            for(int j=0;j<count;j++)
+            {
+                if(!shown&&digits[j]==0&&j!=count-1)continue;           // leading zeros hidden, the last digit always shown
+                shown=true;
+                VsSceneArt.Draw(_personalArt,0x800000+baseId+digits[j],x+step*j,y,screen);
+            }
         }
     }
     private void OpenPassword()
