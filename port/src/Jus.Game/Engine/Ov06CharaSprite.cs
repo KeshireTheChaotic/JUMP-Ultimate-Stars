@@ -24,6 +24,13 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// sets OBJ v-flip = flag ^ part bit 5 (the same formula as x).</summary>
     public bool FlippedV { get; set; }
     public bool Visible { get; set; } = true;
+    /// <summary>The node transform's angle (0x10000 = one turn) once FUN_02023738 gave the node the rotating transform
+    /// (<see cref="Scenes.Ov06.BattleShotRotation"/>); null while it has none. Only the 3D writer (ITCM 0x01FF804C, linear
+    /// textures) has the rotated path; the OBJ writer has none.</summary>
+    public int? Rotation { get; set; }
+    /// <summary>0x020A0C4D: set by Battle_Add 0x0214CD20, cleared by FUN_0214DFFC. With it the rotated path of
+    /// 0x01FF804C insets every part's texture coordinates by one texel and shifts them by half the matrix's row sums.</summary>
+    public bool TexInset { get; set; }
     public int MotionId => _motion.Id;
     public int Cell => _motion.ValueAt(_frame);
     public int Frame => _frame;
@@ -57,6 +64,11 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         // (FUN_0203F5C8 / FUN_0203F440)
         byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
         var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
+        if (Rotation is { } angle && frame is null && tex.IsLinear)
+        {
+            DrawRotated(screen, x, y, parts, tex, angle);
+            return;
+        }
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
@@ -89,6 +101,105 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
                     int index = tex.Is8Bpp ? c : part.Palette * 16 + c;
                     if (index < tex.Palette.Length) px[dy * IScreen.Width + dx] = tex.Palette[index];
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The rotated path of ITCM 0x01FF804C (node transform flag bit 1). The matrix is the transform's vfunc 0x4C
+    /// (0x0202A7C0 → FUN_02019F00): m = (cos, sin, −sin, cos) of the angle (FUN_02018EFC / FUN_02019F5C); no scale flag is
+    /// set by the port. Per part, in ascending order:
+    /// <list type="bullet">
+    /// <item>The unrotated corners in 1/16 px: x = (1 − 2·flip)·part x·16 − flip·w·16 (as s16), y likewise with the
+    /// vertical flip; each corner (lx, ly) goes to (lx·m0 + ly·m2, lx·m1 + ly·m3) / 0x1000 rounded toward zero (FUN_02018AC8
+    /// on lx &lt;&lt; 12, then the sum's division), as s16.</item>
+    /// <item>Texture coordinates in 1/0x1000 texel: s from (tile &amp; 31)·8 to + w, t from (tile &gt;&gt; 5)·8 to + h; a
+    /// flip (node flag ^ part bit 4 / 5) runs them from the far edge − 0x800 back to the near edge − 0x800. With
+    /// <see cref="TexInset"/> both ends move one texel inward and all shift by ±(m0 + m1) / 2 (s) and ±(m2 + m3) / 2 (t),
+    /// negative when flipped (&gt;&gt; 1). TEXCOORD keeps s &gt;&gt; 8 (12.4, FUN_02066178).</item>
+    /// <item>Corner order (left, top), (right, top), (right, bottom), (left, bottom) with (s0, t0), (s1, t0), (s1, t1),
+    /// (s0, t1); colour 0 is transparent, the texture does not repeat (TEXIMAGE_PARAM repeat 0: clamped).</item>
+    /// </list>
+    /// The pixels are the port's rasterisation of that quad (two triangles, sampled at pixel centres, texel = floor): the
+    /// game's data and arithmetic stop at the vertices and texture coordinates, the rest is the 3D hardware's.
+    /// </summary>
+    private void DrawRotated(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex, int angle)
+    {
+        int m0 = LinearInterpolator.CosAngle(angle), m1 = LinearInterpolator.SinAngle(angle), m2 = -m1, m3 = m0;
+        Span<(int X, int Y, int S, int T)> v = stackalloc (int, int, int, int)[4];
+        for (int k = 0; k < parts.Length; k++)
+        {
+            var part = parts[k];
+            int code = part.Size & 0xF;
+            if (code >= DstxBank.Sizes.Length) continue;
+            var (w, h) = DstxBank.Sizes[code];
+            int fx = Flipped ? 1 : 0, fy = FlippedV ? 1 : 0;
+            int lx0 = (short)((1 - 2 * fx) * part.X * 16 - fx * w * 16), ly0 = (short)((1 - 2 * fy) * part.Y * 16 - fy * h * 16);
+            int lx1 = (short)(lx0 + w * 16), ly1 = (short)(ly0 + h * 16);
+            bool hf = Flipped ^ (part.Size & 0x10) != 0, vf = FlippedV ^ (part.Size & 0x20) != 0;
+            int sL = (part.Tile & 31) * 0x8000, sR = sL + w * 0x1000, tT = (part.Tile >> 5) * 0x8000, tB = tT + h * 0x1000;
+            int s0 = hf ? sR - 0x800 : sL, s1 = hf ? sL - 0x800 : sR;
+            int t0 = vf ? tB - 0x800 : tT, t1 = vf ? tT - 0x800 : tB;
+            int ds = 0, dt = 0;
+            if (TexInset)
+            {
+                if (!hf) { s0 += 0x1000; s1 -= 0x1000; ds = (m0 + m1) >> 1; }
+                else { s0 -= 0x1000; s1 += 0x1000; ds = -(m0 + m1) >> 1; }
+                if (!vf) { t0 += 0x1000; t1 -= 0x1000; dt = (m2 + m3) >> 1; }
+                else { t0 -= 0x1000; t1 += 0x1000; dt = -(m2 + m3) >> 1; }
+            }
+            v[0] = (Rot(lx0, ly0, m0, m2), Rot(lx0, ly0, m1, m3), Tc(s0 + ds), Tc(t0 + dt));
+            v[1] = (Rot(lx1, ly0, m0, m2), Rot(lx1, ly0, m1, m3), Tc(s1 + ds), Tc(t0 + dt));
+            v[2] = (Rot(lx1, ly1, m0, m2), Rot(lx1, ly1, m1, m3), Tc(s1 + ds), Tc(t1 + dt));
+            v[3] = (Rot(lx0, ly1, m0, m2), Rot(lx0, ly1, m1, m3), Tc(s0 + ds), Tc(t1 + dt));
+            bool twoBpp = (part.Size & 0x40) != 0;
+            int palBase = part.Palette * 16;
+            Triangle(screen, x, y, v[0], v[1], v[2], tex, twoBpp, palBase);
+            Triangle(screen, x, y, v[0], v[2], v[3], tex, twoBpp, palBase);
+        }
+    }
+
+    private static int Rot(int lx, int ly, int ma, int mb)
+    {
+        long sum = (long)lx * ma + (long)ly * mb;
+        int si = (int)sum;
+        return (short)((si + (int)((uint)(si >> 11) >> 20)) >> 12);
+    }
+
+    private static int Tc(int s) => (short)(s >> 8);
+
+    /// <summary>One triangle of a rotated part: vertices in 1/16 px from the node origin (x, y), texture coordinates in
+    /// 1/16 texel, interpolated barycentrically at pixel centres.</summary>
+    private static void Triangle(IScreen screen, int ox, int oy, (int X, int Y, int S, int T) a, (int X, int Y, int S, int T) b,
+        (int X, int Y, int S, int T) c, DsigImage tex, bool twoBpp, int palBase)
+    {
+        long area = (long)(b.X - a.X) * (c.Y - a.Y) - (long)(b.Y - a.Y) * (c.X - a.X);
+        if (area == 0) return;
+        int minX = Math.Min(a.X, Math.Min(b.X, c.X)), maxX = Math.Max(a.X, Math.Max(b.X, c.X));
+        int minY = Math.Min(a.Y, Math.Min(b.Y, c.Y)), maxY = Math.Max(a.Y, Math.Max(b.Y, c.Y));
+        int px0 = Math.Max(0, ox + (minX >> 4)), px1 = Math.Min(IScreen.Width - 1, ox + (maxX >> 4));
+        int py0 = Math.Max(0, oy + (minY >> 4)), py1 = Math.Min(IScreen.Height - 1, oy + (maxY >> 4));
+        int texW = twoBpp ? tex.Width * 2 : tex.Width, texH = tex.Height;
+        var px = screen.Pixels;
+        for (int sy = py0; sy <= py1; sy++)
+        {
+            int cy = (sy - oy) * 16 + 8;
+            for (int sx = px0; sx <= px1; sx++)
+            {
+                int cx = (sx - ox) * 16 + 8;
+                long wa = (long)(b.X - cx) * (c.Y - cy) - (long)(b.Y - cy) * (c.X - cx);
+                long wb = (long)(c.X - cx) * (a.Y - cy) - (long)(c.Y - cy) * (a.X - cx);
+                long wc = area - wa - wb;
+                if (area > 0 ? wa < 0 || wb < 0 || wc < 0 : wa > 0 || wb > 0 || wc > 0) continue;
+                double fa = (double)wa / area, fb = (double)wb / area, fc = 1 - fa - fb;
+                int s = (int)Math.Floor((fa * a.S + fb * b.S + fc * c.S) / 16.0);
+                int t = (int)Math.Floor((fa * a.T + fb * b.T + fc * c.T) / 16.0);
+                s = Math.Clamp(s, 0, texW - 1);
+                t = Math.Clamp(t, 0, texH - 1);
+                int col = twoBpp ? tex.PixelAt2Bpp(s, t) : tex.PixelAt(s, t);
+                if (col == 0) continue;
+                int index = tex.Is8Bpp ? col : palBase + col;
+                if (index < tex.Palette.Length) px[sy * IScreen.Width + sx] = tex.Palette[index];
             }
         }
     }

@@ -161,7 +161,7 @@ public interface IBattleShotHost
 /// BattleObjShotSegments.cs, 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 in BattleObjShotHoming.cs. Not translated (the record
 /// makes no shot, as when the creator fails: the counter is given back): type 25 (0x0216B9D8 / 0x0216C430, see
 /// BattleObjShotSegments.cs). Display-only parts not drawn: the shadow node (record flag 2, FUN_0216ECE4 and
-/// the floor search FUN_02083788), type 21's rotation (FUN_02023738 by the velocity's angle), the effects (FUN_0206C7FC)
+/// the floor search FUN_02083788), the effects (FUN_0206C7FC)
 /// and the fade's alpha / scale tables (0x021729F8 / 0x02172A20; their step count is kept).</para>
 /// </summary>
 public sealed partial class BattleShotManager
@@ -525,9 +525,19 @@ public sealed partial class BattleShotManager
     private bool Step(BattleShot s) => s.Type switch
     {
         22 => StepType22(s),
-        0 or 15 or 21 => StepObject(s),  // 0 / 15: 0x0216F398; 21: 0x0216F7AC (0x0216F398 + the node rotation, not drawn)
+        0 or 15 => StepObject(s),        // 0x0216F398
+        21 => StepRotated(s),            // 0x0216F7AC
         _ => StepOther(s),               // BattleObjShotTypes.cs
     };
+
+    /// <summary>0x0216F7AC (type 21): 0x0216F398, then the node angle from the move velocity (+0x24 / +0x26), − 0x8000 when
+    /// the node faces left (FUN_02155C9C), whatever 0x0216F398 returned (<see cref="BattleShotRotation"/>).</summary>
+    private bool StepRotated(BattleShot s)
+    {
+        bool r = StepObject(s);
+        if (s.Obj is { Node: BattleShotNode n, Move: { } m }) n.Rotation = BattleShotRotation.Facing(m.Vx, m.Vy, n.FacingLeft);
+        return r;
+    }
 
     /// <summary>
     /// 0x0216F398: the object shot's frame; false ends it.
@@ -758,6 +768,13 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
         if (!m.Loop && f > m.Length) Ended = true;
     }
     public void Draw(IScreen screen, int x, int y) => sprite.Draw(screen, x, y);
+    /// <summary>FUN_02023738(node, angle) (<see cref="BattleShotRotation"/>): the node transform's angle; null until the
+    /// first call. In battle 0x020A0C4D is set (Battle_Add), so the rotated cells get the texture inset.</summary>
+    public int? Rotation
+    {
+        get => sprite.Rotation;
+        set { sprite.Rotation = value; sprite.TexInset = true; }
+    }
     /// <summary>Motion controller vfunc 0xEC (0x0201BFA0 → 0x0201F93C): jump to the Marker key with value n.</summary>
     public BattleMotionJump? JumpToMarker(int n)
     {

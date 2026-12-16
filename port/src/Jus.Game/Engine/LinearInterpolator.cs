@@ -36,6 +36,9 @@ public static class LinearInterpolator
     /// <summary>FUN_02018EFC: cos of a 16-bit angle, 20.12.</summary>
     public static int CosAngle(int angle) => CosFx(AngleToRadians(angle));
 
+    /// <summary>FUN_02019F5C: sin of a 16-bit angle, 20.12.</summary>
+    public static int SinAngle(int angle) => SinFx(AngleToRadians(angle));
+
     /// <summary>The weight (20.12) each registered curve applies to (b − a), from the linear parameter t:
     /// 'LI' 0x494C: t; 'D2' 0x3244 (0x02019104): t²; 'SI' 0x4953 (0x02018D78): (cos(π + π·t) + 1) / 2, a
     /// smooth ease in and out; 'HS' 0x5348 (0x02018FBC): cos(π + π·t/2) + 1, an ease-in.</summary>

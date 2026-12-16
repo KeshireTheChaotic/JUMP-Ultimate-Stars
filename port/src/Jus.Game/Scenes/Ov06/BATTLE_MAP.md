@@ -607,6 +607,11 @@ Next:
   note track at object +0x18) jumps to a Marker key through its controller's vfunc 0xEC (`BattleShotNode.JumpToMarker`).
 - Pursuer snap FUN_02161888 (2026-12-16): after FUN_02157024 in the KO states 0x0215C488 / 0x0215C5D4 / 0x0215C824 the pursuer
   snaps to the character at its next step (+0x28 = 1) and takes its flip (`IBattleKoWorld.SnapPursuer`).
+- Shot node rotations (2026-12-16, `BattleShotRotation.cs`): FUN_0216DE40 (types 16 / 18), 0x0216F7AC (type 21),
+  FUN_0216C028 (segment head + path angles) and 0x0216CB04 (record +0x34) call FUN_02023738, which gives the node the
+  rotating transform (0x0202A6B8; vfunc 0x5C 0x0204B8DC, matrix vfunc 0x4C 0x0202A7C0 → FUN_02019F00 cos/sin). The 3D
+  writer 0x01FF804C then rotates each part's corners and, with 0x020A0C4D (Battle_Add), insets the texture coordinates
+  (`Ov06CharaSprite.DrawRotated`). A type-16/18 create whose object failed reads [0 + 8] in FUN_0216DE40: halts.
 - Hit-stop task groups (2026-12-16): FUN_0214DBCC sets the world mask 0x0FFDF900 | 1 << mover (FUN_020316E4); objects
   run while mask & (group | 0x80000000) ≠ 0 (FUN_02027EDC / FUN_02027E7C). Groups: fighters / KO popups / status icons
   1 << p, support notes 0x10 << p, gimmick nodes 0x400, map/item and gimmick tasks 0x20000 (`BattleHitStop.Runs`).

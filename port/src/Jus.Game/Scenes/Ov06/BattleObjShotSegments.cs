@@ -53,7 +53,7 @@ public sealed partial class BattleShot
     public byte SegToggle;
     /// <summary>+0x64 (type 5): the path history (a 0x604-byte slot of pool +0x27C4: 0x80 × {x, y, angle}); +0x68 its
     /// write index.</summary>
-    public (int X, int Y)[]? SegHistory;
+    public (int X, int Y, int Angle)[]? SegHistory;
     public byte SegHistIndex;
     /// <summary>+0x14: the shooter's pad device (FUN_02158470: *(track +0x78) = chara +0x1C's first word); its current
     /// word (device +0x18 + 4·+0x70, game pad layout) is what FUN_02170828 reads. Null when the shot was not returned
@@ -84,7 +84,7 @@ public sealed partial class BattleShot
 /// the function; the callees preserve it). Inside 0x0216C430 r4 is written only at 0x0216C4B8 (= the slot, +0x30) and
 /// stepped by 8 in the search loop, and the call 0x0216CE38 preserves it. So at 0x0216C520 r4 is 0x199 on the frames with
 /// no new segment (the +0x58 / +0x5A countdown not below 0), the new entry on a frame that adds one, or slot + 0x100
-/// when all 32 entries are in use: not one value, and two of the three walk memory that is not shot data. Display-only parts not drawn: the node rotations (FUN_02023738 by the angle / the path), the fade's
+/// when all 32 entries are in use: not one value, and two of the three walk memory that is not shot data. The node rotations (FUN_02023738 by the angle / the path) are drawn (BattleShotRotation.cs). Display-only parts not drawn: the fade's
 /// node scale (FUN_02023700 with the .bss table 0x02172A48) and the effect flags (node vfunc 0x94).
 /// </summary>
 public sealed partial class BattleShotManager
@@ -220,6 +220,8 @@ public sealed partial class BattleShotManager
         m.X = px - s.SegAccX * s.SegSignX;
         m.Y = py - s.SegAccY * s.SegSignY;
         var node = obj.Node as BattleShotNode;
+        if (s.SegAngle != 0 && node is not null)                                        // 0x0216CB04: FUN_02023738
+            node.Rotation = s.SegSignX == -1 ? s.SegAngle * -0x100 : s.SegAngle << 8;
         int prio = 0x8A;
         foreach (var other in s.Segments)
         {
@@ -538,7 +540,7 @@ public sealed partial class BattleShotManager
         shot.SegStepX = 0x1800;
         shot.SegHistIndex = 0;
         _historySlots--;
-        shot.SegHistory = new (int, int)[0x80];
+        shot.SegHistory = new (int, int, int)[0x80];
         shot.SegTask = 5;
         return true;
     }
@@ -602,10 +604,10 @@ public sealed partial class BattleShotManager
 
     /// <summary>
     /// FUN_0216C028(shot, ctx): entries 1…31 that are live and without bit 3 take the path point of their age (previous =
-    /// current, current = history[age]; the angle is display only) and the age +1 (past 0x7F back to 0); the head's
+    /// current, current = history[age], the node angle = its angle) and the age +1 (past 0x7F back to 0); the head's
     /// position goes to history[+0x68] (+0x68 +1, past 0x7F back to 0); the direction is normalised (single-precision:
     /// len = (int)(4096 · sqrtf(x² + y²)), FUN_0216C2FC: (d &lt;&lt; 18) / (len / 64), then · 0x100 / 0x1000 toward zero) and
-    /// the head's velocity = speed · direction &gt;&gt; 8. The head's rotation (atan2, FUN_02023738) is display only.
+    /// the head's velocity = speed · direction &gt;&gt; 8. The head's node angle: atan2 of the direction (FUN_02023738, <see cref="BattleShotRotation"/>).
     /// </summary>
     private void SnakeFollow(BattleShot s)
     {
@@ -618,11 +620,13 @@ public sealed partial class BattleShotManager
             var p = hist[e.Age];
             m.PrevX = m.X; m.PrevY = m.Y;
             m.X = p.X; m.Y = p.Y;
+            if (e.Obj.Node is BattleShotNode en) en.Rotation = p.Angle;                // FUN_02023738(entry, history +8)
             e.Age++;
             if (e.Age > 0x7F) e.Age = 0;
         }
         var head = slot[0].Obj;
-        if (head?.Move is { } hm) hist[s.SegHistIndex] = (hm.X, hm.Y);
+        // history +8 = the head transform's vfunc 0x60: its angle, 0 while it has no rotating transform (0x02024E24)
+        if (head?.Move is { } hm) hist[s.SegHistIndex] = (hm.X, hm.Y, (head.Node as BattleShotNode)?.Rotation ?? 0);
         s.SegHistIndex++;
         if (s.SegHistIndex > 0x7F) s.SegHistIndex = 0;
         (s.SegDirX, s.SegDirY) = Normalize(s.SegDirX, s.SegDirY);
@@ -631,6 +635,8 @@ public sealed partial class BattleShotManager
             m0.Vx = (short)((uint)(s.Speed * s.SegDirX) >> 8);
             m0.Vy = (short)((uint)(s.Speed * s.SegDirY) >> 8);
         }
+        if (head?.Node is BattleShotNode hn)                                            // FUN_02023738(head, atan2 of the direction)
+            hn.Rotation = BattleShotRotation.Facing(s.SegDirX, s.SegDirY, s.SegSignX == -1);
     }
 
     /// <summary>The direction normalisation of FUN_0216C028 / 0x0216DA3C / 0x021706C8: len = (int)(4096f · sqrtf((float)(x·x)
@@ -678,7 +684,7 @@ public sealed partial class BattleShotManager
                 m.X += dx; m.Y += dy;
             }
             if (s.SegTask == 5 && s.SegHistory is { } h)
-                for (int i = 0; i < h.Length; i++) h[i] = (h[i].X + dx, h[i].Y + dy);
+                for (int i = 0; i < h.Length; i++) h[i] = (h[i].X + dx, h[i].Y + dy, h[i].Angle);
         }
     }
 

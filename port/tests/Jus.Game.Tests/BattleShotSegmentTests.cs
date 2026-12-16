@@ -166,8 +166,12 @@ public sealed class BattleShotSegmentTests
         Assert.True(head.Move!.Vy < 0);
         Assert.True(shot.SegCount <= 12);
         // a body segment stands on a point of the head's path
-        var body = shot.Segments.Skip(1).First(e => e.Live && (e.Flags & 8) == 0).Obj!.Move!;
+        var bodyEntry = shot.Segments.Skip(1).First(e => e.Live && (e.Flags & 8) == 0);
+        var body = bodyEntry.Obj!.Move!;
         Assert.Contains((body.X, body.Y), path);
+        // FUN_0216C028: the head's node angle is the atan2 of its direction, a body entry takes the angle of its path point
+        Assert.Equal(BattleShotRotation.Facing(shot.SegDirX, shot.SegDirY, shot.SegSignX == -1), (head.Node as BattleShotNode)!.Rotation);
+        Assert.Contains(((BattleShotNode)bodyEntry.Obj!.Node!).Rotation!.Value, shot.SegHistory!.Select(h => h.Angle));
         Assert.Equal(rec.Life, shot.Life);                                              // no life count (+0x26 bit 1)
         BattleShotManager.RequestEnd(shot);
         int n = 0;
@@ -207,7 +211,11 @@ public sealed class BattleShotSegmentTests
         Assert.Equal(16, sh.Type);
         Assert.Same(s.FighterObject(1), sh.HomeTarget);                                // FUN_0216E9D0
         Assert.NotEqual(0u, sh.Obj!.Col3C & 0x800);
-        int life = rec.Life;
+        var node = (BattleShotNode)sh.Obj.Node!;
+        Assert.Equal(BattleShotRotation.Facing(sh.HomeDirX, sh.HomeDirY, node.FacingLeft), node.Rotation);  // FUN_0216DE40 at the create
+        Step(s);
+        Assert.Equal(BattleShotRotation.Facing(sh.HomeDirX, sh.HomeDirY, node.FacingLeft), node.Rotation);  // and per update (0x0216DC50)
+        int life = rec.Life - 1;
         int n = 0;
         while (s.Shots.Live.Contains(sh) && n < 300) { Step(s); n++; }
         Assert.InRange(n, 1, life + 2);                                                 // the shot task counts its life (ends once it was below 0)

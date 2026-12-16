@@ -48,7 +48,7 @@ public sealed partial class BattleShot
 /// The homing, boomerang and pad-steered shots of BattleObjShot.cpp (ov06; create / update / destroy tables 0x02172864 /
 /// 0x0217278C / 0x021727F8):
 /// <list type="bullet">
-/// <item>6 (0x0216D88C / 0x0216DA3C / 0x0216DD1C), 16 (0x0216D9DC / 0x0216DC50, the node rotation FUN_0216DE40 only): a
+/// <item>6 (0x0216D88C / 0x0216DA3C / 0x0216DD1C), 16 (0x0216D9DC / 0x0216DC50: 6 plus the node rotation FUN_0216DE40): a
 /// shot turning toward the nearest opponent (16 px above its position).</item>
 /// <item>10 (0x0216D99C / 0x0216DC30): as 6, its motion chosen by the direction's y (FUN_0216DD38).</item>
 /// <item>18 (0x0216D9F8 / 0x0216DC70): homing for the first half of its life, then back to its start point.</item>
@@ -57,7 +57,7 @@ public sealed partial class BattleShot
 /// <item>17 (0x02170500 / 0x021706C8 / 0x021708E4): turned by the shooter's pad (shot +0x14), until the end request.</item>
 /// <item>19 (0x0217061C / 0x02170850): moved left / right by the pad, with the stage contact, until the end request.</item>
 /// </list>
-/// The node rotations (FUN_0216DE40, atan2 of the direction) are display only and not drawn.
+/// The node rotations (FUN_0216DE40, atan2 of the direction) are drawn (<see cref="BattleShotRotation"/>).
 /// </summary>
 public sealed partial class BattleShotManager
 {
@@ -74,9 +74,14 @@ public sealed partial class BattleShotManager
                 shot.HomeMotion44 = shot.Rec.Value18;
                 HomingMotion(shot);
                 return true;
-            case 16: CreateHoming(shot, shooter, ref a); return true;                  // 0x0216D9DC (+ FUN_0216DE40)
+            case 16:                                                                    // 0x0216D9DC
+                CreateHoming(shot, shooter, ref a);
+                HomingRotation(shot);                                                   // FUN_0216DE40
+                return true;
             case 18:                                                                    // 0x0216D9F8
-                if (!CreateHoming(shot, shooter, ref a)) return true;
+                bool made = CreateHoming(shot, shooter, ref a);
+                HomingRotation(shot);                                                   // FUN_0216DE40
+                if (!made) return true;
                 shot.Flags |= 2;
                 shot.HomeStartX = a.X; shot.HomeStartY = a.Y;
                 shot.HomeLife54 = (ushort)shot.Life;
@@ -97,7 +102,8 @@ public sealed partial class BattleShotManager
 
     private bool StepHomingFamily(BattleShot s) => s.Type switch
     {
-        6 or 16 => StepHoming(s),
+        6 => StepHoming(s),
+        16 => StepHoming(s) | HomingRotation(s),                                       // 0x0216DC50: + FUN_0216DE40
         10 => StepHomingMotion(s),
         18 => StepReturn(s),
         12 or 20 => StepBoomerang(s),
@@ -209,13 +215,28 @@ public sealed partial class BattleShotManager
         obj.Props?.Reflip();
     }
 
+    /// <summary>FUN_0216DE40(shot) (<see cref="BattleShotRotation"/>): the node angle from the direction (+0x38 / +0x3A),
+    /// − 0x8000 when the node faces left (drawable +0x48). Types 16 / 18 call it after the create too, where a failed
+    /// object leaves +0x2C = 0: its read of [0 + 8] data-aborts (no MPU region below 0x01000000), so the port halts.
+    /// Always false (it does not change the step's result).</summary>
+    private bool HomingRotation(BattleShot s)
+    {
+        if (s.Obj is null)
+        {
+            _host.Abort("battle shot type " + s.Type + " whose object failed: FUN_0216DE40 reads shot +0x2C (0) + 8 → data abort");
+            return false;
+        }
+        if (s.Obj.Node is BattleShotNode n) n.Rotation = BattleShotRotation.Facing(s.HomeDirX, s.HomeDirY, n.FacingLeft);
+        return false;
+    }
+
     /// <summary>0x0216DC70 (type 18): while the life (+0x18) is above half the start life (+0x54 &gt;&gt; 1) 0x0216DA3C (+ the
     /// rotation); at 0 or below it ends; otherwise the direction and the velocity = (start − position) / life (FUN_0200D12C).
     /// The life −1 every frame (+0x26 bit 1 keeps the shot task from counting it).</summary>
-    private static bool StepReturn(BattleShot s)
+    private bool StepReturn(BattleShot s)
     {
         bool r;
-        if ((s.HomeLife54 >> 1) < s.Life) r = StepHoming(s);
+        if ((s.HomeLife54 >> 1) < s.Life) { r = StepHoming(s); HomingRotation(s); }
         else if (s.Life < 1) r = false;
         else
         {
@@ -224,6 +245,7 @@ public sealed partial class BattleShotManager
             s.HomeDirY = (short)BattleDiv.Div(s.HomeStartY - m.Y, s.Life);
             m.Vx = s.HomeDirX;
             m.Vy = s.HomeDirY;
+            HomingRotation(s);
             r = true;
         }
         s.Life--;
