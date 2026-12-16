@@ -258,6 +258,25 @@ public sealed partial class BattleScene
     /// type-variant archives <c>&lt;name&gt;_N.aar</c> mounted (FUN_02074728 loads "_" + (type + 1)).</summary>
     private IBattleObjNode? ShotNode(BattleObj shooter, int motion)
     {
+        MountShooterVariants(shooter);
+        _shotNodes ??= new BattleShotNodeLookup(_res, _game.Platform.Log);
+        return _shotNodes.CreateNode(motion);                                       // a bare node when no set holds the motion
+    }
+
+    /// <summary>FUN_0206C7FC(id, x, y, 0) as a shot calls it (its end effect, FUN_0216E5A0; its shadow, FUN_0216ECE4): a
+    /// CommonEffect group clone or a registered template (<see cref="BattleEffects.Spawn"/>), else a new 'SP01' widget
+    /// bound to the motion from the mounted motion sets (the shooter's variant archives included) through
+    /// <see cref="BattleShotNodeLookup.EffectSource"/>. Null when no set holds the motion.</summary>
+    private BattleEffect? ShotEffect(BattleObj? shooter, int id, int x, int y)
+    {
+        if (_effects.Spawn((uint)id, x, y) is { } e) return e;
+        if (shooter is not null) MountShooterVariants(shooter);
+        _shotNodes ??= new BattleShotNodeLookup(_res, _game.Platform.Log);
+        return _shotNodes.EffectSource(id) is { } src ? _effects.SpawnFrom(src.Bank, src.Set, (uint)id, x, y) : null;
+    }
+
+    private void MountShooterVariants(BattleObj shooter)
+    {
         if (shooter.Chara is BattleCharacter && Array.Find(_fighters, f => f?.Chara == shooter.Chara) is { } f)
             for (int v = 1; v <= 9; v++)
             {
@@ -265,8 +284,6 @@ public sealed partial class BattleScene
                 if (!_variantsMounted.Add(arc)) continue;
                 try { _res.Mount(arc); } catch (Exception e) when (e is FileNotFoundException or IOException) { }
             }
-        _shotNodes ??= new BattleShotNodeLookup(_res, _game.Platform.Log);
-        return _shotNodes.CreateNode(motion);                                       // a bare node when no set holds the motion
     }
 
     /// <summary>IBattleAiWorld.Shot(p, i): note track slot +0x80 + 4i → FUN_0216A8F0 → +0x10 → +0x5C position.</summary>
@@ -321,7 +338,8 @@ public sealed partial class BattleScene
         public IBattleObjNode? CreateNode(BattleObj shooter, int motion) => s.ShotNode(shooter, motion);
         public int StageKind(int x, int y) => s._stage?.KindAt(x, y) ?? 0;
         public void PlaySe(int arc, int n) => s._game.Platform.Sound.PlayEffect(arc, n);
-        public void Effect(int id, int x, int y) => s._effects.Spawn((uint)id, x, y);
+        public void Effect(int id, int x, int y) => s.ShotEffect(null, id, x, y);
+        public BattleEffect? Shadow(BattleObj shooter, int id) => s.ShotEffect(shooter, id, 0, 0);
         public IBattleRandom Random => _rng;
         public void Log(string message) => s._game.Platform.Log(message);
         public void Abort(string reason) => s._game.Halt(reason);

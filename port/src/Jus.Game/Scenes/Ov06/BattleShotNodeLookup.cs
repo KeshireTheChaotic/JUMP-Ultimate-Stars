@@ -76,6 +76,24 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
         return new BattleShotNode(sprite, set);
     }
 
+    /// <summary>What FUN_0206C7FC binds to a new 'SP01' widget for an id outside the CommonEffect groups (FUN_02023894 →
+    /// FUN_0201C170 over the mounted 'A' resources; no 'C' resource is needed): the motion set holding the motion and
+    /// the bank of its TextureID at frame 0. Null when no set holds it or no bank is found.</summary>
+    public (DstxBank Bank, AlmtMotionSet Set)? EffectSource(int motion)
+    {
+        foreach (var (a, e) in res.FindRanged(motion, (byte)'A'))
+        {
+            if (!_sets.TryGetValue(e, out var s))
+            {
+                try { s = new AlmtMotionSet(res.Read(a, e)); } catch (InvalidDataException) { s = null; }
+                _sets[e] = s;
+            }
+            if (s is null || !s.Motions.Any(m => m.Id == motion)) continue;
+            return TextureId(s, motion, 0) is { } tex && BankOf(tex) is { } b ? (b, s) : null;
+        }
+        return null;
+    }
+
     private BattleShotNode? Miss(int motion, string why)
     {
         if (_logged.Add(motion)) log?.Invoke($"Battle: shot node 0x{motion:X6} not made ({why})");

@@ -15,9 +15,10 @@ public sealed record BattleShotRecord(
     short Life,         // +6: shot +0x18 frames (0 → 0x1E)
     uint Flags,         // +8
     int Motion,         // +0xC: the shot node's motion (struct +0x14)
-    int Value10,        // +0x10: struct +0x18; with flag 0x20 the wall / ground end effect (shot +0x40)
+    int Value10,        // +0x10: struct +0x18; with flag 0x20 the wall / ground end effect (shot +0x40); with flag 2
+                        //        the shadow effect (FUN_0216F100 / 0x0216DF50 pass struct +0x18 to FUN_0216ECE4)
     int Effect14,       // +0x14: with flag 1 the end effect (shot +0x1C); with flag 0x20 shot +0x44
-    int Value18,        // +0x18: the motion played on a hit (flag 0x100, FUN_0216EC18) / the shadow effect (flag 2)
+    int Value18,        // +0x18: the motion played on a hit (flag 0x100, FUN_0216EC18)
     sbyte Next1C,       // +0x1C: the record fired when the shot ends (flag 0x40, FUN_0216E5A0)
     sbyte Next1D,       // +0x1D: the record fired on a hit / landing (flags 0x80 / 0x40000 / 0x100000), the SE number
                         //        (flag 0x10000) and the random spread (flags 0x4000 / 0x80000)
@@ -100,7 +101,9 @@ public sealed partial class BattleShot
     public int OwnerX, OwnerY;                  // +0x34 / +0x38: the shooter's position last frame
     public short DirX, DirY;                    // +0x3C / +0x3E: the direction (·256)
     public int Effect40, Effect44;              // +0x40 / +0x44 (record flag 0x20)
-    public sbyte Byte4C;                        // +0x4C: the shadow's range (record +0x1D, flag 2)
+    public sbyte Byte4C;                        // +0x4C: the shadow's range in px (record +0x1D, flag 2)
+    /// <summary>The shadow effect (record flag 2, FUN_0216ECE4): +0x48 for the FUN_0216F100 types, +0x34 for type 7.</summary>
+    public BattleEffect? Shadow;
 }
 
 /// <summary>What the shots need from the battle outside the object manager.</summary>
@@ -118,6 +121,9 @@ public interface IBattleShotHost
     /// <summary>FUN_02031070 on the battle generator (FUN_0215B3E0 = random % n).</summary>
     IBattleRandom Random { get; }
     void Log(string message);
+    /// <summary>FUN_0206C7FC(id, 0, 0, 0) for a shot's shadow (FUN_0216ECE4): a shown effect widget, or null when no
+    /// mounted motion set has the id.</summary>
+    BattleEffect? Shadow(BattleObj shooter, int id) => null;
     /// <summary>A data abort on the ARM9: <see cref="JusGame.Halt"/> (the game freezes).</summary>
     void Abort(string reason) => Log(reason);
     /// <summary>FUN_020836B4 → collision manager +0x10C = 0x0207E018: the stage cell at the point is clear (its kind has a
@@ -160,9 +166,8 @@ public interface IBattleShotHost
 /// <para>Types 7, 8, 9, 11, 13, 24 and 26 are in BattleObjShotTypes.cs, the segment family 1–5, 14, 23 in
 /// BattleObjShotSegments.cs, 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 in BattleObjShotHoming.cs. Not translated (the record
 /// makes no shot, as when the creator fails: the counter is given back): type 25 (0x0216B9D8 / 0x0216C430, see
-/// BattleObjShotSegments.cs). Display-only parts not drawn: the shadow node (record flag 2, FUN_0216ECE4 and
-/// the floor search FUN_02083788), the effects (FUN_0206C7FC)
-/// and the fade's alpha / scale tables (0x021729F8 / 0x02172A20; their step count is kept).</para>
+/// BattleObjShotSegments.cs). The shadow (record flag 2, FUN_0216ECE4) is drawn since 2026-12-16 (FUN_0216F398's floor
+/// search, 0x0216E1C0's grounded test). Display-only parts not drawn: the fade's alpha / scale tables (0x021729F8 / 0x02172A20; their step count is kept).</para>
 /// </summary>
 public sealed partial class BattleShotManager
 {
@@ -350,7 +355,7 @@ public sealed partial class BattleShotManager
     /// The binder applies the motion's collision tracks at the motion task (as for the characters), so +0x38 has no record
     /// bits yet here.
     /// </summary>
-    private static void Setup(BattleShot shot, BattleObj shooter, ref BattleShotArgs a)
+    private void Setup(BattleShot shot, BattleObj shooter, ref BattleShotArgs a)
     {
         var obj = shot.Obj!;
         var col = obj.Col!;
@@ -370,7 +375,11 @@ public sealed partial class BattleShotManager
         }
         // FUN_0216EB8C: the props are reset (FUN_0207A878; a new object has none set) and the motion plays at the node
         // position; the node was created with that motion
-        if ((a.Flags & 2) != 0) shot.Byte4C = shot.Rec.Next1D;                       // the shadow (FUN_0216ECE4) is not drawn
+        if ((a.Flags & 2) != 0)
+        {
+            shot.Shadow = MakeShadow(shooter, obj, a.Value18, a.FacingLeft);          // FUN_0216ECE4 → +0x48
+            shot.Byte4C = shot.Rec.Next1D;
+        }
         int x0 = a.FacingLeft ? a.X + a.OffX : a.X - a.OffX;
         int y0 = a.Y - a.OffY;
         var m = col.Move;
@@ -569,6 +578,7 @@ public sealed partial class BattleShotManager
             HitMotion(obj, s);
             s.Flags |= 0x80;
         }
+        ShadowToFloor(s, col);
         if (s.Effect40 != 0 && ((col.Flags78 & 4) != 0 || (col.Flags78 & 8) != 0 || (col.Flags40 & 0x40000) != 0))
             s.Effect = s.Effect40;
         if ((col.Flags78 & 0x400) != 0)
@@ -679,7 +689,8 @@ public sealed partial class BattleShotManager
     /// faces the old direction's side unless record flag 0x10 (FUN_02083950), +0x26 |= 4. Returns 1.</summary>
     private static bool Bounce(BattleObj obj, BattleShot s) => Bounce(obj, s, ref s.DirX);
 
-    /// <summary>FUN_0216EA84 with the direction word it is given (type 7 passes its +0x38).</summary>
+    /// <summary>FUN_0216EA84 with the direction word it is given (type 7 passes its +0x38). Its 4th argument is the
+    /// shadow (FUN_0216F398 passes +0x48, 0x0216E1C0 +0x34): on a bounce its drawable faces the same way (vfunc 0x5C).</summary>
     private static bool Bounce(BattleObj obj, BattleShot s, ref short dirX)
     {
         uint c78 = obj.Col!.Flags78;
@@ -696,16 +707,51 @@ public sealed partial class BattleShotManager
             bool face = dx > 0;
             dirX = (short)-dx;
             if ((s.Rec.Flags & 0x10) == 0) obj.SetFacing(face);
+            if (s.Shadow is { } shadow) shadow.Flipped = face;
             s.Flags |= 4;
         }
         return true;
     }
 
-    /// <summary>0x0216F99C: FUN_0216E5A0, the shadow node deleted (not modelled), FUN_02083648(obj).</summary>
+    /// <summary>
+    /// FUN_0216ECE4(obj, id, flip): FUN_0206C7FC(id, 0, 0, 0), re-parented to the shot's node (FUN_021544C8 → vfunc 0xD4,
+    /// so its position is relative to the node, which sits at the object's position), its drawable's flip = args +0x1C
+    /// (vfunc 0x5C). Only bl_s_04 record 13 (type 7, effect 0x17843F, a looping motion) has record flag 2 in the ROM.
+    /// </summary>
+    private BattleEffect? MakeShadow(BattleObj shooter, BattleObj obj, int id, bool flip)
+    {
+        if (_host.Shadow(shooter, id) is not { } e) return null;
+        var m = obj.Col!.Move;
+        e.Parent = () => (m.X >> 8, m.Y >> 8);
+        e.Flipped = flip;
+        return e;
+    }
+
+    /// <summary>FUN_0216F398's shadow block (+0x48): hidden while collision +0x78 bit 4 or 8 (a wall contact); otherwise
+    /// the floor under the object (FUN_02083788 at move +0xC / +0x10) gives dy = (floor − y) &gt;&gt; 8 px: no floor (−1),
+    /// dy &lt; 1 or dy &gt; +0x4C (signed, ldrsb) hides it, else it is shown with its transform +0x10 = dy &lt;&lt; 12 (flags
+    /// +0x24 |= 0x31), i.e. dy px below the node. A missing floor record (FUN_02083788's uninitialised result) is taken
+    /// as no floor. The case of a rotated parent node (type 21) is not modelled; no record in the ROM has it.</summary>
+    private void ShadowToFloor(BattleShot s, BattleHitObject col)
+    {
+        if (s.Shadow is not { } sh) return;
+        if ((col.Flags78 & 4) != 0 || (col.Flags78 & 8) != 0) { sh.Visible = false; return; }
+        var m = col.Move;
+        int fy = _host.FloorY(m.X, m.Y) ?? -1;
+        int dy = (fy - m.Y) >> 8;
+        if (fy == -1 || dy < 1 || s.Byte4C < dy) { sh.Visible = false; return; }
+        sh.Visible = true;
+        sh.Y = dy;
+    }
+
+    /// <summary>0x0216F99C / 0x0216E39C: FUN_0216E5A0, the shadow (+0x48 / +0x34) deleted (vfunc 8), FUN_02083648(obj).
+    /// The other destroy functions sharing this have no shadow.</summary>
     private void DestroyObjectShot(BattleShot s)
     {
         if (s.Obj is not { } obj) return;
         EndAction(s, obj);
+        s.Shadow?.Remove();
+        s.Shadow = null;
         _objs.Remove(obj);
     }
 

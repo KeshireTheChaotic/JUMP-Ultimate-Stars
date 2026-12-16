@@ -612,6 +612,13 @@ Next:
   rotating transform (0x0202A6B8; vfunc 0x5C 0x0204B8DC, matrix vfunc 0x4C 0x0202A7C0 → FUN_02019F00 cos/sin). The 3D
   writer 0x01FF804C then rotates each part's corners and, with 0x020A0C4D (Battle_Add), insets the texture coordinates
   (`Ov06CharaSprite.DrawRotated`). A type-16/18 create whose object failed reads [0 + 8] in FUN_0216DE40: halts.
+- Shot shadow (2026-12-16, record flag 2): FUN_0216ECE4 = FUN_0206C7FC(args +0x18 = record +0x10, 0, 0, 0) re-parented
+  to the shot node (FUN_021544C8 → vfunc 0xD4), drawable flip = args +0x1C. Type 7 (0x0216DF50 → +0x34; 0x0216E1C0
+  shows it while +0x78 bit 2); the FUN_0216F100 types (+0x48, range +0x4C = record +0x1D): FUN_0216F398 hides it on a
+  wall contact (+0x78 bits 4 / 8), else dy = (FUN_02083788 − y) >> 8 must be 1…range and sets its transform +0x10 =
+  dy << 12. FUN_0216EA84 flips it on a bounce; 0x0216E39C / 0x0216F99C delete it. Only bl_s_04 record 13 (type 7,
+  0x17843F, a looping motion) has the flag. Looping effects (+0x32 bit 1) take FUN_0201BDEC's wrap branch and are not
+  destroyed at the motion end (`BattleEffect.Loops`).
 - Hit-stop task groups (2026-12-16): FUN_0214DBCC sets the world mask 0x0FFDF900 | 1 << mover (FUN_020316E4); objects
   run while mask & (group | 0x80000000) ≠ 0 (FUN_02027EDC / FUN_02027E7C). Groups: fighters / KO popups / status icons
   1 << p, support notes 0x10 << p, gimmick nodes 0x400, map/item and gimmick tasks 0x20000 (`BattleHitStop.Runs`).

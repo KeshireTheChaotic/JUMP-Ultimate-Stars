@@ -11,7 +11,9 @@ namespace Jus.Game.Scenes.Ov06;
 /// at time t, then advances t by one frame; when t passes the motion length the owner's +0x58 is read
 /// (FUN_0201BF90): −1 (set by vfunc 0xDC = FUN_02025278 with −1, as FUN_0206C7FC and CommonEffect_Init do) destroys
 /// the node (FUN_02028868: vfunc 0xC, or the deferred delete FUN_02027560). So the cells at t = 0 … length − 1 are
-/// shown, one per frame, and the effect is gone in the frame t would become length + 1.
+/// shown, one per frame, and the effect is gone in the frame t would become length + 1. A motion with the ALMT loop
+/// flag (+0x32 bit 1, set by the binder 0x0201F11C) takes FUN_0201BDEC's other branch: the time wraps (FUN_02013A3C)
+/// and neither vfunc 0x70 nor FUN_0201BF90 runs, so a looping effect lives until it is removed.
 /// </summary>
 public sealed class BattleEffect
 {
@@ -23,8 +25,13 @@ public sealed class BattleEffect
     {
         Id = id;
         _sprite = new Ov06CharaSprite(bank, motions, (int)id);
-        Length = motions.Get((int)id).Length;
+        var motion = motions.Get((int)id);
+        Length = motion.Length;
+        Loops = motion.Loop;
     }
+
+    /// <summary>The motion's loop flag (+0x32 bit 1): the effect never ends by itself.</summary>
+    public bool Loops { get; }
 
     /// <summary>The motion (resource) id.</summary>
     public uint Id { get; }
@@ -101,7 +108,7 @@ public sealed class BattleEffect
         if (_started) _sprite.Update();                                         // the time shown this frame
         _started = true;
         _time++;
-        if (_time > Length)
+        if (!Loops && _time > Length)
         {
             Ended = true;                                                        // vfunc 0x70
             if (EndAction == -1) Dead = true;                                    // FUN_0201BF90 → FUN_02028868
@@ -241,6 +248,19 @@ public sealed class BattleEffects
         if (!Has(motions, id)) return null;
         var e = new BattleEffect(id, bank, motions);
         _active.Add(e);
+        return e;
+    }
+
+    /// <summary>FUN_0206C7FC's path for an id outside the four groups, with the motion set and bank found by the caller
+    /// (the 'A' resources that hold the motion, FUN_02023894 → FUN_0201C170, and the motion's TextureID bank): a new
+    /// widget at world pixel (x, y), drawable value 0x80000, shown.</summary>
+    public BattleEffect? SpawnFrom(DstxBank bank, AlmtMotionSet motions, uint id, int x, int y)
+    {
+        var e = CreateWidget(bank, motions, id);
+        if (e is null) return null;
+        e.X = x; e.Y = y;
+        e.DrawPrio = BattleDrawable.EffectDrawPrio;
+        e.Visible = true;
         return e;
     }
 

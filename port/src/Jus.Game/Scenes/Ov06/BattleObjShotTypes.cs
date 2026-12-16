@@ -60,8 +60,7 @@ public sealed partial class BattleShot
 /// The segment family 1–5, 14, 23 is in BattleObjShotSegments.cs; 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 are in
 /// BattleObjShotHoming.cs. Type 26 (0x0216B2A0) makes nothing and returns 0, so nothing is lost. Not translated: type 25
 /// (0x0216B9D8 / 0x0216C430, whose update walks entries from an unset register; see BattleObjShotSegments.cs): the record
-/// makes no shot, as when the creator fails. Display-only parts not drawn: type 7's
-/// shadow node (record flag 2, FUN_0216ECE4), type 13's effect flags (FUN_02155634) and the per-object effect flags of
+/// makes no shot, as when the creator fails. Display-only parts not drawn: type 13's effect flags (FUN_02155634) and the per-object effect flags of
 /// type 24 (node vfunc 0x94).
 /// </summary>
 public sealed partial class BattleShotManager
@@ -230,7 +229,8 @@ public sealed partial class BattleShotManager
         if ((shooter.Flags2C & 1) == 0) shot.Owner = shooter;
         shot.Dir38 = a.FacingLeft ? (short)-0x100 : (short)0x100;
         if (a.Angle + 0x40 >= 0x80) shot.Dir38 = (short)-shot.Dir38;
-        // FUN_0216EB8C: the node already plays args +0x14; the shadow (flag 2, FUN_0216ECE4) is display only
+        // FUN_0216EB8C: the node already plays args +0x14
+        if ((a.Flags & 2) != 0) shot.Shadow = MakeShadow(shooter, obj, a.Value18, a.FacingLeft);   // FUN_0216ECE4 → +0x34
         MoveSetup(obj, shot, false, (a.Flags & 8) != 0, (rf & 0x100) != 0);
         obj.Col!.Flags78 &= 0xFFFCFFFF;
         obj.Col.Flags78 &= 0xFFEFFFFF;
@@ -241,7 +241,7 @@ public sealed partial class BattleShotManager
     /// (FUN_0216EA84 on +0x38) ends it with record flag 0x1000, collision +0x38 bit 1 or a record with +0x18 bit 1; move
     /// +0x24 = speed · +0x38 &gt;&gt; 8; ended by object +0x2C bit 8, +0x78 bit 0x400, +0x78 bit 0x400000 (+0x26 |= 0x200), the
     /// shooter going (unless record flag 0x20000; with it its collision +0x40 bit 0x10 → +0x200 end) and x outside
-    /// 0x100…0x3FF00 (+0x200). The shadow's visibility (vfunc 0xD8 by +0x78 bit 2) is display only.
+    /// 0x100…0x3FF00 (+0x200). After the wall test the shadow (+0x34) is shown while grounded (+0x78 bit 2, vfunc 0xD8).
     /// </summary>
     private bool StepGround(BattleShot s)
     {
@@ -252,6 +252,7 @@ public sealed partial class BattleShotManager
         if ((s.Rec.Flags & 0x80) != 0 && (s.Flags & 0x80) != 0) return false;
         if (Bounce(obj, s, ref s.Dir38) && ((s.Rec.Flags & 0x1000) != 0 || (col.Flags38 & 1) != 0 || obj.Records.Any(r => (r.Flags18 & 1) != 0)))
             return false;
+        if (s.Shadow is { } shadow) shadow.Visible = (col.Flags78 & 2) != 0;
         m.Vx = Vel(s.Speed, s.Dir38);
         if ((obj.Flags2C & 8) != 0) return false;
         if ((col.Flags78 & 0x400) != 0) return false;
