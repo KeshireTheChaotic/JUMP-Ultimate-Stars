@@ -31,8 +31,27 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// <summary>0x020A0C4D: set by Battle_Add 0x0214CD20, cleared by FUN_0214DFFC. With it the rotated path of
     /// 0x01FF804C insets every part's texture coordinates by one texel and shifts them by half the matrix's row sums.</summary>
     public bool TexInset { get; set; }
+    /// <summary>The node transform's scale (20.12; +0x34 / +0x38 of the transform FUN_02023580 installs, set by vfuncs
+    /// 0x28 / 0x2C with flag 4), or null while the scale flag is clear. Only the 3D writer uses it: without rotation it
+    /// writes MTX_SCALE = (sx·0x100, sy·0x100, 1.0) (ITCM 0x01FF82F0, each rounded toward zero through / 64 · 4) and
+    /// emits the unrotated corners; with rotation the matrix is rotation × scale (0x0202A7C0).</summary>
+    public int? ScaleX { get; set; }
+    public int? ScaleY { get; set; }
     public int MotionId => _motion.Id;
     public int Cell => _motion.ValueAt(_frame);
+    /// <summary>Drawable +0x4C, added to the cell (+0x4A) by the OBJ writer 0x0203F5C8 (FUN_02043C18 / FUN_02043C5C take
+    /// +0x4A + +0x4C). Only the facing swap writes it (<see cref="SetFacing(bool, bool)"/>).</summary>
+    public int CellOffset { get; set; }
+
+    /// <summary>FUN_0207506C(CharaData, flip): with CharaData +0x8E (<paramref name="swap"/>, bit 0 of the character's
+    /// table word, FUN_02074728 / FUN_02074CF4) the drawable's +0x4C becomes 0, or, when flipped, half the cell count of
+    /// the drawable's bank (FUN_02032748 → bank +0x1C +4 = the DSTX cell count, FUN_02043678) through FUN_020750D0; then
+    /// the flip (vfunc 0x5C).</summary>
+    public void SetFacing(bool left, bool swap)
+    {
+        if (swap) CellOffset = left ? Bank.Cells.Count >> 1 : 0;
+        Flipped = left;
+    }
     public int Frame => _frame;
 
     public void SetMotion(int id)
@@ -54,7 +73,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     public void Draw(IScreen screen, int x, int y)
     {
         if (!Visible) return;
-        int cell = Cell;
+        int cell = Cell + CellOffset;
         var bk = Bank;
         if (cell < 0 || cell >= bk.Cells.Count) return;
         var parts = bk.Cells[cell];
@@ -64,9 +83,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         // (FUN_0203F5C8 / FUN_0203F440)
         byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
         var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
-        if (Rotation is { } angle && frame is null && tex.IsLinear)
+        if ((Rotation is not null || ScaleX is not null) && frame is null && tex.IsLinear)
         {
-            DrawRotated(screen, x, y, parts, tex, angle);
+            DrawTransformed(screen, x, y, parts, tex);
             return;
         }
         for (int k = 0; k < parts.Length; k++)
@@ -106,9 +125,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     }
 
     /// <summary>
-    /// The rotated path of ITCM 0x01FF804C (node transform flag bit 1). The matrix is the transform's vfunc 0x4C
-    /// (0x0202A7C0 → FUN_02019F00): m = (cos, sin, −sin, cos) of the angle (FUN_02018EFC / FUN_02019F5C); no scale flag is
-    /// set by the port. Per part, in ascending order:
+    /// The rotated path of ITCM 0x01FF804C (node transform flag bit 1), and its scaled unrotated path. The matrix is the transform's vfunc 0x4C
+    /// (0x0202A7C0 → FUN_02019F00): m = (cos, sin, −sin, cos) of the angle (FUN_02018EFC / FUN_02019F5C), times the
+    /// scale when the scale flag is set. Per part, in ascending order:
     /// <list type="bullet">
     /// <item>The unrotated corners in 1/16 px: x = (1 − 2·flip)·part x·16 − flip·w·16 (as s16), y likewise with the
     /// vertical flip; each corner (lx, ly) goes to (lx·m0 + ly·m2, lx·m1 + ly·m3) / 0x1000 rounded toward zero (FUN_02018AC8
@@ -123,9 +142,26 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// The pixels are the port's rasterisation of that quad (two triangles, sampled at pixel centres, texel = floor): the
     /// game's data and arithmetic stop at the vertices and texture coordinates, the rest is the 3D hardware's.
     /// </summary>
-    private void DrawRotated(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex, int angle)
+    /// <remarks>Scale (<see cref="ScaleX"/>): with rotation, 0x0202A7C0 multiplies m0, m1 by sx and m2, m3 by sy
+    /// (FUN_02018AC8, floor). Without rotation the writer takes its other path: the corners go out unrotated with
+    /// MTX_SCALE (sx, sy) and no inset (the inset is in the rotated branch only); the port applies (sx, 0, 0, sy) to the
+    /// corners the same way.</remarks>
+    private void DrawTransformed(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex)
     {
-        int m0 = LinearInterpolator.CosAngle(angle), m1 = LinearInterpolator.SinAngle(angle), m2 = -m1, m3 = m0;
+        int m0, m1, m2, m3;
+        bool rotated = Rotation is not null;
+        if (Rotation is { } angle)
+        {
+            m0 = LinearInterpolator.CosAngle(angle); m1 = LinearInterpolator.SinAngle(angle); m2 = -m1; m3 = m0;
+            if (ScaleX is { } rx && ScaleY is { } ry)
+            {
+                m0 = FxMul(m0, rx); m2 = FxMul(m2, ry); m1 = FxMul(m1, rx); m3 = FxMul(m3, ry);
+            }
+        }
+        else
+        {
+            m0 = ScaleX ?? 0x1000; m3 = ScaleY ?? 0x1000; m1 = m2 = 0;
+        }
         Span<(int X, int Y, int S, int T)> v = stackalloc (int, int, int, int)[4];
         for (int k = 0; k < parts.Length; k++)
         {
@@ -141,7 +177,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             int s0 = hf ? sR - 0x800 : sL, s1 = hf ? sL - 0x800 : sR;
             int t0 = vf ? tB - 0x800 : tT, t1 = vf ? tT - 0x800 : tB;
             int ds = 0, dt = 0;
-            if (TexInset)
+            if (rotated && TexInset)
             {
                 if (!hf) { s0 += 0x1000; s1 -= 0x1000; ds = (m0 + m1) >> 1; }
                 else { s0 -= 0x1000; s1 += 0x1000; ds = -(m0 + m1) >> 1; }
@@ -158,6 +194,8 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             Triangle(screen, x, y, v[0], v[2], v[3], tex, twoBpp, palBase);
         }
     }
+
+    private static int FxMul(int a, int b) => (int)((long)a * b >> 12);
 
     private static int Rot(int lx, int ly, int ma, int mb)
     {

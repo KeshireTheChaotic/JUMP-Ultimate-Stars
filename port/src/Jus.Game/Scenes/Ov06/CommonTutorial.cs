@@ -141,7 +141,19 @@ public sealed class CommonTutorial
     /// <summary>+0x70: frames between commands (op 12).</summary>
     public ushort StepFrames { get; private set; }
     /// <summary>The task is asleep (FUN_020282F4) — created asleep, woken by FUN_0206BB68 / FUN_0206BC30.</summary>
-    public bool Asleep { get; private set; } = true;
+    public bool Asleep
+    {
+        get => _asleep;
+        private set
+        {
+            if (_asleep == value) return;
+            _asleep = value;
+            AsleepChanged?.Invoke(value);                                             // FUN_02027EDC → FUN_02027E7C
+        }
+    }
+    private bool _asleep = true;
+    /// <summary>Raised when the task leaves (true) or rejoins (false) the run list.</summary>
+    public event Action<bool>? AsleepChanged;
 
     /// <summary>+0x10 (default 0x0206C0F4: returns 0): (code, arg) → non-zero = keep waiting.</summary>
     public Func<int, int, bool> Event { get; set; } = (_, _) => false;

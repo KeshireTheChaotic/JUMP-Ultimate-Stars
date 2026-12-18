@@ -146,6 +146,12 @@ public interface IBattleFighterHooks
     /// <summary>FUN_0215F6E4(chara, id, flag): 1 = attached to the character node (the attack effects of 0x02159EF8),
     /// 0 = at its position (the landing 0x230001 of 0x0215B910 / 0x0215BAB8). Defaults to the two-argument form.</summary>
     void Effect(BattleFighterCombat c, uint id, bool attached) => Effect(c, id);
+    /// <summary>FUN_0215B348(chara, id): an effect at the character's position plus the reaction's random offset row.</summary>
+    void RandomEffect(BattleFighterCombat c, uint id) { }
+    /// <summary>FUN_0215B2B0(CharaData entry +4 work, code): the colour code (<see cref="BattleCharaColour.Set"/>).</summary>
+    void SetColour(BattleFighterCombat c, int code) { }
+    /// <summary>The work's +0x5C = 0, +0x54 = −1 (<see cref="BattleCharaColour.Clear"/>).</summary>
+    void ClearColour(BattleFighterCombat c) { }
 }
 
 /// <summary>The states the attack/damage code requests (id, ov06 state function / exit).</summary>

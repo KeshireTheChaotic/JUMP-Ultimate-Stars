@@ -172,6 +172,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
             case BattleFighterState.Pit:                                         // FUN_0215C360
                 ResetGenerators();                                               // FUN_0206C650(**(chara +0x1A0)) first
                 EnterKo();
+                World?.HoldCamera(Player, true);                                 // +0x2E |= 1 if followed (after FUN_0215C050)
                 if (World?.BattleActive == true) Chara.Request(id, _pit!, _pitExit, 0x10);
                 else Chara.Request(id, _pitNoRules!, _pitExit, 0x10);
                 break;
@@ -248,6 +249,11 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     }
     public void Effect(BattleFighterCombat c, uint id) => SpawnEffect(id, true);                           // FUN_0215F6E4(chara, id, 1)
     public void Effect(BattleFighterCombat c, uint id, bool attached) => SpawnEffect(id, attached);        // FUN_0215F6E4(chara, id, flag)
+    public void RandomEffect(BattleFighterCombat c, uint id) => RandomEffect(id);                           // FUN_0215B348
+    public void SetColour(BattleFighterCombat c, int code) => _f.SetHsv(code);                             // FUN_0215B2B0
+    public void ClearColour(BattleFighterCombat c) => _f.ClearHsv();
+    /// <summary>The element SE bytes (<see cref="BattleHitReaction.ElementSe"/>).</summary>
+    public byte[]? ElementSe { get => _reaction.ElementSe; set => _reaction.ElementSe = value; }
 
     // ---- IBattleDeckHook: FUN_021574CC (deck +0x5E8 with the chara at +0x5EC) ----
     /// <summary>The deck callback FUN_021574CC. Its result starts at 1 (uVar10) and only codes 2, 8, 0xB and 0xC can

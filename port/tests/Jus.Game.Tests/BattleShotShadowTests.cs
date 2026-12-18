@@ -21,7 +21,7 @@ public sealed class BattleShotShadowTests
         public int StageKind(int x, int y) => 0;
         public void PlaySe(int arc, int n) { }
         public void Effect(int id, int x, int y) { }
-        public BattleEffect? Shadow(BattleObj shooter, int id) =>
+        public BattleEffect? EffectWidget(BattleObj? shooter, int id) =>
             _lookup.EffectSource(id) is { } s ? effects.SpawnFrom(s.Bank, s.Set, (uint)id, 0, 0) : null;
         public int? FloorY(int x, int y) => Floor;
         public IBattleRandom Random { get; } = new Fixed();
@@ -138,5 +138,47 @@ public sealed class BattleShotShadowTests
         s.Obj.Col.Flags78 |= 4;                                                     // a wall contact hides it
         shots.Update();
         Assert.False(shadow.Visible);
+    }
+
+    /// <summary>FUN_0216ACC8: the shot's node takes the shooter node's group &amp; 0x7FFFFFFF (vfunc 0x94), so a hit-stop
+    /// that pauses the shooter's group pauses the shot's motion too.</summary>
+    [Fact]
+    public void TheShotNodeTakesTheShootersGroup()
+    {
+        var (shots, _, _, shooter, data) = Make();
+        Assert.Equal(0x400u, shooter.Node!.TaskGroup);                              // the gimmick shooter (FUN_02163630)
+        shots.FireAt(shooter, data, data[13]! with { Type = 0, Flags = 0 }, false, 0x10000, 0x8000, 0, null, null, -1, 0, 0);
+        var s = Assert.Single(shots.Live);
+        Assert.Equal(0x400u, s.Obj!.Node!.TaskGroup);
+    }
+
+    /// <summary>FUN_0216AF04's fade (record flag 0x2000): once the update ends the shot, 0x220007 is re-parented to the
+    /// node and each frame sets the node's scale from 0x021729F8 (x) / 0x02172A20 (y); at step 8 x = 0, hidden, ended.</summary>
+    [Fact]
+    public void TheFadeSquashesTheNodeOverEightFrames()
+    {
+        var (shots, effects, _, shooter, data) = Make();
+        var rec = data[13]! with { Type = 0, Flags = 0x2000, Life = 0, Speed = 0, Next1D = 0 };
+        shots.FireAt(shooter, data, rec, false, 0x10000, 0x8000, 0, null, null, -1, 0, 0);
+        var s = Assert.Single(shots.Live);
+        var node = Assert.IsType<BattleShotNode>(s.Obj!.Node);
+        for (int i = 0; i < 0x40 && (s.Flags & 0x40) == 0; i++)                    // life 0 = 0x1E frames
+            shots.Update();
+        Assert.NotEqual(0, s.Flags & 0x40);                                         // the fade started
+        Assert.Null(node.Scale);
+        var fx = Assert.Single(effects.Active, e => e.Id == 0x220007);
+        var m = s.Obj.Col!.Move;
+        Assert.Equal((m.X >> 8, m.Y >> 8), fx.World);
+        int[] xs = [0xE66, 0x999, 0x733, 0x4CC, 0x266, 0x199, 0x147], ys = [0x1066, 0x10CC, 0x1133, 0x1199, 0x1200, 0x1266, 0x12CC];
+        for (int i = 0; i < 7; i++)
+        {
+            shots.Update();
+            Assert.Equal((xs[i], ys[i]), node.Scale);
+            Assert.True(node.Visible);
+        }
+        shots.Update();
+        Assert.Equal((0, 0x1333), node.Scale);
+        Assert.False(node.Visible);
+        Assert.DoesNotContain(s, shots.Live);
     }
 }

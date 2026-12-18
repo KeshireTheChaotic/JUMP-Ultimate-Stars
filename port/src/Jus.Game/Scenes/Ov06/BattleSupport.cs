@@ -114,11 +114,14 @@ public sealed class BattleSupportChara
 /// task's sleep (FUN_020282F4 / FUN_02028330) and the motion controller's marker calls.</summary>
 public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet motions) : IBattleObjNode
 {
+    /// <summary>CharaData +0x8E (help table 0x02092704 bit 0, FUN_02074CF4). The support object's +0x20 is its CharaData
+    /// (FUN_021690CC), so FUN_02083950 runs FUN_0207506C for it as for a character.</summary>
+    public bool FacingSwap { get; init; }
     private int _starts;
     public Ov06CharaSprite Sprite => sprite;
     public AlmtMotionSet Motions => motions;
     public bool FacingLeft => sprite.Flipped;
-    public void SetFacing(bool left) => sprite.Flipped = left;
+    public void SetFacing(bool left) => sprite.SetFacing(left, FacingSwap);
     public bool Visible { get => sprite.Visible; set => sprite.Visible = value; }
     /// <summary>The motion task sleeps (the motion does not advance).</summary>
     public bool Paused { get; set; }
@@ -352,6 +355,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         var node = new BattleSupportNode(new Ov06CharaSprite(sd.Bank, sd.Motions, sd.Motion), sd.Motions)
         {
             Generators = new BattleGenerators(sd.Motions, sd.Tree),
+            FacingSwap = sd.Flag8E,
         };
         var obj = host.Objects.Create(o => { o.SetNode(node); return sd; },
             p34 & 0xFFFFFFF0 | (p34 & 0xF) << 4, 0x800, p3C & 0xCFFFFFFF, 0, sd.ColWorks, _ => (px, py));

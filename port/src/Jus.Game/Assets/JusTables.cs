@@ -38,6 +38,18 @@ public sealed class JusTables
     public IReadOnlyDictionary<uint, byte[]> Ov05Ranges { get; init; } = new Dictionary<uint, byte[]>();
     /// <summary>ov05 0x0216F504: the 9 KomaList name pad strings (Shift-JIS bytes); null in older data.</summary>
     public byte[][]? Ov05PadStrings { get; init; }
+    /// <summary>ARM9 0x0209E740: FUN_02074374's ten digit strings (Shift-JIS bytes, exported under "ov05"); null in
+    /// older data.</summary>
+    public byte[][]? DigitStrings { get; init; }
+    /// <summary>Input (ov05): the key rows 0x02170A84 (3 pages × 10 rows of 10 glyphs, empty = null pointer), the
+    /// mark glyphs 0x021709EC / 0x021709F0 and their {from, to} pairs 0x02170AFC (mark 0) / 0x02170A34 (mark 1); null
+    /// in older data.</summary>
+    public byte[][]? InputKeyRows { get; init; }
+    public byte[][]? InputMarks { get; init; }
+    public byte[][]? InputMarkA { get; init; }
+    public byte[][]? InputMarkB { get; init; }
+    /// <summary>ov12 0x021D4324: the deck-password alphabet, 16 rows of 16 glyphs; null in older data.</summary>
+    public byte[][]? PasswordAlphabet { get; init; }
 
     /// <summary>Bytes [address, address + n) of an exported ov05 range, or null when not exported.</summary>
     public byte[]? ReadOv05(uint address, int n)
@@ -70,6 +82,9 @@ public sealed class JusTables
     public sealed record BattleCollisionTables(int[] BlockFromBelow, int[] FloorContact, int[] PassThrough,
         int[] SoloFloor, int[] WallFlag, int[] CornerMask, int[] CornerOrder, int[] DefaultBox);
 
+    private static byte[][]? Hexes(JsonElement root, string section, string name) =>
+        root.TryGetProperty(section, out var o) && o.TryGetProperty(name, out var a)
+            ? [.. a.EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))] : null;
     private static int[] Ints(JsonElement e, string name) => [.. e.GetProperty(name).EnumerateArray().Select(x => x.GetInt32())];
 
     public static JusTables Parse(byte[] json)
@@ -102,6 +117,15 @@ public sealed class JusTables
                 : new Dictionary<uint, byte[]>(),
             Ov05PadStrings = r.TryGetProperty("ov05", out var o5p)
                 ? [.. o5p.GetProperty("padStrings").EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))]
+                : null,
+            InputKeyRows = Hexes(r, "ov05", "inputKeyRows"),
+            InputMarks = Hexes(r, "ov05", "inputMarks"),
+            InputMarkA = Hexes(r, "ov05", "inputMarkA"),
+            InputMarkB = Hexes(r, "ov05", "inputMarkB"),
+            PasswordAlphabet = r.TryGetProperty("passwordAlphabet", out var pa)
+                ? [.. pa.EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))] : null,
+            DigitStrings = r.TryGetProperty("ov05", out var o5d) && o5d.TryGetProperty("digitStrings", out var ds)
+                ? [.. ds.EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))]
                 : null,
             BattleHitRanges = r.TryGetProperty("battleHit", out var bh)
                 ? bh.EnumerateObject().ToDictionary(x => Convert.ToUInt32(x.Name, 16), x => Convert.FromHexString(x.Value.GetString() ?? ""))

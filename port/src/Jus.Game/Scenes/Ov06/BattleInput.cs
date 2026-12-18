@@ -122,6 +122,12 @@ public sealed class BattleInputController
     public void Update(in InputState input) =>
         Update(input.Held, input.Held & ~input.Trigger, input.TouchTrigger, input.Touching, input.TouchX, input.TouchY);
 
+    /// <summary>History entry <paramref name="p"/> (+0xC + p·4: u16 bits, u16 frames). Before the first push the index
+    /// +0x4C is still 0x10 (FUN_021610D4), so FUN_021613C4 / FUN_02161440 first read entry 16 = the index word itself:
+    /// bits 0x10, frames 0.</summary>
+    private ushort HistBits(int p) => p == 0x10 ? (ushort)_index : _histBits[p];
+    private ushort HistFrames(int p) => p == 0x10 ? (ushort)(_index >> 16) : _histFrames[p];
+
     /// <summary>FUN_021613C4(ctrl, mask, frames): how many runs with any of <paramref name="mask"/> fall in
     /// the last <paramref name="frames"/> frames (0 when the current run is already longer). The current
     /// run counts first; older runs are added while the summed length stays ≤ frames.</summary>
@@ -133,9 +139,9 @@ public sealed class BattleInputController
         int idx = _index, p = _index;
         for (int n = 0x10; n != 0; n--)
         {
-            total += _histFrames[p];
+            total += HistFrames(p);
             if (total > frames) break;
-            ushort bits = _histBits[p];
+            ushort bits = HistBits(p);
             p--;
             if ((bits & mask) != 0) count++;
             if (--idx < 0) { idx = 0xF; p = 0xF; }
@@ -154,8 +160,8 @@ public sealed class BattleInputController
         int idx = _index, p = _index;
         for (int n = 0x10; n != 0; n--)
         {
-            if ((_histBits[p] & mask) == 0) break;
-            int len = _histFrames[p];
+            if ((HistBits(p) & mask) == 0) break;
+            int len = HistFrames(p);
             if (--idx < 0) { p = 0xF; idx = 0xF; }
             total += len;
             p--;                                                              // (16 iterations never take p below 0 after the wrap)

@@ -94,4 +94,14 @@ public interface IBattleStatusWorld
     void DisplayBrightness(int mask, int level);
     /// <summary>FUN_0214DA28(top display, first, second) (the alpha blend).</summary>
     void DisplayAlpha(int first, int second);
+    /// <summary>Battle work +0x158: the player count.</summary>
+    int PlayerCount => 0;
+    /// <summary>Player <paramref name="player"/>'s chara +0xB4 (battle work +0xDC + 4·player; see
+    /// <see cref="BattleFighterLink.Value0B4"/>).</summary>
+    uint Chara0B4(int player) => 0;
+    /// <summary>The chara +0xB0 widget of FUN_021586D0: an 'SP01' widget (FUN_02159A30 → FUN_020329D4) under the top
+    /// display's root (display 0x0203B404 +0x88 +4, no re-parent), node position (0x80000, 0x60000) = screen (128, 96)
+    /// with FUN_0214F1CC(+0x50, 1), DrawPrio 0x80000 (FUN_021512BC), group 0x800, hidden and paused; bound here to motion
+    /// <paramref name="id"/> from the mounted motion sets (FUN_02023894). Null when no known set has the id.</summary>
+    BattleEffect? StatusPicture(uint id) => null;
 }

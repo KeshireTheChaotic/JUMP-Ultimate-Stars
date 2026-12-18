@@ -73,25 +73,25 @@ public sealed partial class BattleShot
 /// (FUN_0216C028), 12 segments.</item>
 /// <item>14 (0x0216B768, 0x0216BC24): a head running on the floor with gravity and the edge stop; segments trail it.</item>
 /// <item>23 (0x0216B9B0, 0x0216C328): as 1, alternating the motions record +0x10 / +0x18 (ov06 0x021716BC).</item>
+/// <item>25 (0x0216B9D8, 0x0216C430; translated 2026-12-16, <see cref="StepTrailStill"/>): a trail that stays where it
+/// was laid; the only record is bc_b_02 13, fired by motion 0x7422B. Its update walks 32 entries from r4, which is the
+/// new entry on a frame that adds one, slot + 0x100 when all 32 are in use, or FUN_0216AF04's r4 = 0x199 (0x0216AF2C)
+/// when no segment is due. The walk from a new entry runs past the slot into the next pool slot, whose entries (another
+/// shot's, or zeros) are stepped as the original does; reading at 0x199 is a data abort (no MPU region covers it, crt0
+/// 0x02000A6C), so the port stops the game there (<see cref="IBattleShotHost.Abort"/>). The halfword countdown +0x58 is
+/// not refilled once all 32 entries are in use, so it wraps positive about 37 frames after firing and reaches that path;
+/// motion 0x7422B ends the shot 16 frames after firing it (note commands 2 at frame 53, 3 at frame 69). Only a walk past
+/// the last pool slot (into the type-5 path buffers +0x27C4) is not modelled; it needs all 9 slots in use.</item>
 /// </list>
-/// Not translated: type 25 (create 0x0216B9D8, update 0x0216C430). Its update walks the 32 entries from r4 without
-/// setting it first: after a new segment r4 is that entry (so the walk runs past the slot's end into the following pool
-/// memory), otherwise it is FUN_0216AF04's r4 = 0x199 and the "entries" are ITCM bytes at 0x199 (22 of the 32 flag bytes
-/// there have bit 0 set, so FUN_0216C958 dereferences instruction words as objects). That cannot be reproduced, so the
-/// record makes no shot. Re-checked 2026-11-30: the update is reached only through the table 0x0217278C (entry 25 at
-/// 0x021727F0; the table's only reference is the literal 0x0216B218, read at 0x0216B100 and called at 0x0216B10C in
-/// FUN_0216AF04), where r4 = [0x0216B200] − 0x800 = 0x999 − 0x800 = 0x199 (set at 0x0216AF2C, never written again in
-/// the function; the callees preserve it). Inside 0x0216C430 r4 is written only at 0x0216C4B8 (= the slot, +0x30) and
-/// stepped by 8 in the search loop, and the call 0x0216CE38 preserves it. So at 0x0216C520 r4 is 0x199 on the frames with
-/// no new segment (the +0x58 / +0x5A countdown not below 0), the new entry on a frame that adds one, or slot + 0x100
-/// when all 32 entries are in use: not one value, and two of the three walk memory that is not shot data. The node rotations (FUN_02023738 by the angle / the path) are drawn (BattleShotRotation.cs). Display-only parts not drawn: the fade's
-/// node scale (FUN_02023700 with the .bss table 0x02172A48) and the effect flags (node vfunc 0x94).
+/// The node rotations (FUN_02023738 by the angle / the path) are drawn (BattleShotRotation.cs), the fade's node
+/// scale (FUN_02023700 with the .bss table 0x02172A48) too, and the entries take the shooter's node group (vfunc 0x94, see
+/// BattleShotManager.CopyGroup), all since 2026-12-16.
 /// </summary>
 public sealed partial class BattleShotManager
 {
     private int _historySlots = 4;                                                   // pool +0x27C4: 4 × 0x604
 
-    private static bool SegmentType(int t) => t is 1 or 2 or 3 or 4 or 5 or 14 or 23;
+    private static bool SegmentType(int t) => t is 1 or 2 or 3 or 4 or 5 or 14 or 23 or 25;
 
     /// <summary>FUN_0216A8F0 (what the CPU reads from a note-track slot, IBattleAiWorld.Shot): FUN_0216A910's object,
     /// else the first entry of the shot's pool slot (FUN_0216B4E8: **(shot +0x30)).</summary>
@@ -122,6 +122,17 @@ public sealed partial class BattleShotManager
                 shot.Flags |= 2;
                 shot.SegToggle = 0;
                 break;
+            case 25:                                                                    // 0x0216B9D8
+                if (!SegmentBase(shot, shooter, ref a))
+                {
+                    // the create ignores FUN_0216B514's result and reads shot +0x30 (0) + 6
+                    _host.Abort("shot type 25 with the segment pool full: 0x0216B9D8 reads entry flags at address 6 (data abort)");
+                    return true;
+                }
+                shot.Flags |= 2;
+                foreach (var e in shot.Segments!) if (e.Live) e.Flags |= 4;
+                shot.SegTaskAsleep = true;                                              // FUN_020282F4(task)
+                break;
             default: return false;
         }
         result = shot;                                                                  // the creators return the shot
@@ -135,6 +146,7 @@ public sealed partial class BattleShotManager
         5 => StepSnake(s),
         14 => StepCrawler(s),
         23 => StepAlternating(s),
+        25 => StepTrailStill(s),
         _ => false,
     };
 
@@ -149,13 +161,12 @@ public sealed partial class BattleShotManager
     /// </summary>
     private bool SegmentBase(BattleShot shot, BattleObj shooter, ref BattleShotArgs a)
     {
-        if (_segmentSlots == 0)
+        if (!TakePoolSlot(shot))
         {
             if (_logged.Add(-1001)) _host.Log("Battle: segment shot with the pool full (the original then reads a slot at 0); no shot");
             shot.Flags |= 8;
             return false;
         }
-        _segmentSlots--;
         shot.SegShooter = shooter;
         shot.SegCreator = shooter;
         shot.SegCount = 0;
@@ -213,7 +224,7 @@ public sealed partial class BattleShotManager
         e.Obj = obj;
         if (obj is null) { s.Flags |= 8; return; }
         e.Age = 0;
-        if (s.SegShooter is { } sh) Bind(obj, sh, s.Parent);
+        if (s.SegShooter is { } sh) { Bind(obj, sh, s.Parent); CopyGroup(obj, sh); }    // FUN_0216E820, vfunc 0x94
         var m = obj.Move!;
         int px = m.X, py = m.Y;
         m.PrevX = m.X; m.PrevY = m.Y;
@@ -283,17 +294,26 @@ public sealed partial class BattleShotManager
     }
 
     /// <summary>FUN_0216CD9C(shot, ctx): with the end requested (+0x26 bit 0): past fade step 4 the shot ends (false);
-    /// otherwise the step +1 and every live entry stops (the node scale from the .bss table 0x02172A48 is display only).
-    /// True otherwise.</summary>
+    /// otherwise the step +1 and every live entry's node gets scale y = 0x02172A48[step] (FUN_02023700; x stays) and its
+    /// move velocity +0x24 / +0x26 = 0. True otherwise. The table is .bss filled by the static initialiser FUN_02171A04
+    /// with FUN_02153EB0(float) = trunc(f · 4096.0f) (FUN_0200C9E4 multiply, FUN_0200C8E0 truncating convert) of 1.0,
+    /// 0.8, 0.6, 0.4, 0.2, 0.</summary>
     private static bool SegFadeStep(BattleShot s)
     {
         if ((s.Flags & 1) == 0) return true;
         if (s.SegFade > 4) return false;
         s.SegFade++;
         foreach (var e in s.Segments!)
-            if (e.Live && e.Obj?.Move is { } m) { m.Vx = 0; m.Vy = 0; }
+        {
+            if (!e.Live) continue;
+            (e.Obj?.Node as BattleShotNode)?.SetScaleY(SegFadeScale[s.SegFade]);
+            if (e.Obj?.Move is { } m) { m.Vx = 0; m.Vy = 0; }
+        }
         return true;
     }
+
+    /// <summary>0x02172A48 as FUN_02171A04 fills it.</summary>
+    private static readonly int[] SegFadeScale = [0x1000, 0xCCC, 0x999, 0x666, 0x333, 0];
 
     /// <summary>FUN_0216CD10(shot, ctx): with a shooter, delta = its position − ctx +0x14 and ctx +0x14 = its position;
     /// then FUN_0216C958 on every live entry. Without a shooter the delta is an uninitialised stack pair in the original;
@@ -412,6 +432,75 @@ public sealed partial class BattleShotManager
         }
         SegMove(s);
         return true;
+    }
+
+    /// <summary>
+    /// 0x0216C430 (type 25): +0x4D +1; FUN_0216CE38; the end requested → FUN_0216CD9C. Else the spawn test of
+    /// <see cref="SegAdvance"/>. A new segment goes in the first free entry (FUN_0216C5F0 with record +0x10, then entry
+    /// flags |= 4), and r4 = that entry, or slot + 0x100 when all 32 are in use. Then 32 entries are walked from r4
+    /// (0x0216C510…0x0216C54C), each live one through FUN_0216C958(shot, entry, ctx, (0, 0)); there is no FUN_0216CD10,
+    /// so the older entries are not stepped. With no new segment due, r4 is still FUN_0216AF04's r4 = 0x999 − 0x800 =
+    /// 0x199 (0x0216AF2C), and the first read <c>ldrb r0,[r4,#6]</c> is outside every MPU region crt0 0x02000A6C sets up
+    /// (I/O 0x04000000, main 0x02000000, 0x027E0000, cartridge, DTCM, ITCM 0x01000000–0x01FFFFFF, BIOS, 0x027FF000):
+    /// a data abort.
+    /// </summary>
+    private bool StepTrailStill(BattleShot s)
+    {
+        s.SegFrames++;
+        SegForget(s);
+        if ((s.Flags & 1) != 0) return SegFadeStep(s);
+        if (!SegAdvance(s))
+        {
+            _host.Abort("shot type 25 without a new segment: 0x0216C430 reads entry flags at 0x199 + 6 (data abort)");
+            return true;
+        }
+        int start = FreeEntry(s);
+        if (start >= 0)
+        {
+            SegmentMake(s, start, s.Rec.Value10);
+            s.Segments![start].Flags |= 4;
+        }
+        else start = 0x20;
+        for (int j = start; j < start + 0x20; j++) WalkPoolEntry(s, j);
+        return true;
+    }
+
+    /// <summary>
+    /// Entry <paramref name="j"/> of the type-25 walk, counted in 8-byte steps from the start of the shot's pool slot:
+    /// 0..31 its own entries; 32 the slot's last 8 bytes (+0x100 holds the in-use flags, +0x101…+0x107 are never written
+    /// and the slot is zero-filled on release, so its flag byte +0x106 is 0); from 33 on the next slot's entries (slots are
+    /// 0x108 bytes), live when another segment-family or type-24 shot owns that slot, and stepped by FUN_0216C958 with
+    /// this shot's context. Past the last slot the walk reads pool +0x27C4 (the type-5 path buffers); that is not
+    /// modelled.
+    /// </summary>
+    private void WalkPoolEntry(BattleShot s, int j)
+    {
+        if (j < 0x20)
+        {
+            var e = s.Segments![j];
+            if (e.Live) SegEntryStep(s, e, 0, 0);
+            return;
+        }
+        if (j == 0x20) return;
+        int next = s.PoolSlot + 1, k = j - 0x21;
+        if (next >= _poolSlots.Length)
+        {
+            if (_logged.Add(-1025)) _host.Log("Battle: shot type 25 in the last pool slot walks past the pool (+0x27C4, the type-5 path buffers); not modelled");
+            return;
+        }
+        if (_poolSlots[next] is not { } o) return;                                       // zero-filled
+        if (o.Segments is { } segs)
+        {
+            if (segs[k].Live) SegEntryStep(s, segs[k], 0, 0);
+        }
+        else if (o.SprayObjs is { } objs && objs[k] is { } obj)
+        {
+            // FUN_02170B84 sets only bit 0 of a type-24 entry; its age is the same s16 at +4
+            var e = new BattleShotSegment { Obj = obj, Age = o.SprayAge![k], Flags = 1 };
+            SegEntryStep(s, e, 0, 0);
+            o.SprayAge[k] = e.Age;
+            if (!e.Live) objs[k] = null;
+        }
     }
 
     /// <summary>The record's u32 at <paramref name="offset"/> (+0x10 / +0x14 / +0x18 are the motion words).</summary>
@@ -698,6 +787,6 @@ public sealed partial class BattleShotManager
             if (e.Live) SegRemove(e);
         s.Segments = null;
         s.SegTaskAsleep = true;
-        _segmentSlots++;
+        FreePoolSlot(s);
     }
 }

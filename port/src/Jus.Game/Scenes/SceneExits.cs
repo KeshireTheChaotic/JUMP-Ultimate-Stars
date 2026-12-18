@@ -234,7 +234,7 @@ public sealed class SceneExits(SceneDirector d)
                 if (code == 0) Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                 break;
             case 6:
-                if (X.Fun02087724() != 2 && code == 0)
+                if (CommState.Fun02087724(Battle) != 2 && code == 0)
                 {
                     Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                     if (X.IsWirelessActive())
@@ -252,7 +252,7 @@ public sealed class SceneExits(SceneDirector d)
         switch (D.BattleKind)
         {
             case 0: case 2: case 3: case 4: break;
-            case 6: if (X.Fun02087724() == 2) return; break;
+            case 6: if (CommState.Fun02087724(Battle) == 2) return; break;
             default: return;                                       // 1, 5 and others
         }
         X.BattleBookkeeping(0x02071324, Battle.I32(0xC));

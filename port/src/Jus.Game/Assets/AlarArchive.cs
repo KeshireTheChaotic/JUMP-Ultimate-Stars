@@ -81,11 +81,14 @@ public sealed class ResourceManager(IAssetSource files)
 {
     private readonly List<AlarArchive> _mounted = [];
 
-    /// <summary>Mount an archive from the asset source or an already mounted archive (nested .aar).</summary>
+    /// <summary>Mount an archive from the asset source or an already mounted archive (nested .aar). The engine's list
+    /// (0x020A1DE0, head +0x20 = DAT_020A1E00) gets each new archive object at its head: the wrapper ctor 0x0201051C calls
+    /// FUN_020324DC, which inserts after +0x28 only when it is set, and +0x28 is only ever cleared (FUN_02032598 /
+    /// FUN_020325D0). Both lookups walk from the head, so the newest mount is searched first.</summary>
     public AlarArchive Mount(string path)
     {
         var a = new AlarArchive(Dscp.Unpack(ReadRaw(path)));
-        _mounted.Add(a);
+        _mounted.Insert(0, a);
         return a;
     }
 
@@ -104,8 +107,8 @@ public sealed class ResourceManager(IAssetSource files)
     /// FUN_02010644(cursor, kind &lt;&lt; 24 | id): the mounted archives' resources serving the id, in search order. A
     /// version-2 archive (vfunc 0x38 = 1, jus_Class_02095EA0::vfunc_14 0x0204C1A0) is searched only when FirstId ≤ id ≤
     /// LastId, and an entry serves it when entry word ≤ request &lt; entry word + Range; other archives need the exact
-    /// word. The engine walks its archive list from DAT_020A1E00 (+0x14 next) and resumes after a hit; the port walks
-    /// its mount order (the list's insertion order is not traced; it only matters when two archives serve one id).
+    /// word. The engine walks its archive list from DAT_020A1E00 (+0x14 next, newest mount first, see
+    /// <see cref="Mount"/>) and resumes after a hit.
     /// </summary>
     public IEnumerable<(AlarArchive Archive, AlarEntry Entry)> FindRanged(int id, byte kind)
     {

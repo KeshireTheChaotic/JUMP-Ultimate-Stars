@@ -57,7 +57,7 @@ public sealed partial class BattleScene
         for (int i = 0; i < n; i++)
         {
             if (_fighters[i] is not { Col: { } col } f) continue;
-            var o = _objMan.Register(new FighterNode(f), col, f.ColObj, f.ColProps, f.Records, () => f.Col3C, v => f.Col3C = v,
+            var o = _objMan.Register(new FighterNode(f, 1u << i), col, f.ColObj, f.ColProps, f.Records, () => f.Col3C, v => f.Col3C = v,
                 f.Chara, l => f.SetFacing(l));
             o.Works = f.ColWorks;
             col.Flags40 |= 8;                                                         // Battle_CharaCreate: collision +0x40 |= 8
@@ -322,8 +322,13 @@ public sealed partial class BattleScene
     }
 
     /// <summary>A character as an object node (its sprite is drawn and stepped by the scene itself).</summary>
-    private sealed class FighterNode(Fighter f) : IBattleObjNode
+    /// <summary>The fighter's object node (CharaData +8 through chara +0x1A0, FUN_021570EC → FUN_020839C0). Its group is
+    /// 1 &lt;&lt; player: FUN_0215F578 sets it on the CharaData +0xC tree, whose vfunc 0x94 (FUN_020249D0, the node-tree
+    /// classes such as jus_TagNDGR_0209c0b4) applies it to every child, the SP01 node +8 included. The shots copy it
+    /// (BattleShotManager.CopyGroup).</summary>
+    private sealed class FighterNode(Fighter f, uint group) : IBattleObjNode
     {
+        public uint? TaskGroup => group;
         public bool FacingLeft => f.FacingLeft;
         public void SetFacing(bool left) => f.SetFacing(left);
         public bool Visible { get => f.Sprite.Visible; set => f.Sprite.Visible = value; }
@@ -339,7 +344,8 @@ public sealed partial class BattleScene
         public int StageKind(int x, int y) => s._stage?.KindAt(x, y) ?? 0;
         public void PlaySe(int arc, int n) => s._game.Platform.Sound.PlayEffect(arc, n);
         public void Effect(int id, int x, int y) => s.ShotEffect(null, id, x, y);
-        public BattleEffect? Shadow(BattleObj shooter, int id) => s.ShotEffect(shooter, id, 0, 0);
+        public BattleEffect? EffectWidget(BattleObj? shooter, int id) => s.ShotEffect(shooter, id, 0, 0);
+        public bool TaskRuns(uint group) => s._hitStop.Runs(group);
         public IBattleRandom Random => _rng;
         public void Log(string message) => s._game.Platform.Log(message);
         public void Abort(string reason) => s._game.Halt(reason);

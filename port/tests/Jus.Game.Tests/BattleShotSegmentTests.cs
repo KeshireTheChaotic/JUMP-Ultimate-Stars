@@ -327,12 +327,20 @@ public sealed class BattleShotSegmentTests
     }
 
     [Fact]
-    public void TypeTwentyFiveStaysUntranslated()
+    public void TypeTwentyFiveAsMotion7422BFiresAndEndsIt()
     {
-        var (s, k, _) = Load("deck/jadv/009.bin", 25);                                 // bc_b_02
-        int n = s.Shots!.Live.Count;
-        Assert.Null(s.Shots.Fire(s.FighterObject(0)!, s.ShotDataFor(0)!, k, 0, 0, null, -1, 0, 0, null, 0));
-        Assert.Equal(n, s.Shots.Live.Count);
+        // bc_b_02 motion 0x7422B: note command 2 arg 13 at frame 53, command 3 (FUN_0215857C, the end request) at frame 69
+        var (s, k, _) = Load("deck/jadv/009.bin", 25);
+        var me = s.FighterObject(0)!;
+        s.Shots!.Fire(me, s.ShotDataFor(0)!, k, 0, -0x2000, null, -1, 0, 0, null, 0);
+        var shot = s.Shots.Live[^1];
+        Assert.Equal(25, shot.Type);
+        for (int f = 0; f < 16; f++) Step(s);
+        Assert.Equal(2 + 16, shot.Segments!.Count(e => e.Live));                      // entries 0 / 1 (record +0x14), then one a frame
+        BattleShotManager.RequestEnd(shot);
+        for (int f = 0; f < 60 && s.Shots.Live.Contains(shot); f++) Step(s);
+        Assert.False(_game.Halted);
+        Assert.DoesNotContain(shot, s.Shots.Live);                                     // faded out (FUN_0216CD9C)
     }
 }
 

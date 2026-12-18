@@ -265,27 +265,36 @@ public sealed class BattleAiActions : IBattleAiMoveHooks
     /// largest score &gt; 0 picks candidate 0 / 1 / 2 (sp+8 = it); the chosen candidate's cell (+0xC2 / +0xC3) is touched
     /// for 4 frames, +0xA8 = 4, +0xA9 = 0; none → action 1.
     ///
-    /// UNDETERMINED in the original: the three score slots sp+0xC / +0xE / +0x10 are never initialised (only sp+0x12 is),
-    /// the chosen index r8 starts with the caller chain's r8 (0x02180BC8, the per-player task 0x02173C54 and the task
-    /// runner 0x02012A14 all preserve it; the runner is a virtual method, vtable 0x0209498C), and r6 / r7 are read
-    /// before any record set them when no record has 0x1000 / 0x2000. Those values depend on what ran earlier in the
-    /// engine frame. The port therefore takes the pick only when it cannot depend on them — all three candidates equal,
-    /// or (for candidate 2) r6 / r7 already set — and otherwise ends the state as with no candidate (logged once).
+    /// The original never initialises the score slots sp+0xC / +0xE / +0x10 (only sp+0x12), nor r6 / r7 before the
+    /// first 0x1000 / 0x2000 record, nor the chosen index r8. Logged in melonDS (2026-12-16, GDB stub, breakpoint
+    /// 0x02180F18 before the adds; JUS.nds and the out.nds savestate, 14 hits in 2 battles: 13 in one JUS.nds battle, 1 in the slot-1 savestate battle) these hold the caller
+    /// chain's saved registers, every time: sp+0xC / +0xE = low / high half of the per-player task 0x02173C54's r4
+    /// (the object [[[work +0x20] +0x1A8] +0x10] +0x5C; 0x0220C3E8 and 0x0220C288 in the logged battles),
+    /// sp+0x10 = low half of its r5 = the AI work (sl; 0x02181B08 + 0x10C·p, BattleAI_Create 0x02172A60), r6 on
+    /// entry = the task's r6 ([work +0x20] +0x1A8, never 0), r7 = 0 and r8 = 0 (from the frame loop). The port
+    /// emulates exactly that stack: with these values score 2 (≈ 0x1B08..0x1E2C + table) always wins over score 1
+    /// (0x0220 + at most 0x60) and score 0 (a negative halfword + at most 0x80).
     /// </summary>
     private void Sub7Switch(BattleAiPlayer o)
     {
         var deck = o.Deck!;
         if ((deck.Flags28 & 0x1000) == 0 && (deck.Flags28 & 0x2000) == 0) { o.Action = 1; Clear7(o); return; }
         BattleAiKoma? c0 = null, c1 = null, c2 = null;
-        int best0 = 0, best1 = 0, r6 = 0, r7 = 0;
-        bool sumsSet = false, determined = true;
+        int best0 = 0, best1 = 0;
+        bool r6r7Zero = false;                                                          // entry r6 = task r6 ≠ 0
         foreach (var r in deck.Support)
         {
             if ((r.Flags68 & 0x1000) != 0 || (r.Flags68 & 0x2000) != 0)
             {
                 int idx = (sbyte)(r.Node.CellSize - 1);
                 int rec = idx < 0 || r.File is null ? -1 : r.File.RecordOffset(idx);
-                if (rec < 0) { determined = false; break; }                          // (the original reads a record at 0)
+                if (rec < 0)
+                {
+                    // 0x02180E20 / 0x02180E34 leave r0 = 0, then ldrb r1,[r0,#0xc] reads 0xC: no MPU region covers it
+                    // (crt0 0x02000A6C), so the original takes a data abort and stops.
+                    _w.Abort($"CPU state 7 sub-state 3 (0x02180D9C): attack record of cell size {r.Node.CellSize} missing, read at 0xC");
+                    return;
+                }
                 int s6 = 0, s7 = 0;
                 for (int e = 0; e < r.File!.EntryCount(rec); e++)
                 {
@@ -294,7 +303,8 @@ public sealed class BattleAiActions : IBattleAiMoveHooks
                     if (a < 0) s6 += a;
                     if (b < 0) s7 += b;
                 }
-                r6 = -s6; r7 = -s7; sumsSet = true;
+                int r6 = -s6, r7 = -s7;
+                r6r7Zero = r6 == 0 && r7 == 0;
                 if (r6 > best0) { c0 = r; best0 = r6; }
                 if (r7 > best1) { c1 = r; best1 = r7; }
             }
@@ -302,20 +312,39 @@ public sealed class BattleAiActions : IBattleAiMoveHooks
             if ((size == 1 && (r.Flags68 & 0x40000) != 0) || (size == 2 && (r.Flags68 & 0x80000) != 0))
             {
                 if (c2 is null) c2 = r;
-                else if (!sumsSet) { determined = false; break; }                    // r6 / r7 not yet written
-                else if (r7 != 0 || r6 != 0) c2 = r;
+                else if (!r6r7Zero) c2 = r;
             }
         }
-        BattleAiKoma? pick = null;
-        if (determined && c0 == c1 && c1 == c2) pick = c0;                              // independent of the scores
-        else determined = false;
-        if (!determined)
-            Untranslated("state 7 sub-state 3 (0x02180D9C): the candidates differ and the choice reads uninitialised stack / r8");
+        int r8 = Sub7Index(StackTaskR4, o.Index, deck.Current is { } cur ? cur.HpRatio : 0, deck.Deck5CD, deck.Deck5CC,
+            _t.StatusScore(_w.StatusB(o.Index)));                                       // 0x0218161C[chara +0xA0]
+        BattleAiKoma? pick = r8 switch { 1 => c1, 2 => c2, _ => c0 };
         if (pick is null) { o.Action = 1; Clear7(o); return; }                        // FUN_02180BE4
         o.Pointer.Touch(pick.CellX, pick.CellY, 4);                                     // +0x18: +0xC/+0xE, +0x10 = 1, +0x11 = 4
         o.FA8 = 4;
         o.FA9 = 0;
     }
+
+    /// <summary>0x02180F0C..0x02180FA4 on the emulated stack: sp+0xC / +0xE = low / high half of the task's r4,
+    /// sp+0x10 = low half of player p's AI work; the adds with their strh / ldrsh; r1 = 0; r8 = the frame loop's 0.
+    /// Returns the chosen index (0 → sp+8, 1 → sp+4, 2 → r5).</summary>
+    public static int Sub7Index(uint taskR4, int player, int hpRatio, byte deck36, byte deck37, short statusScore)
+    {
+        uint work = AiWorkBase + AiWorkStride * (uint)player;
+        Span<short> score = stackalloc short[3];
+        score[0] = (short)((short)taskR4 + ((hpRatio << 7) >> 8));                      // [deck +0] +0xBC
+        score[1] = (short)((short)(taskR4 >> 16) + (((Math.Min((int)deck37, 0x10) - deck36) * 0x60) >> 4));
+        score[2] = (short)((short)work + statusScore);
+        int r8 = 0, r1 = 0;
+        for (int i = 0; i < 3; i++)
+            if (r1 < score[i]) { r8 = i; r1 = score[i]; }
+        return r8;
+    }
+
+    /// <summary>The per-player task's r4 as logged in melonDS at 0x02180F18 (see Sub7Switch). The port has no heap
+    /// addresses; every logged value (0x0220C3E8, 0x0220C288, 0x0220C248) gives the same pick for every input (BattleAiSub7Tests).</summary>
+    public const uint StackTaskR4 = 0x0220C3E8;
+    /// <summary>The per-player AI works: 0x02181B08 + 0x10C·p in overlay 11's .bss (BattleAI_Create 0x02172A60).</summary>
+    private const uint AiWorkBase = 0x02181B08, AiWorkStride = 0x10C;
 
     // ---------------------------------------------------------------- state 8 = 0x0217DF88
 

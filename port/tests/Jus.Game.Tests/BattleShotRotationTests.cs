@@ -94,4 +94,40 @@ public sealed class BattleShotRotationTests
         Assert.InRange(w2, h - 2, h + 2);                                               // the inset trims at most a texel
         Assert.InRange(h2, w - 2, w + 2);
     }
+
+    private static (int W, int H) BoxOf(uint[] px)
+    {
+        int x0 = 256, x1 = -1, y0 = 192, y1 = -1;
+        for (int i = 0; i < px.Length; i++)
+        {
+            if (px[i] == 0) continue;
+            int x = i % 256, y = i / 256;
+            x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y);
+        }
+        return (x1 - x0 + 1, y1 - y0 + 1);
+    }
+
+    /// <summary>The unrotated scaled path (MTX_SCALE, ITCM 0x01FF82F0) at scale 1.0 draws the plain cell.</summary>
+    [Fact]
+    public void ScaleOneDrawsAsTheUnscaledCell()
+    {
+        var node = Node();
+        var plain = Draw(node.Sprite);
+        node.SetScale(0x1000, 0x1000);
+        Assert.Equal(plain, Draw(node.Sprite));
+    }
+
+    /// <summary>The shot fade's squash (FUN_0216AF04): half the x scale halves the width; y 1.25 stretches the height.</summary>
+    [Fact]
+    public void TheScaleSquashesTheCellAroundItsOrigin()
+    {
+        var node = Node();
+        var (w, h) = BoxOf(Draw(node.Sprite));
+        node.SetScale(0x800, 0x1400);
+        var (w2, h2) = BoxOf(Draw(node.Sprite));
+        Assert.InRange(w2, w / 2 - 1, w / 2 + 1);
+        Assert.InRange(h2, h * 5 / 4 - 1, h * 5 / 4 + 1);
+        node.SetScale(0, 0x1000);
+        Assert.DoesNotContain(Draw(node.Sprite), p => p != 0);                        // x 0: nothing
+    }
 }

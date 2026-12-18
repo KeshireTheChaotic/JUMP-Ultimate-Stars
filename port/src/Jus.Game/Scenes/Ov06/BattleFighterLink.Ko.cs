@@ -19,6 +19,9 @@ public interface IBattleKoWorld
     void Respawn(int player);
     /// <summary>FUN_02161888(chara +0x1B8): the pursuer snaps to the character at its next step.</summary>
     void SnapPursuer(int player) { }
+    /// <summary>DAT_02172968 +0x2E bit 0 (camera hold), set / cleared by the pit and down states only when
+    /// <paramref name="player"/> is the followed one (chara +0x1E0 == camera +0x30); read only by FUN_02152078.</summary>
+    void HoldCamera(int player, bool on) { }
     /// <summary>FUN_02152028: the camera follows the next player.</summary>
     void CameraNext();
     /// <summary>Chara +0x1EB: the player is driven by this console's pad.</summary>
@@ -54,8 +57,9 @@ public interface IBattleKoWorld
 /// </list>
 /// The counter +0x1E8 and the flag +0x1E7 are kept here (the movement states use their own copy of +0x1E8; the
 /// KO states always set it on entry). Effects (BattleFighterLink.Effects.cs): 0x21000F (FUN_02159B8C), 0x210010 (pit), 0x230017 + SE 0x7A/0x55 for
-/// the ability bits. The KO pop-ups FUN_0215F744 go through <see cref="IBattleKoWorld.KoPopup"/> (BattleKoPopup.cs). Not translated: the drop effects FUN_0215D258, the camera-player bit DAT_02172968 +0x2E, FUN_02161888 (respawn marker),
-/// FUN_02087724 (communication). FUN_0206C650 (the GN effects reset) is called through <see cref="IBattleKoWorld.ResetGenerators"/>.
+/// the ability bits. The KO pop-ups FUN_0215F744 go through <see cref="IBattleKoWorld.KoPopup"/> (BattleKoPopup.cs). The drops FUN_0215D258 (<see cref="IBattleKoWorld.WaitDrops"/>), the
+/// camera hold bit DAT_02172968 +0x2E (<see cref="IBattleKoWorld.HoldCamera"/>) and FUN_02161888
+/// (<see cref="IBattleKoWorld.SnapPursuer"/>) are wired. FUN_02087724 (0x0215CD84's early return on 2) is 0 outside a communication session (<see cref="CommState"/>). FUN_0206C650 (the GN effects reset) is called through <see cref="IBattleKoWorld.ResetGenerators"/>.
 /// </summary>
 public sealed partial class BattleFighterLink
 {
@@ -78,7 +82,7 @@ public sealed partial class BattleFighterLink
         _switchInExit = _ => { _f.Col3C &= ~NoBody; Combat.Invincible = 0x28; };   // 0x0215CCB0
         _pit = _ => Pit();
         _pitNoRules = _ => PitNoRules();
-        _pitExit = _ => { };                                                    // 0x0215C664: camera bit only
+        _pitExit = _ => World?.HoldCamera(Player, false);                      // 0x0215C664: camera bit only
         _out = _ => Out();
     }
 
@@ -192,10 +196,11 @@ public sealed partial class BattleFighterLink
                 return false;
             case 0x55:
                 if (!InPit) return true;
+                World?.HoldCamera(Player, true);                                  // 0x0215C824: +0x2E |= 1 if followed
                 _ko1E8 = 0x5B;
                 return false;
             case 0x5A:
-                if (InPit) { _ko1E8 = 0x5B; return false; }
+                if (InPit) { World?.HoldCamera(Player, true); _ko1E8 = 0x5B; return false; }
                 if (!Grounded) return false;
                 _ko1E8 = 0x2D;
                 return false;
@@ -205,6 +210,7 @@ public sealed partial class BattleFighterLink
             case 0x7C:
                 World?.Respawn(Player);                                           // FUN_02157024 (+ FUN_02161888)
                 World?.SnapPursuer(Player);                                       // FUN_02161888
+                World?.HoldCamera(Player, false);                                 // +0x2E &= ~1 if followed
                 _ko1E8 = 0x2D;
                 return false;
         }
@@ -275,6 +281,7 @@ public sealed partial class BattleFighterLink
         {
             World?.Respawn(Player);
             World?.SnapPursuer(Player);                                           // FUN_02161888 (0x0215C488)
+            World?.HoldCamera(Player, false);                                     // +0x2E &= ~1 if followed
             Chara.SetMotion(0xF);
             _f.Col3C |= NoBody;
             Chara.Request(0x18, _koWait!, null, 0x10);
@@ -288,6 +295,7 @@ public sealed partial class BattleFighterLink
         {
             World?.Respawn(Player);
             World?.SnapPursuer(Player);                                           // FUN_02161888 (0x0215C5D4)
+            World?.HoldCamera(Player, false);                                     // +0x2E &= ~1 if followed
             _f.Col3C &= ~NoHurt;
         }
         ReleaseGrabJoints();                                                      // FUN_0207D418

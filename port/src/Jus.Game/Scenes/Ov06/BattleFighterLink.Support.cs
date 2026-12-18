@@ -47,7 +47,7 @@ public sealed partial class BattleFighterLink
     /// <summary>Chara +0x1E5: the target player byte (deck code 10); passed with the support's shots (FUN_02158470 p6).</summary>
     public sbyte Target1E5 { get; private set; }
     /// <summary>Chara +0xB4: set by the support note command 0x10 (FUN_02159C7C: the PrmData +0x14 table [n·8]), cleared by
-    /// FUN_021579E0; its reader (the status 0x1C widget) is not translated.</summary>
+    /// FUN_021579E0; read by the status 0x1C handler 0x021596E0 (BattleFighterLink.Status.cs).</summary>
     public uint Value0B4 { get; set; }
 
     /// <summary>Deck code 7 after FUN_0215FCAC / FUN_02157908 (see the class remarks).</summary>

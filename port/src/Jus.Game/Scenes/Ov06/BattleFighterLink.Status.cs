@@ -17,11 +17,12 @@ namespace Jus.Game.Scenes.Ov06;
 /// (0xB, 0x23 halve the damage; 0x12 → state 0x11), the deck callback (0x18, 0x19), the CPU (0x0215922C).</item>
 /// </list>
 /// The status icon widgets (slot +8, motion 0x2FD000 + row +5, nodes of FUN_021586D0 with tasks FUN_02159A60 /
-/// FUN_02159AF4) are drawn by BattleScene.CharacterOverlays.cs (battle/status_icon.aar). Not translated (display /
-/// statistics only): the chara +0xB0 widget of statuses 0x1C / slot-1 end (FUN_0214E2F4 / FUN_02028330: it plays the
-/// attacker's chara +0xB4 motion, whose writer was not found); the drawn object-group filter of display +0x4C
+/// FUN_02159AF4) are drawn by BattleScene.CharacterOverlays.cs (battle/status_icon.aar). The chara +0xB0 widget of
+/// status 0x1C (the attacker's chara +0xB4 motion, written by support note command 0x10 FUN_02159C7C) is translated
+/// (<see cref="StatusPictureFrame"/>, hidden at the slot-1 end). Not translated: the drawn object-group filter of display +0x4C
 /// (<see cref="IBattleStatusWorld.ObjectGroups"/> keeps the battle-work masks only). FUN_02087724() (communication
-/// state; 2 skips statuses 0x11 / 0x1C / 0x1D) is taken as "not 2": wireless battles are not ported.
+/// state; 2 skips statuses 0x11 / 0x1C / 0x1D at 0x02159434 / 0x021596E0 / 0x021597F8) is 0 outside a communication
+/// session (<see cref="CommState"/>), so the checks never skip.
 /// </summary>
 public sealed partial class BattleFighterLink
 {
@@ -169,6 +170,7 @@ public sealed partial class BattleFighterLink
             if (World?.Local(Player) == true && StatusWorld is { } w)
             {
                 w.ObjectGroups(0, 0, 0x1FFF);                                    // FUN_0214E2F4(0x1FFF)
+                if (_statusPicture is { } pic) { pic.Visible = false; pic.Paused = true; }   // +0xB0: vfunc 0xD8(0), FUN_020282F4
                 w.DisplayBrightness(0x2E, 0);                                    // FUN_0214E30C → FUN_0214E330(top, 0x2E, 0)
                 w.DisplayAlpha(1, 0x3E);                                         //              → FUN_0214DA28(top, 1, 0x3E)
             }
@@ -177,6 +179,36 @@ public sealed partial class BattleFighterLink
         s.Timer = 0;
         s.IconMotion = -1;                                                         // FUN_0215911C
         SyncStatusIds();
+    }
+
+    /// <summary>The chara +0xB0 widget (<see cref="IBattleStatusWorld.StatusPicture"/>; made on first use here).</summary>
+    private BattleEffect? _statusPicture;
+    private uint _statusPictureId;
+
+    /// <summary>0x021596E0 after the display calls: the first player u (u &lt; battle +0x158) whose bit is in collision
+    /// +0x16A (the attack that hit this frame, the hit pass's FUN_02080F14 / direct contact) gives m = chara[u] +0xB4;
+    /// when m ≠ 0 the +0xB0 widget binds m (FUN_02023894: the time restarts), clears its ended flag (vfunc 0x68 → 0x6C),
+    /// is shown (vfunc 0xD8(1)) and resumed (FUN_02028330).</summary>
+    private void StatusPictureFrame(IBattleStatusWorld w)
+    {
+        uint m = 0;
+        for (int u = 0; u < w.PlayerCount; u++)
+        {
+            if ((Combat.Col.DownSlot16A & (1 << u)) == 0) continue;
+            m = w.Chara0B4(u);
+            break;
+        }
+        if (m == 0) return;
+        if (_statusPicture is null || _statusPictureId != m)
+        {
+            _statusPicture?.Remove();
+            _statusPicture = w.StatusPicture(m);
+            _statusPictureId = m;
+            if (_statusPicture is null) return;
+        }
+        _statusPicture.Rebind();
+        _statusPicture.Visible = true;
+        _statusPicture.Paused = false;
     }
 
     /// <summary>FUN_021594BC: unless local, battle +0x14C |= 1 &lt;&lt; player (FUN_0214E2BC).</summary>
@@ -282,7 +314,7 @@ public sealed partial class BattleFighterLink
                 {
                     w.ObjectGroups(0, 0, 1u << Player);                          // FUN_0214E2F4(1 << player)
                     w.DisplayBrightness(0xE, 0x10);                              // FUN_0214E35C(0x10)
-                    // the +0xB0 widget with the attacker's chara +0xB4 motion: not translated
+                    StatusPictureFrame(w);
                 }
                 return true;
             case 0x021597F8:                                                     // status 0x1D

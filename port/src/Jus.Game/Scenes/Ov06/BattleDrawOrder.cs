@@ -105,8 +105,10 @@ public sealed class BattleTopCompositor
         IReadOnlyList<(int Line, byte Priority)>? PriorityLines = null);
 
     /// <summary>A drawable of the OBJ list or the 3D list, already in draw order (back to front). For 3D entries
-    /// <paramref name="Alpha8"/> is the drawable's stored alpha (255 = opaque).</summary>
-    public readonly record struct Drawable(int DrawPrio, int Alpha8, Action<IScreen> Draw);
+    /// <paramref name="Alpha8"/> is the drawable's stored alpha (255 = opaque). <paramref name="Group"/> is the owning
+    /// widget's update group (+0x3C, without bit 31) that the draw walk 0x02031EAC tests against the display's +0x4C;
+    /// null = not traced (always drawn).</summary>
+    public readonly record struct Drawable(int DrawPrio, int Alpha8, Action<IScreen> Draw, uint? Group = null);
 
     private readonly BattleLayerBuffer[] _bg = [new(), new(), new(), new()];
     private readonly BattleLayerBuffer _obj = new(), _g3 = new(), _scratch = new();

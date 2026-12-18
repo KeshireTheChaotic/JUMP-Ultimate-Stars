@@ -143,12 +143,22 @@ public sealed class BattleTutorialFade(IBattleTutorialHost host)
 ///   sprite tasks 0x02151ABC / 0x02151AEC / 0x02151BB4 and the end 0x02151BA8. Destroy 0x021512E4 = <see cref="Destroy"/>.
 ///
 /// Not translated / stand-ins (display only, no gameplay):
-/// - Widget vfunc 0x94(0x800) on the sprites and the text, and vfunc 0xC4 (FUN_02024918) before a message print.
-/// - The text bitmap size: the factory 0x02042BB4 (registered through ov12 0x021C5F48) builds ALTextDS without a size and
-///   no size call was found on this path; the port uses the screen area right/below the text origin (0xEC × 0x36).
+/// - vfunc 0xC4 (FUN_02024918) before a message print removes the text widget's drawables above the first: while vfunc
+///   0xAC (ov12 0x021AE0F8: +0x74 + 1) ≠ 1, vfunc 0xBC(1) (FUN_020157C8 → jus_TagNDGR_0209c0b4::vfunc_47). The port's
+///   text widget has one canvas; what raises +0x74 on this widget is not traced.
+/// - Widget vfunc 0x94(0x800) on the sprites and the text is the update group (ALObjectImp::vfunc_37 0x0202843C). Group
+///   0x800 is in the hit-stop mask 0x0FFDF900 and in every display draw mask ((+0x14C &amp; +0x150) | 0x800, FUN_0214E284),
+///   so it never pauses or hides them: nothing to translate (checked 2026-12-16).
+/// - The text bitmap size: the factory 0x02042BB4 (registered through ov12 0x021C5F48) builds ALTextDS with +0xFC / +0x100
+///   = 0 (ALTextImp ctor 0x021C6008); the font helper 0x021C5FB4 → SetFont 0x021CA100 does not size it and nothing on this
+///   path calls the size slots (+0x88 / +0x8C / +0x90). The top display answers vfunc 0x74 = 1 (0x02049F38), so the class
+///   is ALTextDS_021d4c54 (ctor 0x021C7A28): no bitmap, glyphs drawn directly, the size never read (only the bitmap
+///   class 021d4a2c reads it). The port's canvas spans the screen right/below the text origin (0xEC × 0x36), the same
+///   pixels (alignment 0; checked 2026-12-16).
 /// - Sleeping a sprite (FUN_020282F4) stops its node task (FUN_020284C0: messages, controllers, motion step); the port
-///   then does not tick the widget. The node tasks' priority relative to 0x83000 is not read: the port ticks the
-///   sprites right after the tutorial task.
+///   then does not tick the widget. The node tasks have the default priority 0x80000 (ctor 0x0202F378: no vfunc 0xA0
+///   call on them), so they run before the tutorial task 0x83000, interleaved with the script task (0x80000) by wake
+///   order (<see cref="UpdateScript"/>; checked 2026-12-16).
 /// </summary>
 public sealed class BattleTutorial
 {
@@ -200,6 +210,7 @@ public sealed class BattleTutorial
         Index = index;
         var res = new ResourceManager(host.Assets);
         Script = new CommonTutorial(res.Read(tables.Files[index]));
+        Script.AsleepChanged += asleep => Wake(ScriptTask, !asleep);       // created asleep (0x0206B994)
         Script.AttachSlot0();                                             // FUN_0206BB68(tut, chara0 +0x1C, chara0 +0x20)
         Script.AttachPad(1);                                              // FUN_0206BCF0(tut, chara1 +0x1C, 1)
         Script.Event = Event;                                             // +0x10 0x02151664
@@ -219,6 +230,7 @@ public sealed class BattleTutorial
         var font = AlftFont.Load(host.Assets, "font/jskfont.aft");        // ov12 0x021CAA0C
         _text = TopStage.Add(new TextWidget(new TextCanvas(font, 0x100 - (WindowX - 0x6C), 0xC0 - (WindowY - 0x36)) { PaletteIndex = 6 })
         { DrawPrio = 0x20000, Visible = false });                         // vfunc 0xA8(6), hidden
+        Wake(TextTask, true);                                             // its node task runs from the creation (never slept)
 
         res.Mount("battle/tutorial_b.aar");                               // display 0x0203B3F4
         _bottom = BottomStage.Add(new SpriteWidget(new DstxBank(res.Read(0x6B0000, (byte)'@')),
@@ -243,10 +255,55 @@ public sealed class BattleTutorial
 
     /// <summary>The CommonTutorial script task (priority 0x80000, before the pause task 0x82000). <paramref name="realPad"/>
     /// is the real pad 0 (work +0xC; event 1 reads its A trigger).</summary>
-    public void UpdateScript(in InputState realPad)
+    public void UpdateScript(in InputState realPad, bool worldStopped = false)
     {
         _realPadA = (realPad.Trigger & PadButtons.A) != 0;
-        Script.Update((uint)realPad.Held);
+        long pass = _wakeStamp;
+        foreach (var (id, stamp) in _run80000.ToArray())
+        {
+            if (stamp > pass || !_run80000.Contains((id, stamp))) continue;          // woken during this pass: behind the cursor
+            if (id == ScriptTask) Script.Update((uint)realPad.Held);
+            else if (!worldStopped) TickNode(id);
+        }
+    }
+
+    /// <summary>The tasks of priority 0x80000 in run-list order: the script task (CommonTutorial_Create 0x0206B994,
+    /// vfunc 0xA0(0x80000)) and the sprite / text node tasks (no vfunc 0xA0 call: the node default 0x80000 of
+    /// ALCollision_02094f78's ctor 0x0202F378). A task that starts running (FUN_02028330 → FUN_02027EDC → FUN_02027E7C,
+    /// FUN_0201CCA0) goes in front of the tasks of equal priority; one that stops (FUN_020282F4) leaves.</summary>
+    private readonly List<(int Id, long Stamp)> _run80000 = [];
+    private long _wakeStamp;
+    private const int ScriptTask = -1, BottomTask = 4, TextTask = 5;
+
+    private void Wake(int id, bool awake)
+    {
+        if (id is >= 0 and < 4) { if (_topAwake[id] == awake) return; _topAwake[id] = awake; }
+        else if (id == BottomTask) { if (_bottomAwake == awake) return; _bottomAwake = awake; }
+        int at = _run80000.FindIndex(t => t.Id == id);
+        if (!awake) { if (at >= 0) _run80000.RemoveAt(at); return; }
+        if (at < 0) _run80000.Insert(0, (id, ++_wakeStamp));
+    }
+
+    /// <summary>One node task (FUN_020284C0) with its callback: 0x02151ABC on the pointer (+0x18), 0x02151BB4 on the clear
+    /// stamp (+0x14), 0x02151AEC on the bottom pointer (+0x20).</summary>
+    private void TickNode(int id)
+    {
+        switch (id)
+        {
+            case TextTask: _text.Tick(); return;
+            case BottomTask:
+                SeTimer(ref _seBottom, 0x15);                                 // 0x02151AEC
+                _bottom.Tick();
+                return;
+            case 2: SeTimer(ref _seTop, 0x19); break;                         // 0x02151ABC
+            case 1:                                                           // 0x02151BB4
+            {
+                byte old = _clearTimer++;
+                if (old > 0x8C) { _top[1].Visible = false; Wake(1, false); }
+                break;
+            }
+        }
+        _top[id].Tick();
     }
 
     /// <summary>The tutorial task 0x02151310 (priority 0x83000, before the characters 0x85000), then the sprite tasks.</summary>
@@ -261,7 +318,7 @@ public sealed class BattleTutorial
             var stamp = _top[1];
             stamp.SetPixelPosition(0x40, 0x60);                           // FUN_021519D0
             stamp.SetMotion(0x6A0001);                                    // FUN_02023894 + play
-            _topAwake[1] = true;                                          // FUN_02028330
+            Wake(1, true);                                          // FUN_02028330
             stamp.Visible = true;                                         // vfunc 0xD8(1)
             _clearTimer = 0;                                              // task 0x02151BB4, +0x37 = 0
             _host.PlaySe(0x7A, 1);
@@ -272,24 +329,6 @@ public sealed class BattleTutorial
         }
         _host.DeckGauge(0, 0x100);                                        // FUN_020781E4(deck0, 0x100)
 
-        // node tasks of the awake sprites (FUN_020284C0) with their callbacks
-        for (int i = 0; i < 4; i++)
-        {
-            if (!_topAwake[i]) continue;
-            if (i == 2) SeTimer(ref _seTop, 0x19);                        // 0x02151ABC
-            if (i == 1)                                                   // 0x02151BB4
-            {
-                byte old = _clearTimer++;
-                if (old > 0x8C) { _top[1].Visible = false; _topAwake[1] = false; }
-            }
-            _top[i].Tick();
-        }
-        if (_bottomAwake)
-        {
-            SeTimer(ref _seBottom, 0x15);                                 // 0x02151AEC
-            _bottom.Tick();
-        }
-        _text.Tick();
     }
 
     /// <summary>0x02151ABC / 0x02151AEC: SE 0x78/0xB when the counter (starting at 99) passes the limit, then from 0.</summary>
@@ -345,7 +384,7 @@ public sealed class BattleTutorial
     {
         _top[0].SetPixelPosition(WindowX, WindowY);
         _top[0].Visible = true;
-        _topAwake[0] = true;
+        Wake(0, true);
         _text.Canvas.Clear();
         _text.SetPixelPosition(WindowX - 0x6C, WindowY - 0x36);
         _text.Canvas.Print(text);
@@ -359,7 +398,7 @@ public sealed class BattleTutorial
         switch (code)
         {
             case 0:                                                       // the window off
-                _topAwake[0] = false;
+                Wake(0, false);
                 _top[0].Visible = false;
                 _text.Visible = false;
                 return false;
@@ -368,12 +407,12 @@ public sealed class BattleTutorial
                 {
                     var a = _top[3];
                     a.SetPixelPosition(WindowX + 100, WindowY - 0xE);
-                    _topAwake[3] = true;
+                    Wake(3, true);
                     a.Visible = true;
                     a.DrawPrio = 0x43000;
                     return true;
                 }
-                _topAwake[3] = false;
+                Wake(3, false);
                 _top[3].Visible = false;
                 _host.PlaySe(0x78, 7);
                 return false;
@@ -381,20 +420,20 @@ public sealed class BattleTutorial
             {
                 var (x, y) = _tables.TopPointer[arg];
                 _top[2].SetPixelPosition(x, y);
-                _topAwake[2] = true;
+                Wake(2, true);
                 _top[2].Visible = true;
                 return false;
             }
-            case 3: _topAwake[2] = false; _top[2].Visible = false; return false;
+            case 3: Wake(2, false); _top[2].Visible = false; return false;
             case 4:                                                       // the bottom pointer at 0x02171020[arg]
             {
                 var (x, y) = _tables.BottomPointer[arg];
                 _bottom.SetPixelPosition(x, y);
-                _bottomAwake = true;
+                Wake(4, true);
                 _bottom.Visible = true;
                 return false;
             }
-            case 5: _bottomAwake = false; _bottom.Visible = false; return false;
+            case 5: Wake(4, false); _bottom.Visible = false; return false;
             case 6:                                                       // pause off, fade the top display out / in
                 _host.PauseEnable(false);
                 _fade.Start(arg == 0 ? 7 : 6, 2);

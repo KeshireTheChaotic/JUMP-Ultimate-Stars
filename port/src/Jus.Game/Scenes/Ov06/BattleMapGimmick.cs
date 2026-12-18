@@ -118,6 +118,9 @@ internal sealed class BattleEmptyNode : IBattleObjNode
     public (AlmtMotionSet Set, int MotionId, int Starts, int Frame)? CollisionMotion => null;
     public void StepMotion() { }
     public void Draw(IScreen screen, int x, int y) { }
+    /// <summary>Node vfunc 0x94 (the shooter's FUN_021635C0 sets 0x400).</summary>
+    public uint? TaskGroup { get; set; }
+    public void SetTaskGroup(uint group) => TaskGroup = group;
 }
 
 /// <summary>
@@ -197,7 +200,7 @@ public sealed class BattleMapGimmicks
         var sp = readRange(CannonSpeedAddress, 8);
         for (int i = 0; i < 4; i++) _cannonSpeeds[i] = BinaryPrimitives.ReadUInt16LittleEndian(sp.AsSpan(i * 2));
         // FUN_021635C0: the shooter (an empty, hidden node; FUN_02163548 / FUN_020329D4 are display setup)
-        Shooter = man.Create(o => { o.SetNode(new BattleEmptyNode()); return 0; }, 0x2000, 0, 0x8002800, 0, works, _ => (0, 0));
+        Shooter = man.Create(o => { o.SetNode(new BattleEmptyNode { TaskGroup = 0x400 }); return 0; }, 0x2000, 0, 0x8002800, 0, works, _ => (0, 0));   // FUN_021635C0: vfunc 0x94(0x400)
         if (Shooter is not null)
         {
             Shooter.Move!.Flags |= BattleMoveObject.FlagNoGravity;                    // FUN_02163584(obj, 1)

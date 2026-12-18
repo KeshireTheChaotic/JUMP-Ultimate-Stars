@@ -35,6 +35,7 @@ public sealed class JusGame
             Scenes.Ov00.CommonInfo.SeriesCode = c => (uint)c < (uint)Tables.SeriesCodes.Length ? Tables.SeriesCodes[c] : null;
             Scenes.Ov00.CommonInfo.RandomName = Tables.CommonInfoRandom;
             Scenes.Ov00.CommonInfo.CloseName = Tables.OptionClose;
+            if (Tables.PasswordAlphabet is { } alphabet) Scenes.Ov05.DeckPassword.Alphabet = alphabet;   // ov12 0x021D4324
         }
         Register(SceneId.Copyright, d => new Scenes.Ov00.CopyrightScene(this));
         Register(SceneId.Title, d => new Scenes.Ov00.TitleScene(this));
@@ -78,7 +79,7 @@ public sealed class JusGame
             return new Scenes.Ov05.DeckMakeScene(this, d.D.Params[9].Arg);
         });
         Register(SceneId.Database, d => new Scenes.Ov05.DatabaseScene(this,d.D.Params[32].Arg));
-        Register(SceneId.JPower, d => { d.D.Unk17=1; return new Scenes.Ov05.JPowerScene(this,d.D.Params[30].Arg); });
+        Register(SceneId.JPower, d => { d.D.Unk17=1; return Scenes.Ov05.JPowerScene.Create(this,d.D.Params[30].Arg); });
         Register(SceneId.JPowerKomaList, d => new Scenes.Ov05.JPowerKomaListScene(this,d.D.Params[29].Arg));
         Register(SceneId.KomaBook, d => { d.G.Session.ResetSlots(); return new Scenes.Ov05.KomaBookScene(this); });   // jus_Scene33_Create 0x0206FCA8
         // overlay 3, J Arena (subagent translation, merged 2026-11-10; the menu, job 0, is translated, other jobs are stand-ins).

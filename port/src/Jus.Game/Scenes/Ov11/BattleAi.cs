@@ -27,7 +27,7 @@ namespace Jus.Game.Scenes.Ov11;
 /// jump sub-states 0x021815E0, the probe collision objects of BattleAI_Deck.cpp and the koma task 0x92000 are in
 /// BattleAiAttack.cs / BattleAiProbe.cs; the navigation (BattleAI_Move.cpp) in BattleAiNav.cs / BattleAiMove.cs; action
 /// states 5, 7–11 and the result rating 0x021793A8 in BattleAiActions.cs; task 0x96000 in BattleAiReact.cs. State 7's
-/// sub-state 3 (0x02180D9C) picks only when its candidates are equal: its choice reads uninitialised stack and r8.</para>
+/// sub-state 3 (0x02180D9C) reads stack it never wrote; the port emulates the values logged in melonDS (see Sub7Switch).</para>
 /// </summary>
 public sealed class BattleAi
 {

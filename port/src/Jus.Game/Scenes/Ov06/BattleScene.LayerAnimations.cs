@@ -6,6 +6,8 @@ public sealed partial class BattleScene
 {
     private BattleMapLayerAnims? _layerAnims;
     private readonly DstxBank?[] _layerBanks = new DstxBank?[3];
+    /// <summary>The 64 × 64 BG map each stage layer shows (FUN_0203C5AC), per layer, with the map it streams.</summary>
+    private readonly (TileBackground Bg, BattleStageRing Ring)?[] _stageRings = new (TileBackground, BattleStageRing)?[3];
 
     private static DstxBank? LayerBank(ResourceManager resources, int id)
     {
@@ -43,10 +45,13 @@ public sealed partial class BattleScene
                     }
             }
 
+        if (_stageRings[index] is not { } sr || !ReferenceEquals(sr.Bg, bg))
+            _stageRings[index] = sr = (bg, new BattleStageRing(bg.Map.Width, bg.Map.Height));
+        var ring = sr.Ring;
+        bool streamed = false;
         var splits = animations?.Where(a => a.Split is not null).Select(a => a.Split!).OrderBy(s => s.Line);
         int start = 0;
         int sx = x, sy = y;
-        bool wrap = false;
         try
         {
             if (splits is not null)
@@ -61,7 +66,6 @@ public sealed partial class BattleScene
                     }
                     sx = x - (split.X >> 12);
                     sy = y + split.Line - (split.Y >> 12);
-                    wrap = true;
                 }
             DrawBand(IScreen.Height);
         }
@@ -70,10 +74,14 @@ public sealed partial class BattleScene
             foreach (var (offset, entry) in replaced) bg.Map.Entries[offset] = entry;
         }
 
+        // every band samples the same ring (area overflow on: BattleMapBG_Create vfunc 0x94(1))
+        // the streamer runs on the layer's scroll +0x8E8 / +0x8EC (BGxHOFS / VOFS = -placement), which is the first
+        // band's: FUN_0204760C hands the split with the highest start line below 2 to FUN_0203D658 (+0x918 → +0x8E8);
+        // splits from line 2 on only reprogram the scroll by HBlank (FUN_020424EC / FUN_020425EC)
         void DrawBand(int end)
         {
-            if (wrap) bg.DrawWrappedAt(screen, sx, sy, start, end);
-            else bg.DrawAt(screen, sx, sy, start, end);
+            if (!streamed) { ring.Update(-sx, -sy); streamed = true; }
+            ring.Draw(screen, bg, -sx, -sy, start, end);
         }
     }
 }

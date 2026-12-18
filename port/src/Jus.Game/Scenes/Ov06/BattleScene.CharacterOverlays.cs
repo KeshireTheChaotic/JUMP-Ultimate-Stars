@@ -34,6 +34,16 @@ public sealed partial class BattleScene
         catch (FileNotFoundException) { _game.Platform.Log("Battle: battle/status_icon.aar missing"); }
     }
 
+    /// <summary>The status icon widget's group: 1 &lt;&lt; its player (FUN_021586D0); null for other widgets.</summary>
+    private uint? StatusIconGroup(Widget w)
+    {
+        if (_statusIcons is null) return null;
+        for (int i = 0; i < _statusIcons.GetLength(0); i++)
+            for (int j = 0; j < 2; j++)
+                if (ReferenceEquals(_statusIcons[i, j]?.Widget, w)) return 1u << i;
+        return null;
+    }
+
     private void StepStatusIcons()
     {
         if (_statusIcons is null) return;

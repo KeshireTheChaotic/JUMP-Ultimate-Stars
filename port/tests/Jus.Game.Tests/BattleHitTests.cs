@@ -55,6 +55,10 @@ public sealed class BattleHitTests
         public void DeckGauge(BattleFighterCombat c, int delta) => GaugeDelta += delta;
         public void PlaySe(int arc, int n) => Se.Add((arc, n));
         public void Effect(BattleFighterCombat c, uint id) { }
+        public List<string> Log { get; } = [];
+        public void RandomEffect(BattleFighterCombat c, uint id) => Log.Add($"fx {id:X}");
+        public void SetColour(BattleFighterCombat c, int code) => Log.Add($"col {code:X}");
+        public void ClearColour(BattleFighterCombat c) => Log.Add("clear");
     }
 
     private static BattleFighterCombat Fighter() => new() { Col = new BattleHitObject() };
@@ -319,5 +323,27 @@ public sealed class BattleHitTests
         Assert.Empty(h.Requests);
         rx.RunDamage(c);
         Assert.Single(h.Requests);                                             // over → stand
+    }
+
+    /// <summary>0x0215AF34: element SE 0x021713D8[+0x11E] on the first frame, then the pre-handler 0x02172190[+0x11E]
+    /// every frame: element 1 (0x0215B248) clears the colour for 5 frames, then effect 0x23000C + colour 0x11 on the
+    /// sixth; element 3 (0x0215B300) effect 0x230006 + colour 0x20 on every tenth.</summary>
+    [Theory]
+    [InlineData(1, 6, "clear,clear,clear,clear,clear,fx 23000C,col 11")]
+    [InlineData(2, 10, "fx 230004")]
+    [InlineData(3, 10, "fx 230006,col 20")]
+    public void ElementPreHandlersRunEachDamageFrame(int element, int frames, string expected)
+    {
+        var h = new Hooks { First = true };
+        var rx = Reaction(h);
+        rx.ElementSe = Mem(BattleHitReaction.ElementSeAddress, 4);
+        var c = Fighter();
+        c.Reaction = 1;
+        c.StunTimer = 0x40;
+        c.Element11E = (byte)element;
+        for (int i = 0; i < frames; i++) rx.RunDamage(c);
+        Assert.Equal((0x7A, (int)rx.ElementSe[element]), h.Se[0]);
+        Assert.Equal(expected, string.Join(",", h.Log));
+        Assert.Equal(0, c.Phase1E9);
     }
 }

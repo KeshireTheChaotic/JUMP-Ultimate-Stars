@@ -52,7 +52,7 @@ public sealed class JusTablesTests
         Assert.Equal(new short[] { 130, 118, 107, 96, 85, 74, 62, 51 }, t.BattleWalkSpeeds);
         Assert.Equal(8, t.BattleJumpSpeeds!.Length);
         var hit = Scenes.Ov06.BattleHitTables.FromArm9(t.ReadRange);
-        Assert.Equal(4, hit.CritMask.Length);
+        Assert.Equal(5, hit.CritMask.Length);                         // + the word after the table (FUN_020823E4 at full HP)
         Assert.Equal(32, hit.Affinity.Length);
         Assert.Equal(18 * 12, t.ReadRange(0x021712B8, 18 * 12).Length);
         Assert.NotNull(t.BattleHud);

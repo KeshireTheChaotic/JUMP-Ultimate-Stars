@@ -57,7 +57,6 @@ internal sealed class TestExternals : ISceneExternals
     public void Fun0207367c(int a) { }
     public void LeaveCommunication(int kind) { }
     public int Fun02087770() => 0;
-    public int Fun02087724() => 0;
     public void Fun0208779c() { }
     public void BattleBookkeeping(uint address, int arg = 0) { }
 }

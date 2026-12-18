@@ -23,6 +23,7 @@ public sealed partial class BattleFighterLink
         var e = Effects?.Spawn(id, 0, 0);
         if (e is null) return null;
         e.EndAction = 0;                                                         // +0xAC is never destroyed, only hidden
+        e.Group = 1u << Player;                                                  // FUN_021586D0: vfunc 0x94(1 << player)
         e.Parent = CharaPosition;
         e.Task = static w => { if (w.Ended) w.Visible = false; };                // FUN_02159BEC
         _charaWidget = e;

@@ -232,10 +232,13 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     }
 
     /// <summary>The colour of map pixel (<paramref name="sx"/>, <paramref name="sy"/>); false for colour 0.</summary>
-    private bool Sample(int sx, int sy, out uint colour)
+    private bool Sample(int sx, int sy, out uint colour) =>
+        SampleEntry(map.Entries[(sy >> 3) * map.Width + (sx >> 3)], sx & 7, sy & 7, out colour);
+
+    /// <summary>The colour of pixel (<paramref name="tx"/>, <paramref name="ty"/>) of a tile drawn by map entry
+    /// <paramref name="e"/> (tile bits 0–9, flips 10 / 11, palette 12–15); false for colour 0.</summary>
+    public bool SampleEntry(ushort e, int tx, int ty, out uint colour)
     {
-        ushort e = map.Entries[(sy >> 3) * map.Width + (sx >> 3)];
-        int tx = sx & 7, ty = sy & 7;
         if ((e & 0x400) != 0) tx = 7 - tx;
         if ((e & 0x800) != 0) ty = 7 - ty;
         int c = image.Pixel(e & 0x3FF, tx, ty);

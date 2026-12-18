@@ -61,19 +61,37 @@ public sealed partial class BattleScene
         RegisterEffectTemplate(id, f.Archive[..^4] + "_" + (type + 1) + ".aar");
     }
 
-    /// <summary>FUN_020107F4(FUN_02074540, first, …): the creator of a template made of resource <paramref name="resId"/>
-    /// (motion set and bank of that id), once per id (FUN_0201088C).</summary>
+    /// <summary>
+    /// FUN_02074728 / FUN_02074CF4: FUN_02074C74(first) = FUN_02010ADC(0, first), which builds the template from the 'C'
+    /// node found by the ranged search FUN_02010644(first | 0x43000000) (FUN_02010990); with none it returns 0 and the range
+    /// is not registered (no log: the original is silent). The template's widget then plays the first motion from
+    /// <paramref name="resId"/> upward that exists (the FUN_02023894 loop), so its bank is that motion's SP01 TextureID at
+    /// frame 0 (<see cref="BattleShotNodeLookup.TextureId"/>; an '@' bank at the id itself when there is one). The range is
+    /// then FUN_020107F4(FUN_02074540, first, count), once per id (FUN_0201088C).
+    /// </summary>
     private void RegisterEffectTemplate(int resId, string? archive)
     {
         if (!_effectSources.Add(resId)) return;                                 // FUN_0201088C: already registered
+        if (archive is not null && _variantsMounted.Add(archive)) _res.Mount(archive);
+        if (!_res.FindRanged(resId, (byte)'C').Any()) return;                   // FUN_02074C74 returned 0
         try
         {
-            if (archive is not null && _variantsMounted.Add(archive)) _res.Mount(archive);
-            var motions = new AlmtMotionSet(_res.Read(resId, (byte)'A'));
-            var bank = new DstxBank(_res.Read(resId, (byte)'@'), t => _res.Read(t, (byte)'B'));
+            var (a, e) = _res.FindRanged(resId, (byte)'A').First();
+            var motions = new AlmtMotionSet(_res.Read(a, e));
+            int first = motions.Motions.Select(m => m.Id).Where(m => m >= resId).DefaultIfEmpty(-1).Min();
+            DstxBank? bank = null;
+            try { bank = new DstxBank(_res.Read(resId, (byte)'@'), t => _res.Read(t, (byte)'B')); }
+            catch (FileNotFoundException) { }
+            if (bank is null && first >= 0)
+            {
+                _shotNodes ??= new BattleShotNodeLookup(_res, _game.Platform.Log);
+                if (_shotNodes.TextureId(motions, first, 0) is { } tex)
+                    bank = new DstxBank(_res.Read(tex, (byte)'@'), t => _res.Read(t, (byte)'B'));
+            }
+            if (bank is null) throw new FileNotFoundException("no bank for its first motion");
             _effects.Register(bank, motions, BattleDrawable.DefaultDrawPrio);    // template: the drawable default (FUN_02074C74)
         }
-        catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or IOException or InvalidDataException or NotSupportedException)
+        catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or IOException or InvalidDataException or NotSupportedException or InvalidOperationException)
         {
             _game.Platform.Log($"Battle: character effect template 0x{resId:X} not loaded ({e.Message})");
         }

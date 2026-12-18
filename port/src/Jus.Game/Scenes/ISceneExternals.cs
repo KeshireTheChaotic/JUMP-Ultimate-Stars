@@ -37,8 +37,6 @@ public interface ISceneExternals
     void LeaveCommunication(int kind);
     /// <summary>FUN_02087770: communication state for scene 35's exit (0..2).</summary>
     int Fun02087770();
-    /// <summary>FUN_02087724: communication state for scene 12's exit (2 = skip bookkeeping).</summary>
-    int Fun02087724();
     /// <summary>FUN_0208779c — scene 12 exit.</summary>
     void Fun0208779c();
     /// <summary>Scene 12 (battle) exit bookkeeping calls, by original address:
@@ -68,7 +66,6 @@ public sealed class UntranslatedExternals(Action<string> log) : ISceneExternals
     public void Fun0207367c(int a) => Note($"FUN_0207367c({a})");
     public void LeaveCommunication(int kind) => Note($"FUN_0207003c({kind})");
     public int Fun02087770() => Note("FUN_02087770");
-    public int Fun02087724() => Note("FUN_02087724");
     public void Fun0208779c() => Note("FUN_0208779c");
     public void BattleBookkeeping(uint address, int arg = 0) => Note($"FUN_{address:x8}({arg})");
 }

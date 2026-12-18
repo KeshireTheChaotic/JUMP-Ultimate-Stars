@@ -57,6 +57,17 @@ public static class JusTablesExport
         static string Hex(ReadOnlySpan<byte> b) => Convert.ToHexString(b);
         static int[] ReadWords(byte[] bytes) => Enumerable.Range(0, bytes.Length / 4)
             .Select(i => BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i * 4, 4))).ToArray();
+        // A char* table of the overlay: each entry's first `size` bytes as hex, "" for a null pointer.
+        string[] OvPointerBytes(int ov, uint table, int count, int size)
+        {
+            var info = rom.Arm9Overlays[ov];
+            var img = rom.ReadOverlay(info);
+            return Enumerable.Range(0, count).Select(i =>
+            {
+                uint p = BinaryPrimitives.ReadUInt32LittleEndian(img.AsSpan((int)(table - info.RamAddress) + 4 * i));
+                return p == 0 ? "" : Hex(img.AsSpan((int)(p - info.RamAddress), size));
+            }).ToArray();
+        }
         string OvStr(int ov, uint a)
         {
             var info = rom.Arm9Overlays[ov];
@@ -164,6 +175,7 @@ public static class JusTablesExport
                 ["02171128"] = Hex(OvRaw(6, 0x02171128u, 0x190)),
                 ["0217215C"] = Hex(OvRaw(6, 0x0217215Cu, 0x1C)),
                 ["021713DC"] = Hex(OvRaw(6, 0x021713DCu, 0xC)),
+                ["021713D8"] = Hex(OvRaw(6, 0x021713D8u, 4)),                 // the damage state's SE by element (0x0215AF34)
                 ["02171468"] = Hex(OvRaw(6, 0x02171468u, 0x10)),
                 // Battle_CharaInfoPopularSet 0x0216002C (Scenes/Ov06/BattleCharaInfo.cs): the 11 attack-row indices 0x021714C4
                 ["021714C4"] = Hex(OvRaw(6, 0x021714C4u, 11)),
@@ -325,7 +337,42 @@ public static class JusTablesExport
                     ["0216D53F"] = Hex(OvRaw(5, 0x0216D53Fu, 0x18)),
                     ["0216F7B8"] = Hex(OvRaw(5, 0x0216F7B8u, 7 * 0x24)),
                     ["0216F40C"] = Hex(OvRaw(5, 0x0216F40Cu, 0x0E)),
+                    // J Power (JPower.cpp / JPowerInfo.cpp): 0x0216D738 4 × s8 predecessor-row offset by node link
+                    // (FUN_0216458C), 0x0216D73C 3 × 3 × s32 row priority (FUN_02163784 / FUN_02163804), 0x0216D760
+                    // s8 per series − 1: characters of the series title kept on the first line (FUN_02166934)
+                    ["0216D738"] = Hex(OvRaw(5, 0x0216D738u, 0x54)),
+                    // .bss vectors / boxes as the overlay's static initializers 0x0216E864 (JPower) and 0x0216E9D8
+                    // (JPowerInfo) leave them; they are built from code immediates (see Ov05StaticInit)
+                    ["021711F0"] = Hex(Ov05StaticInit(rom, 0x021711F0u, 0x64)),
+                    ["02171430"] = Hex(Ov05StaticInit(rom, 0x02171430u, 0x6C)),
+                    // FUN_021646F4's strings: 0x021713CC the koma-name suffix, 0x021713D4 the empty name
+                    ["021713CC"] = Hex(OvRaw(5, 0x021713CCu, 9)),
+                    // Input (Input.cpp, Input_Add 0x0215F41C): 0x0216D6A0 7 × s8 control → key column (FUN_02160CEC),
+                    // 0x0216D6A8 10 × s8 key → control (FUN_02160FD8), 0x0216D6B4 3 × {s16 x, s16 y} font BG
+                    // position per page (FUN_021607A4), 0x0216D6C0 5 × 0x18 mode records (Input_Add)
+                    ["0216D6A0"] = Hex(OvRaw(5, 0x0216D6A0u, 0x98)),
+                    // 0x02170A10 the key template and 0x02170BC8 the 13 control records (0x24 each, as 0x0216F7B8);
+                    // their collision boxes (+0x14) are written by the Thumb static initializer 0x0216E6CC
+                    ["02170A10"] = Hex(Ov05InputStaticInit(rom, 0x02170A10u, 0x24)),
+                    ["02170BC8"] = Hex(Ov05InputStaticInit(rom, 0x02170BC8u, 13 * 0x24)),
+                    // 0x0217112C: the full-width space a backspace before the end writes (FUN_02160D30)
+                    ["0217112C"] = Hex(OvRaw(5, 0x0217112Cu, 4)),
                 },
+                // Input's char* tables, each entry read as the fixed number of bytes the code uses (empty = null):
+                // 0x02170A84 3 pages × 10 key rows (10 glyphs; rows 8/9 are null; FUN_02161028), 0x021709EC /
+                // 0x021709F0 the two mark glyphs (FUN_02160A48), 0x02170AFC 51 and 0x02170A34 20 {from, to} glyph
+                // pairs (FUN_02160A48)
+                ["inputKeyRows"] = OvPointerBytes(5, 0x02170A84u, 30, 20),
+                ["inputMarks"] = OvPointerBytes(5, 0x021709ECu, 2, 2),
+                ["inputMarkA"] = OvPointerBytes(5, 0x02170AFCu, 51, 4),
+                ["inputMarkB"] = OvPointerBytes(5, 0x02170A34u, 20, 4),
+                // FUN_02074374's digit strings (ARM9 table 0x0209E740, 10 × char*), used by J Power's koma names
+                ["digitStrings"] = Enumerable.Range(0, 10).Select(i =>
+                {
+                    uint p = U32(0x0209E740u + (uint)i * 4);
+                    int o = (int)(p - load);
+                    return Hex(a9.AsSpan(o, Array.IndexOf(a9, (byte)0, o) - o));
+                }).ToArray(),
                 ["padStrings"] = Enumerable.Range(0, 9).Select(i =>
                 {
                     uint p = BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(5, 0x0216F504u + (uint)i * 4, 4));
@@ -334,6 +381,9 @@ public static class JusTablesExport
                     return Hex(img.AsSpan(o, Array.IndexOf(img, (byte)0, o) - o));
                 }).ToArray(),
             },
+            // ov12 0x021D4324: the deck-password alphabet, 16 × char* to 16 glyphs (row = high nibble, glyph = low
+            // nibble; decoder ov05 FUN_02161D6C, encoder ov01 FUN_0215F1FC)
+            ["passwordAlphabet"] = OvPointerBytes(12, 0x021D4324u, 16, 32),
             ["strings"] = new Dictionary<string, string>
             {
                 ["commonInfoRandom"] = OvStr(12, 0x021D4084u),
@@ -341,6 +391,147 @@ public static class JusTablesExport
             },
         };
         return JsonSerializer.SerializeToUtf8Bytes(doc, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    /// <summary>
+    /// Bytes [address, address + n) of overlay 5 after its vector-building static initializers 0x0216E864 (JPower)
+    /// and 0x0216E9D8 (JPowerInfo; both in the overlay's init table 0x0216F2F4) have run. Those .bss vectors are
+    /// built from the initializers' own immediates, so they are read by running the code: only the instruction
+    /// forms these two functions use are accepted (stmdb/ldmia, add/sub sp, add rD,sp,#i, mov/mvn/sub with
+    /// immediates, mov rD,rM, ldr rD,=literal, str rS,[sp,#i], bl) and the three callees
+    /// FUN_02154CB4 (*r0 = r1 &lt;&lt; 12), FUN_021595F4 (r0[0..2] = *r1, *r2, *r3) and FUN_021509F8 (four s16 r1, r2,
+    /// r3, [sp]); anything else throws.
+    /// </summary>
+    private static byte[] Ov05StaticInit(NdsRom rom, uint address, int n)
+    {
+        var info = rom.Arm9Overlays[5];
+        byte[] img = rom.ReadOverlay(info).ToArray();
+        Array.Resize(ref img, Math.Max(img.Length, (int)info.RamSize + (int)info.BssSize));
+        uint b = info.RamAddress;
+        foreach (uint entry in new[] { 0x0216E864u, 0x0216E9D8u })
+        {
+            var reg = new (bool Sp, int V)[16];
+            var stack = new Dictionary<int, int>();
+            int Val((bool Sp, int V) r) => r.Sp ? throw new InvalidDataException("stack address used as a value") : r.V;
+            for (uint pc = entry; ; pc += 4)
+            {
+                uint op = BinaryPrimitives.ReadUInt32LittleEndian(img.AsSpan((int)(pc - b)));
+                if (op >> 28 != 0xE) throw new InvalidDataException($"0x{pc:X8}: conditional instruction");
+                int rd = (int)(op >> 12) & 0xF, rn = (int)(op >> 16) & 0xF;
+                if ((op & 0xFFFF0000) == 0xE92D0000) continue;                               // stmdb sp!
+                if ((op & 0xFFFF0000) == 0xE8BD0000) { if ((op & 0x8000) != 0) break; continue; }   // ldmia sp!
+                if ((op & 0x0E000000) == 0x02000000)                                         // data processing, immediate
+                {
+                    int rot = (int)((op >> 8) & 0xF) * 2;
+                    int imm = (int)System.Numerics.BitOperations.RotateRight(op & 0xFF, rot);
+                    int code = (int)(op >> 21) & 0xF;
+                    if (rd == 13) continue;                                                  // add / sub sp,sp,#imm
+                    if (code == 0xD) reg[rd] = (false, imm);                                 // mov
+                    else if (code == 0xF) reg[rd] = (false, ~imm);                           // mvn
+                    else if (code == 0x4) reg[rd] = rn == 13 ? (true, imm) : (false, Val(reg[rn]) + imm);   // add
+                    else if (code == 0x2) reg[rd] = (false, Val(reg[rn]) - imm);             // sub
+                    else throw new InvalidDataException($"0x{pc:X8}: data processing op {code}");
+                    continue;
+                }
+                if ((op & 0x0FFF0FF0) == 0x01A00000) { reg[rd] = reg[op & 0xF]; continue; }   // mov rD,rM
+                if ((op & 0x0F7F0000) == 0x051F0000)                                         // ldr rD,[pc,#±imm]
+                {
+                    uint lit = (op & 0x800000) != 0 ? pc + 8 + (op & 0xFFF) : pc + 8 - (op & 0xFFF);
+                    reg[rd] = (false, BinaryPrimitives.ReadInt32LittleEndian(img.AsSpan((int)(lit - b))));
+                    continue;
+                }
+                if ((op & 0x0FFF0000) == 0x058D0000) { stack[(int)(op & 0xFFF)] = Val(reg[rd]); continue; }   // str rS,[sp,#imm]
+                if ((op & 0x0F000000) == 0x0B000000)                                         // bl
+                {
+                    uint target = (uint)(pc + 8 + ((int)(op << 8) >> 6));
+                    Span<byte> Dst(int a, int size) => img.AsSpan((int)((uint)a - b), size);
+                    int Slot((bool Sp, int V) r) => r.Sp ? stack[r.V] : throw new InvalidDataException("expected a stack slot");
+                    if (target == 0x02154CB4u)
+                    {
+                        if (!reg[0].Sp) throw new InvalidDataException($"0x{pc:X8}: FUN_02154CB4 into memory");
+                        stack[reg[0].V] = Val(reg[1]) << 12;
+                    }
+                    else if (target == 0x021595F4u)
+                    {
+                        var d = Dst(Val(reg[0]), 12);
+                        BinaryPrimitives.WriteInt32LittleEndian(d, Slot(reg[1]));
+                        BinaryPrimitives.WriteInt32LittleEndian(d[4..], Slot(reg[2]));
+                        BinaryPrimitives.WriteInt32LittleEndian(d[8..], Slot(reg[3]));
+                    }
+                    else if (target == 0x021509F8u)
+                    {
+                        var d = Dst(Val(reg[0]), 8);
+                        BinaryPrimitives.WriteInt16LittleEndian(d, (short)Val(reg[1]));
+                        BinaryPrimitives.WriteInt16LittleEndian(d[2..], (short)Val(reg[2]));
+                        BinaryPrimitives.WriteInt16LittleEndian(d[4..], (short)Val(reg[3]));
+                        BinaryPrimitives.WriteInt16LittleEndian(d[6..], (short)stack[0]);
+                    }
+                    else throw new InvalidDataException($"0x{pc:X8}: call to 0x{target:X8}");
+                    continue;
+                }
+                throw new InvalidDataException($"0x{pc:X8}: instruction 0x{op:X8} not handled");
+            }
+        }
+        return img.AsSpan((int)(address - b), n).ToArray();
+    }
+
+    /// <summary>
+    /// Bytes [address, address + n) of overlay 5 after Input's Thumb static initializer 0x0216E6CC (in the init
+    /// table 0x0216F2F4) has run: it writes the collision boxes of the control records 0x02170BC8 (+0x14) and the
+    /// key template 0x02170A10 (+0x14) with FUN_021509F8 (four s16 r1, r2, r3, [sp] into a stack vector) and
+    /// FUN_021546B4 (copy 8 bytes). Only the Thumb forms that function uses are accepted (push/pop, add/sub sp,
+    /// mov rD,#i, add rD,rS,#i, sub rD,#i, str rS,[sp,#i], add rD,sp,#i, ldr rD,[pc,#i], blx to those two
+    /// callees); anything else throws.
+    /// </summary>
+    private static byte[] Ov05InputStaticInit(NdsRom rom, uint address, int n)
+    {
+        var info = rom.Arm9Overlays[5];
+        byte[] img = rom.ReadOverlay(info).ToArray();
+        uint b = info.RamAddress;
+        var reg = new (bool Sp, int V)[16];
+        var stack = new byte[0x200];
+        int Val((bool Sp, int V) r) => r.Sp ? throw new InvalidDataException("stack address used as a value") : r.V;
+        int Slot((bool Sp, int V) r) => r.Sp ? r.V : throw new InvalidDataException("expected a stack address");
+        for (uint pc = 0x0216E6CCu; ; pc += 2)
+        {
+            int op = BinaryPrimitives.ReadUInt16LittleEndian(img.AsSpan((int)(pc - b)));
+            int rd = op & 7, rs = (op >> 3) & 7, i8 = op & 0xFF, r8 = (op >> 8) & 7;
+            if ((op & 0xFF00) == 0xB500 || (op & 0xFF00) == 0xB000) continue;              // push {…lr} / add|sub sp,#i
+            if (op == 0xBD00) break;                                                       // pop {pc}
+            if ((op & 0xF800) == 0x2000) { reg[r8] = (false, i8); continue; }              // mov rD,#i8
+            if ((op & 0xFE00) == 0x1C00) { reg[rd] = (false, Val(reg[rs]) + ((op >> 6) & 7)); continue; }   // add rD,rS,#i3
+            if ((op & 0xF800) == 0x3800) { reg[r8] = (false, Val(reg[r8]) - i8); continue; }   // sub rD,#i8
+            if ((op & 0xF800) == 0x9000) { BinaryPrimitives.WriteInt32LittleEndian(stack.AsSpan(i8 * 4), Val(reg[r8])); continue; }   // str rS,[sp,#i]
+            if ((op & 0xF800) == 0xA800) { reg[r8] = (true, i8 * 4); continue; }           // add rD,sp,#i
+            if ((op & 0xF800) == 0x4800)                                                   // ldr rD,[pc,#i]
+            {
+                uint lit = ((pc + 4) & ~3u) + (uint)i8 * 4;
+                reg[r8] = (false, BinaryPrimitives.ReadInt32LittleEndian(img.AsSpan((int)(lit - b))));
+                continue;
+            }
+            if ((op & 0xF800) == 0xF000)                                                   // blx imm (two halfwords)
+            {
+                int lo = BinaryPrimitives.ReadUInt16LittleEndian(img.AsSpan((int)(pc + 2 - b)));
+                if ((lo & 0xF800) != 0xE800) throw new InvalidDataException($"0x{pc:X8}: not a blx");
+                int hi = (op & 0x7FF) << 21 >> 21;
+                uint target = (uint)((pc + 4 + (hi << 12) + ((lo & 0x7FF) << 1)) & ~3);
+                pc += 2;
+                if (target == 0x021509F8u)
+                {
+                    var d = stack.AsSpan(Slot(reg[0]), 8);
+                    BinaryPrimitives.WriteInt16LittleEndian(d, (short)Val(reg[1]));
+                    BinaryPrimitives.WriteInt16LittleEndian(d[2..], (short)Val(reg[2]));
+                    BinaryPrimitives.WriteInt16LittleEndian(d[4..], (short)Val(reg[3]));
+                    BinaryPrimitives.WriteInt16LittleEndian(d[6..], (short)BinaryPrimitives.ReadInt32LittleEndian(stack));
+                }
+                else if (target == 0x021546B4u)
+                    stack.AsSpan(Slot(reg[1]), 8).CopyTo(img.AsSpan((int)((uint)Val(reg[0]) - b), 8));
+                else throw new InvalidDataException($"0x{pc:X8}: call to 0x{target:X8}");
+                continue;
+            }
+            throw new InvalidDataException($"0x{pc:X8}: instruction 0x{op:X4} not handled");
+        }
+        return img.AsSpan((int)(address - b), n).ToArray();
     }
 
     private static readonly Encoding ShiftJis = CreateShiftJis();

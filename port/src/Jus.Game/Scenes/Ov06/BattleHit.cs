@@ -48,7 +48,8 @@ public readonly record struct BattleAttackData(
 }
 
 /// <summary>The arm9 tables the hit code reads (JUS data; loaded from the JUS tables export, never literals).</summary>
-/// <param name="CritMask">0x02092E58, 4 × u32, by (attacker +0x16E &gt;&gt; 6): a critical needs (mask &amp; rnd &gt;&gt; 3) == 0.</param>
+/// <param name="CritMask">0x02092E58, 4 × u32 plus the word after it (the first 4 bytes of
+/// 0x02092E68, read unbounded at full HP: +0x16E = 0x100 → index 4, FUN_020823E4), by (attacker +0x16E &gt;&gt; 6): a critical needs (mask &amp; rnd &gt;&gt; 3) == 0.</param>
 /// <param name="ElementKind">0x02092E68, 16 × u8: 1/2 per element (+0xE).</param>
 /// <param name="Affinity">0x0209FEF4 (normal) then 0x0209FF14 (manager +0x14D bit 0): 2 × 16 s16, [victim class·4 + attacker class].</param>
 /// <param name="ReactionScale">0x0209FB64, 5 × s32: knockback scale for reaction 6 by (victim +0x16E &gt;&gt; 6).</param>
@@ -62,7 +63,10 @@ public sealed record BattleHitTables(uint[] CritMask, byte[] ElementKind, short[
         var aff = read(0x0209FEF4, 0x40);
         int[]? bits = null;
         try { bits = [.. U32s(0x0209FF34, 16).Select(v => (int)v)]; } catch (KeyNotFoundException) { }   // older tables file
-        return new BattleHitTables(U32s(0x02092E58, 4), read(0x02092E68, 16),
+        // +0x16E = 0x100 (full HP) gives index 4, the word after the table: the first 4 bytes of 0x02092E68
+        var kinds = read(0x02092E68, 16);
+        uint[] crit = [.. U32s(0x02092E58, 4), BinaryPrimitives.ReadUInt32LittleEndian(kinds)];
+        return new BattleHitTables(crit, kinds,
             [.. Enumerable.Range(0, 32).Select(i => BinaryPrimitives.ReadInt16LittleEndian(aff.AsSpan(i * 2)))],
             [.. U32s(0x0209FB64, 5).Select(v => (int)v)], U32s(0x0209FEE4, 4)) { BitTable = bits };
     }

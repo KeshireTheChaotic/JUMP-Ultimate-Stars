@@ -337,9 +337,8 @@ public sealed class ResultScene : ISceneTask
         Draw();
     }
 
-    /// <summary>FUN_02087724 as far as it is translated: 0 without communication (battle setup +0x28 clear);
-    /// with it, unknown (treated as 2: the button stays off).</summary>
-    private int CommState() => _game.Globals.Battle.Raw[0x28] == 0 ? 0 : 2;
+    /// <summary>FUN_02087724 (<see cref="Scenes.CommState"/>).</summary>
+    private int CommState() => Scenes.CommState.Fun02087724(_game.Globals.Battle, _game.Platform.Log);
 
     /// <summary>0x02167644.</summary>
     private void Next()

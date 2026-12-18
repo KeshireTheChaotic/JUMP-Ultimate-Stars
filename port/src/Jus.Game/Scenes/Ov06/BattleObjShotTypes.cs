@@ -19,6 +19,9 @@ public sealed partial class BattleShot
     // type 13 (0x0216FB10)
     /// <summary>Type 13: the object's note track (Battle_NoteTrackCreate(obj +0x18, node, obj, 0, 0)).</summary>
     public BattleNoteTrack? Notes;
+    /// <summary>Type 13: the note track's task group (FUN_02155634(track, p) = vfunc 0x94(0x1000 &lt;&lt; p)); p is the first of
+    /// four collision +0x34 bit pairs 0x11 (shifting right), or −1 → LSL by 255 → group 0, which no hit-stop mask runs.</summary>
+    public uint NoteGroup;
     /// <summary>Type 13 +0x48 bit 0: the x offset +0x3C from the shooter is kept (record flag 0x200 on a conveyor).</summary>
     public byte Flags48;
     public int OwnerOff3C;
@@ -28,6 +31,8 @@ public sealed partial class BattleShot
     /// <summary>Type 8 +0x30 / +0x32: the direction; +0x34 / +0x38 the start; +0x3C the range in px (record +0x1E).</summary>
     public short PatrolDirX, PatrolDirY, PatrolRange;
     public int PatrolX, PatrolY;
+    /// <summary>+0x30 as a pool index: the segment pool slot (0..8) of a segment-family or type-24 shot, −1 for none.</summary>
+    public int PoolSlot = -1;
     // type 24 (0x02170900)
     /// <summary>Type 24 +0x30: a slot of the shot manager's segment pool (+0x1E7C, 9 × 0x108): 0x20 objects of 8 bytes.</summary>
     public BattleObj?[]? SprayObjs;
@@ -57,16 +62,32 @@ public sealed partial class BattleShot
 /// <item>24 (0x02170900 / 0x02170A00 / 0x02170B2C): a spray of short-lived objects, one every 3 frames while its life
 /// lasts.</item>
 /// </list>
-/// The segment family 1–5, 14, 23 is in BattleObjShotSegments.cs; 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 are in
-/// BattleObjShotHoming.cs. Type 26 (0x0216B2A0) makes nothing and returns 0, so nothing is lost. Not translated: type 25
-/// (0x0216B9D8 / 0x0216C430, whose update walks entries from an unset register; see BattleObjShotSegments.cs): the record
-/// makes no shot, as when the creator fails. Display-only parts not drawn: type 13's effect flags (FUN_02155634) and the per-object effect flags of
-/// type 24 (node vfunc 0x94).
+/// The segment family 1–5, 14, 23, 25 is in BattleObjShotSegments.cs; 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 are in
+/// BattleObjShotHoming.cs. Type 26 (0x0216B2A0) makes nothing and returns 0, so nothing is lost. The node groups (vfunc 0x94: type 13's note track FUN_02155634, the
+/// shooter's group copied by FUN_0216ACC8 / FUN_0216C5F0 / FUN_02170B84) gate the hit-stop since 2026-12-16.
 /// </summary>
 public sealed partial class BattleShotManager
 {
-    /// <summary>The segment pool +0x1E7C: 9 slots of 0x108 bytes (types 24 and the segment family).</summary>
-    private int _segmentSlots = 9;
+    /// <summary>The segment pool +0x1E7C: 9 slots of 0x108 bytes (types 24 and the segment family), by owner. FUN_0216B514 /
+    /// 0x02170900 take the first slot whose +0x100 bit 0 is clear and set it; FUN_0216C55C / 0x02170B2C zero-fill the slot
+    /// (FUN_020517FC, 0x108 bytes), which also clears that bit.</summary>
+    private readonly BattleShot?[] _poolSlots = new BattleShot?[9];
+
+    /// <summary>The first free pool slot, taken for <paramref name="shot"/>; false when all 9 are in use.</summary>
+    private bool TakePoolSlot(BattleShot shot)
+    {
+        int i = Array.IndexOf(_poolSlots, null);
+        if (i < 0) return false;
+        _poolSlots[i] = shot;
+        shot.PoolSlot = i;
+        return true;
+    }
+
+    private void FreePoolSlot(BattleShot shot)
+    {
+        if (shot.PoolSlot >= 0 && _poolSlots[shot.PoolSlot] == shot) _poolSlots[shot.PoolSlot] = null;
+        shot.PoolSlot = -1;
+    }
 
     private bool CreateOther(BattleShot shot, BattleObj shooter, ref BattleShotArgs a, out BattleShot? result)
     {
@@ -107,7 +128,7 @@ public sealed partial class BattleShotManager
                 break;
             case 13: DestroyNoteShot(s); break;
             case 24: DestroySpray(s); break;
-            case 1: case 2: case 3: case 4: case 5: case 14: case 23:                  // 0x0216C55C / 0x0216C5BC
+            case 1: case 2: case 3: case 4: case 5: case 14: case 23: case 25:         // 0x0216C55C / 0x0216C5BC
                 DestroySegments(s);
                 break;
             case 6: case 10: case 16: case 18: case 12: case 20: case 17: case 19:     // 0x0216DD1C / 0x0216D4CC / 0x021708E4
@@ -510,6 +531,14 @@ public sealed partial class BattleShotManager
             t.SetMotion(node.Sprite.MotionId);
             shot.Notes = t;
             obj.Notes = t;
+            int p = -1;
+            uint bits = col.Flags34;
+            for (int i = 0; i < 4; i++)
+            {
+                if ((bits & 0x11) != 0) { p = i; break; }
+                bits = (bits & 0xFF) >> 1;
+            }
+            shot.NoteGroup = p >= 0 ? 0x1000u << p : 0;                                // FUN_02155634
             t.Update(node.Sprite.Frame, col.Move, node.FacingLeft);                    // Battle_NoteTrackCreate's FUN_02155688 call
         }
         PlaceFrom(col.Move, sm.X, sm.Y, a.X, a.Y);
@@ -519,13 +548,15 @@ public sealed partial class BattleShotManager
     }
 
     /// <summary>The note tracks of the type-13 shots (task 0x86000; Battle_NoteTrackCreate runs FUN_02155688 once at once,
-    /// then per frame): a motion change restarts the track (FUN_021554E0) and resumes the motion (FUN_02028330).</summary>
+    /// then per frame): a motion change restarts the track (FUN_021554E0) and resumes the motion (FUN_02028330). During a
+    /// hit-stop a track runs only while its group (<see cref="BattleShot.NoteGroup"/>) is in the world mask.</summary>
     public void UpdateNoteTracks()
     {
         for (int i = _live.Count - 1; i >= 0; i--)
         {
             var s = _live[i];
             if (s.Notes is not { } t || s.Obj is not { Node: BattleShotNode node, Move: { } m }) continue;
+            if (!_host.TaskRuns(s.NoteGroup)) continue;                                // off the run list in a hit-stop
             if (t.MotionId != node.Sprite.MotionId)
             {
                 t.SetMotion(node.Sprite.MotionId);
@@ -658,13 +689,12 @@ public sealed partial class BattleShotManager
     /// </summary>
     private void CreateSpray(BattleShot shot, BattleObj shooter, ref BattleShotArgs a)
     {
-        if (_segmentSlots == 0)
+        if (!TakePoolSlot(shot))
         {
             if (_logged.Add(-24)) _host.Log("Battle: shot type 24 with the segment pool full (the original then reads a slot at 0); no shot");
             shot.Flags |= 8;
             return;
         }
-        _segmentSlots--;
         shot.SprayObjs = new BattleObj?[0x20];
         shot.SprayAge = new short[0x20];
         shot.SprayX = a.X; shot.SprayY = a.Y;
@@ -683,7 +713,7 @@ public sealed partial class BattleShotManager
 
     /// <summary>FUN_02170B84(entry, shot +0x2C, shot): an object at +0x34 ± a random 0…6 − 3 px in x then y (FUN_02031070 %
     /// 7), facing +0x52, motion +0x40 / +0x44 by +0x54, args flags 0, +0x25 = +0x51; p34 = +0x48 &amp; 0xFFFF | 0x1000, p3C =
-    /// +0x4C &amp; 0xFFFF | 0x800. With the shooter: FUN_0216E820 (the effect flags vfunc 0x94 are display only); FUN_0216EB8C;
+    /// +0x4C &amp; 0xFFFF | 0x800. With the shooter: FUN_0216E820 and the shooter's node group (vfunc 0x94); FUN_0216EB8C;
     /// FUN_0216EC88(obj, shot, gravity off, 0, 0); move velocity = shot speed · direction &gt;&gt; 8; +0x78 |= 0x130000; object
     /// +0x30 = the shot; age 0.</summary>
     private void SprayOne(BattleShot s, int i)
@@ -701,6 +731,7 @@ public sealed partial class BattleShotManager
         if (obj is null) return;
         s.SprayAge![i] = 0;
         Bind(obj, shooter, s.Parent);
+        CopyGroup(obj, shooter);
         MoveSetup(obj, s, true, false, false);
         var m = obj.Move!;
         m.Vx = Vel(s.Speed, s.SprayDirX);
@@ -750,6 +781,6 @@ public sealed partial class BattleShotManager
         for (int i = 0; i < objs.Length; i++)
             if (objs[i] is { } o) { _objs.Remove(o); objs[i] = null; }
         s.SprayObjs = null;
-        _segmentSlots++;
+        FreePoolSlot(s);
     }
 }

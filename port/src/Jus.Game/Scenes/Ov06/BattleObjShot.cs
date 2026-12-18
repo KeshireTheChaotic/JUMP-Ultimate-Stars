@@ -121,9 +121,12 @@ public interface IBattleShotHost
     /// <summary>FUN_02031070 on the battle generator (FUN_0215B3E0 = random % n).</summary>
     IBattleRandom Random { get; }
     void Log(string message);
-    /// <summary>FUN_0206C7FC(id, 0, 0, 0) for a shot's shadow (FUN_0216ECE4): a shown effect widget, or null when no
-    /// mounted motion set has the id.</summary>
-    BattleEffect? Shadow(BattleObj shooter, int id) => null;
+    /// <summary>FUN_0206C7FC(id, 0, 0, 0) for an effect the caller re-parents to a node (the shadow FUN_0216ECE4, the
+    /// fade's 0x220007 in FUN_0216AF04): a shown effect widget at (0, 0), or null when no mounted motion set has the id.
+    /// <paramref name="shooter"/> (when given) has its variant archives mounted first.</summary>
+    BattleEffect? EffectWidget(BattleObj? shooter, int id) => null;
+    /// <summary>The hit-stop mask test for a task group (<see cref="BattleHitStop.Runs"/>); true outside a hit-stop.</summary>
+    bool TaskRuns(uint group) => true;
     /// <summary>A data abort on the ARM9: <see cref="JusGame.Halt"/> (the game freezes).</summary>
     void Abort(string reason) => Log(reason);
     /// <summary>FUN_020836B4 → collision manager +0x10C = 0x0207E018: the stage cell at the point is clear (its kind has a
@@ -163,11 +166,9 @@ public interface IBattleShotHost
 /// FUN_0216AC10, FUN_0216AC20, FUN_0216A8F0 / FUN_0216A910, and the object-based types 0, 15, 21, 22 (create 0x0216EEF4 →
 /// object init FUN_0216E3D0 → FUN_0216F100; update 0x0216F398, type 21 0x0216F7AC, type 22 0x0216F8D8; destroy 0x0216F99C
 /// → FUN_0216E5A0 / FUN_0216EE44).</para>
-/// <para>Types 7, 8, 9, 11, 13, 24 and 26 are in BattleObjShotTypes.cs, the segment family 1–5, 14, 23 in
-/// BattleObjShotSegments.cs, 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 in BattleObjShotHoming.cs. Not translated (the record
-/// makes no shot, as when the creator fails: the counter is given back): type 25 (0x0216B9D8 / 0x0216C430, see
-/// BattleObjShotSegments.cs). The shadow (record flag 2, FUN_0216ECE4) is drawn since 2026-12-16 (FUN_0216F398's floor
-/// search, 0x0216E1C0's grounded test). Display-only parts not drawn: the fade's alpha / scale tables (0x021729F8 / 0x02172A20; their step count is kept).</para>
+/// <para>Types 7, 8, 9, 11, 13, 24 and 26 are in BattleObjShotTypes.cs, the segment family 1–5, 14, 23, 25 in
+/// BattleObjShotSegments.cs, 6 / 10 / 16 / 18, 12 / 20 and 17 / 19 in BattleObjShotHoming.cs. The shadow (record flag 2, FUN_0216ECE4) is drawn since 2026-12-16 (FUN_0216F398's floor
+/// search, 0x0216E1C0's grounded test). The fade's node scale (0x021729F8 / 0x02172A20) is drawn since 2026-12-16.</para>
 /// </summary>
 public sealed partial class BattleShotManager
 {
@@ -283,6 +284,7 @@ public sealed partial class BattleShotManager
         }
         if (ObjectOf(shot) is { } o && o.Move is { } om)
         {
+            CopyGroup(o, shooter);
             o.Data30 = shot;
             om.Flags &= ~0x200u;
         }
@@ -458,6 +460,16 @@ public sealed partial class BattleShotManager
     public static BattleObj? ObjectOf(BattleShot s) =>
         s.Type is 1 or 5 or 14 or 0x17 or 0x18 or 0x19 ? null : s.Type is 2 or 3 or 4 ? s.SegShooter : s.Obj;
 
+    /// <summary>FUN_0216ACC8 / FUN_0216C5F0 / FUN_02170B84: node vfunc 0x94 with the shooter node's group +0x3C &amp;
+    /// 0x7FFFFFFF (FUN_0216ACC8 sets it on the object's nodes +8 and +0xC, one node in the port). Copied where the
+    /// port knows the shooter node's group (<see cref="IBattleObjNode.TaskGroup"/>: gimmicks 0x400, supports 0x10 &lt;&lt; p,
+    /// fighters 1 &lt;&lt; p: their object node is CharaData +8, inside the CharaData +0xC tree that FUN_0215F578's vfunc 0x94
+    /// = FUN_020249D0 sets recursively). The group gates the shot's motion in a hit-stop and its drawing.</summary>
+    private static void CopyGroup(BattleObj obj, BattleObj shooter)
+    {
+        if (shooter.Node?.TaskGroup is { } g && obj.Node is { } n && !ReferenceEquals(n, shooter.Node)) n.SetTaskGroup(g & 0x7FFFFFFF);
+    }
+
     /// <summary>FUN_0216AC10: +0x26 |= 1 (the end request the steered types read).</summary>
     public static void RequestEnd(BattleShot s) => s.Flags |= 1;
 
@@ -478,9 +490,14 @@ public sealed partial class BattleShotManager
     /// <summary>
     /// The task FUN_0216AF04 (priority 0x88000): per live shot that is not frozen: unless fading (+0x26 bit 0x40) its
     /// update (table 0x0217278C) runs and, without +0x26 bit 2, the life counts down (ending once it was below 0 before
-    /// the decrement); a fading shot steps its fade (8 steps, then hidden; the alpha / scale tables are display only). A
-    /// shot whose update returned 0 ends — unless record flag 0x2000 and it is not fading yet: then its object (if any)
-    /// starts the fade (effect 0x220007 on the node, step 0). Then FUN_0216B220.
+    /// the decrement); a fading shot (its object found by FUN_0216A910, else it ends) steps +0x1B and sets its node's
+    /// scale: x = 0x021729F8[step] (FUN_02169194 → FUN_020236CC → transform vfunc 0x28 = +0x34), y = 0x02172A20[step]
+    /// (FUN_02023700 → vfunc 0x2C = +0x38); both install the scaling transform (FUN_02023580) and set flag 4. At step 8
+    /// x = 0 and the node is hidden (vfunc 0xD8(0)), and the shot ends. The two tables are .bss filled on first use by
+    /// this function's own immediates (guards 0x021729F0 / 0x021729F4): x 1.0 → 0.04, y 1.0 → 1.25, a squash, not a fade
+    /// of the alpha. A shot whose update returned 0 ends — unless record flag 0x2000 and it is not fading yet: then its
+    /// object (if any) starts the fade: FUN_0206C7FC(0x220007, 0, 0, 0) re-parented to the object's node (vfunc 0xD4;
+    /// none without a node), step 0. Then FUN_0216B220.
     /// </summary>
     public void Update()
     {
@@ -497,8 +514,14 @@ public sealed partial class BattleShotManager
             else
             {
                 s.Fade++;
+                var sn = fo.Node as BattleShotNode;
+                sn?.SetScale(FadeScaleX[s.Fade], FadeScaleY[s.Fade]);
                 keep = s.Fade < 8;
-                if (!keep && fo.Node is { } n) n.Visible = false;
+                if (!keep && fo.Node is { } n)
+                {
+                    sn?.SetScale(0, FadeScaleY[s.Fade]);                                    // FUN_02169194(node, 0)
+                    n.Visible = false;
+                }
             }
             if (keep) continue;
             if ((s.Rec.Flags & 0x2000) == 0 || (s.Flags & 0x40) != 0)
@@ -508,13 +531,18 @@ public sealed partial class BattleShotManager
             }
             else if (ObjectOf(s) is { } o)
             {
-                if (o.Move is { } om) _host.Effect(0x220007, om.X >> 8, om.Y >> 8);
+                if (_host.EffectWidget(null, 0x220007) is { } fx && o.Node is not null && o.Move is { } om)
+                    fx.Parent = () => (om.X >> 8, om.Y >> 8);
                 s.Fade = 0;
                 s.Flags |= 0x40;
             }
         }
         EndPass();
     }
+
+    /// <summary>FUN_0216AF04's scale tables 0x021729F8 (x) / 0x02172A20 (y), indexed by the step +0x1B.</summary>
+    private static readonly int[] FadeScaleX = [0x1000, 0xE66, 0x999, 0x733, 0x4CC, 0x266, 0x199, 0x147, 0xF5, 0xA3];
+    private static readonly int[] FadeScaleY = [0x1000, 0x1066, 0x10CC, 0x1133, 0x1199, 0x1200, 0x1266, 0x12CC, 0x1333, 0x1400];
 
     /// <summary>FUN_0216B220: per ending shot: the counter is given back (when not 0), its destroy (table 0x021727F8), back
     /// to the pool.</summary>
@@ -720,7 +748,7 @@ public sealed partial class BattleShotManager
     /// </summary>
     private BattleEffect? MakeShadow(BattleObj shooter, BattleObj obj, int id, bool flip)
     {
-        if (_host.Shadow(shooter, id) is not { } e) return null;
+        if (_host.EffectWidget(shooter, id) is not { } e) return null;
         var m = obj.Col!.Move;
         e.Parent = () => (m.X >> 8, m.Y >> 8);
         e.Flipped = flip;
@@ -821,6 +849,17 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
         get => sprite.Rotation;
         set { sprite.Rotation = value; sprite.TexInset = true; }
     }
+    /// <summary>The node transform's scale (20.12), null until set (FUN_020236CC / FUN_02023700).</summary>
+    public (int X, int Y)? Scale => sprite.ScaleX is { } x && sprite.ScaleY is { } y ? (x, y) : null;
+    /// <summary>The group set by node vfunc 0x94 (the shooter's, FUN_0216ACC8 / FUN_0216C5F0 / FUN_02170B84); null =
+    /// not set, the motion is not gated.</summary>
+    public uint? TaskGroup { get; private set; }
+    public void SetTaskGroup(uint group) => TaskGroup = group;
+    /// <summary>FUN_020236CC + FUN_02023700: scale x and y. FUN_02023580 gives the node the scaling transform first.</summary>
+    public void SetScale(int x, int y) { sprite.ScaleX = x; sprite.ScaleY = y; }
+    /// <summary>FUN_02023700 alone: scale y; x keeps what the transform had — 1.0 when FUN_02023580 installs it (the ctor
+    /// 0x0202A6B8 copies the base transform's vfuncs 0x34 / 0x38 = 0x0202A730 / 0x0202A73C, both 1.0).</summary>
+    public void SetScaleY(int y) { sprite.ScaleX ??= 0x1000; sprite.ScaleY = y; }
     /// <summary>Motion controller vfunc 0xEC (0x0201BFA0 → 0x0201F93C): jump to the Marker key with value n.</summary>
     public BattleMotionJump? JumpToMarker(int n)
     {

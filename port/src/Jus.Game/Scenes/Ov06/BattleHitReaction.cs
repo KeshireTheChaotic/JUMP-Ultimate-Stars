@@ -8,8 +8,8 @@ namespace Jus.Game.Scenes.Ov06;
 ///
 /// The statistics counters 5 (damage state entry), 0x19 and 0x1A (+0x1A4, <see cref="BattleCharaInfo"/>) are counted.
 /// The ability-object calls (FUN_0215FCCC/FCE4/FED8/FC78 event 8) go to <see cref="BattleFighterCombat.Ability"/>.
-/// Not translated (HUD/statistics/effects): the inline +0x1A4 fields below +0x6E, FUN_0215B40C's CharaData effect reset, the element pre-handlers 0x02172190
-/// (effects 0x23000C/0x230004/0x230006 every 6/10 frames), the camera quake FUN_021520DC(8, 4, 8) and the
+/// The element pre-handlers 0x02172190 (<see cref="ElementFrame"/>) and the element SE 0x021713D8 are translated.
+/// Not translated (HUD/statistics/effects): the inline +0x1A4 fields below +0x6E, FUN_0215B40C's CharaData effect reset, the camera quake FUN_021520DC(8, 4, 8) and the
 /// landing effect 0x230001 (passed to <see cref="IBattleFighterHooks.Effect"/>), the held-hit branch's effect,
 /// FUN_0215911C. FUN_0207CE7C / FUN_0207CEC8 (collision object +0x3C bit 0x10000000) go through
 /// <see cref="IBattleFighterHooks.SetObjectFlags"/> (held hit, end of the get-up roll); the +0x40 bit 0x10000000 of
@@ -24,6 +24,11 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
     public const uint ReactionMotionsAddress = 0x021713E8;
     /// <summary>ov06 0x02171478: the heavier reaction once +0x10E reaches 600 (s8, −1 = none; 16 entries).</summary>
     public const uint HeavierReactionAddress = 0x02171478;
+
+    /// <summary>ov06 0x021713D8: the SE (arc 0x7A) by element, played on the damage state's first frame (u8, 4 entries).</summary>
+    public const uint ElementSeAddress = 0x021713D8;
+    /// <summary>The bytes at <see cref="ElementSeAddress"/>; null = not loaded (no SE).</summary>
+    public byte[]? ElementSe { get; set; }
 
     /// <summary>The joints (BattleColJoint.cs) for the releases of the pit entry; null = none.</summary>
     public BattleColJoints? Joints { get; set; }
@@ -173,6 +178,8 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
             c.KnockVy = (short)(c.Col.KnockY * 0x48 / 100);
             c.Reactor = Start(c.Reaction);
             c.Info?.Count(5);                                                    // FUN_0215AED0(+0x1A4, 5)
+            if (c.Element11E != 0 && ElementSe is { } se && c.Element11E < se.Length)
+                hooks.PlaySe(0x7A, se[c.Element11E]);                            // FUN_0207342C(0x7A, 0x021713D8[+0x11E])
             c.Phase1E9 = 0;
             if (c.Col.Joints.Count != 0)                                         // held (+0x28 joints, BattleColJoint.cs)
             {
@@ -181,11 +188,41 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
                 c.Reactor = Start568;                                            // 0x0215B568 instead of the table
             }
         }
+        ElementFrame(c);                                                         // 0x02172190[+0x11E](chara)
         if (!c.Reactor!(c)) return;
         c.Element11E = 0;
         if (c.StatusA0 == 0x12) { hooks.SetMotion(c, 0xB); hooks.RequestState(c, 0x11, BattleFighterState.Status12); return; }
         if (c.StatusA0 == 0x20) { hooks.RequestState(c, 0x12, BattleFighterState.Status20); return; }
         if (!hooks.TryFall(c)) hooks.Stand(c);
+    }
+
+    /// <summary>The element pre-handlers 0x02172190 by +0x11E, run every damage-state frame before the reaction
+    /// handler: 0 = 0x0215B244 (nothing); 1 = FUN_0215B248: +0x1E9 +1, while it was below 5 the colour work is cleared
+    /// (+0x5C = 0, +0x54 = −1), else +0x1E9 = 0, effect 0x23000C (FUN_0215B348) and colour code 0x11 (FUN_0215B2B0);
+    /// 2 = FUN_0215B2D0: every tenth frame (+0x1E9 above 8) effect 0x230004; 3 = FUN_0215B300: every tenth frame effect
+    /// 0x230006 and colour code 0x20.</summary>
+    private void ElementFrame(BattleFighterCombat c)
+    {
+        switch (c.Element11E)
+        {
+            case 1:
+                if (c.Phase1E9++ < 5) { hooks.ClearColour(c); return; }
+                c.Phase1E9 = 0;
+                hooks.RandomEffect(c, 0x23000C);
+                hooks.SetColour(c, 0x11);
+                return;
+            case 2:
+                if (c.Phase1E9++ < 9) return;
+                c.Phase1E9 = 0;
+                hooks.RandomEffect(c, 0x230004);
+                return;
+            case 3:
+                if (c.Phase1E9++ < 9) return;
+                c.Phase1E9 = 0;
+                hooks.RandomEffect(c, 0x230006);
+                hooks.SetColour(c, 0x20);
+                return;
+        }
     }
 
     /// <summary>The exit 0x0215B174.</summary>

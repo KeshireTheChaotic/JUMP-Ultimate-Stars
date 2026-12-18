@@ -166,6 +166,9 @@ public interface IBattleAiWorld
     byte[]? AiFile(string path) => null;
     /// <summary>Save image (0x020B02B8) +0xA14 bit <paramref name="n"/> (read by the result rating 0x021793A8).</summary>
     bool SaveFlagA14(int n) => false;
+
+    /// <summary>The original stops here (an ARM data abort); the port halts the game (JusGame.Halt). Test worlds throw.</summary>
+    void Abort(string reason) => throw new InvalidOperationException(reason);
 }
 
 /// <summary>A character-owned object read by the attack command FUN_0217CAB4 (see <see cref="IBattleAiWorld.Shot"/>).</summary>

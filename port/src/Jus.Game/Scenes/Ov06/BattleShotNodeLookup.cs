@@ -158,7 +158,10 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
 /// 0x0209CEF8, ctor 0x0201B988) is built in loop mode (+0x32 bit 1, ctor (flags &amp; 0xE2) | 2), and its step 0x0201BDEC
 /// (vfunc 0xC8, run by the motion task FUN_0201C118) only calls the end (vfunc 0x70 = 0x02012340) on the non-loop branch
 /// (asm 0x0201BE20…0x0201BE30), so <see cref="Ended"/> stays false. For the clone path the controller is a
-/// jus_Class_0209cac0 (step 0x0201F7EC), not traced: no ROM record reaches it.</item>
+/// jus_Class_0209cac0: its step 0x0201F7EC first runs the base step 0x0209CEF8 vfunc_50 (the same end rule), then only
+/// the FF8n → FF0n marker loop (vfunc 0xEC = 0x0201BFA0 → 0x0201F93C) when a marker track is bound (+0x54, set by the
+/// binder 0x0201F11C for the track at property +0x6A). The index −1 binding binds no record, so +0x54 stays 0 (cleared
+/// at 0x0201F11C) and the clone path ends like the node path (checked 2026-12-16).</item>
 /// <item>Reachability: gt_b_02 record 1 (type 7) is the only record whose motion has no set, and nothing fires it (no note
 /// command 2 with argument 1 in any gt_b_02 motion set, no follow-up +0x1C / +0x1D and no type-22 +0x1E pointing at it;
 /// BattleShotPlayerTests).</item>

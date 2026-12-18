@@ -73,7 +73,7 @@ public sealed partial class BattleScene
             if (!shown) continue;
             var (sx, sy) = ToScreen(f.X >> 8, f.Y >> 8);
             var sprite = f.Sprite;
-            list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy))));
+            list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy), 1u << Array.IndexOf(_fighters, f))));   // FUN_0215F578 (recursive FUN_020249D0)
         }
         if (_objMan is not null)
             foreach (var o in _objMan.Live)
@@ -84,9 +84,9 @@ public sealed partial class BattleScene
                 _objectOrder[node] = (e.Order, node.Visible);
                 if (!node.Visible) continue;
                 var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
-                list.Add((e.Order, new(e.Order.DrawPrio, 0xFF, s => node.Draw(s, sx, sy))));
+                list.Add((e.Order, new(e.Order.DrawPrio, 0xFF, s => node.Draw(s, sx, sy), node.TaskGroup)));   // 0x10 << p (FUN_0215F3E0)
             }
-        return Sorted(list);
+        return Sorted(list).Where(DrawGroupShown);
     }
 
     /// <summary>Every drawable of display 0x0203B404 in draw-list order (back to front).</summary>
@@ -103,7 +103,7 @@ public sealed partial class BattleScene
                 live.Add(node);
                 if (node is BattleSupportNode) continue;                            // OBJ (ObjDrawables)
                 var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
-                var d = new BattleTopCompositor.Drawable(node.DrawPrio ?? 0, 0xFF, s => node.Draw(s, sx, sy));
+                var d = new BattleTopCompositor.Drawable(node.DrawPrio ?? 0, 0xFF, s => node.Draw(s, sx, sy), node.TaskGroup);
                 if (node.DrawPrio is not { } dp) { unordered.Add(d); continue; }
                 if (!_objectOrder.TryGetValue(node, out var e)) e = (new Widget { DrawPrio = dp }, node.Visible);
                 if (e.Order.DrawPrio != dp) e.Order.DrawPrio = dp;
@@ -118,16 +118,16 @@ public sealed partial class BattleScene
         AddStage(_marker?.Stage);
         AddStage(_tutorial?.TopStage);
         AddStage(_battleOverlays?.Top);
-        AddStage(_statusIconStage);
-        foreach (var pursuer in _pursuers.Values)
+        AddStage(_statusIconStage, StatusIconGroup);                                // FUN_021586D0: vfunc 0x94(1 << player)
+        foreach (var (pf, pursuer) in _pursuers)
             if (pursuer.Node is { } node && pursuer.Order.Visible)
             {
                 var (x, y) = ToScreen(pursuer.X >> 8, pursuer.Y >> 8);
-                list.Add((pursuer.Order, new(pursuer.Order.DrawPrio, 0xFF, s => node.Draw(s, x, y))));
+                list.Add((pursuer.Order, new(pursuer.Order.DrawPrio, 0xFF, s => node.Draw(s, x, y), 1u << Array.IndexOf(_fighters, pf))));   // FUN_021618E4
             }
-        return unordered.Concat(Sorted(list));
+        return unordered.Where(DrawGroupShown).Concat(Sorted(list).Where(DrawGroupShown));
 
-        void AddStage(Stage? stage)
+        void AddStage(Stage? stage, Func<Widget, uint?>? groupOf = null)
         {
             if (stage is null) return;
             foreach (var w in stage.DrawOrder(0))
@@ -139,10 +139,21 @@ public sealed partial class BattleScene
                     widget.Alpha = 0x1000;
                     widget.Draw(s);
                     widget.Alpha = a;
-                })));
+                }, groupOf?.Invoke(widget))));
             }
         }
     }
+
+    /// <summary>The draw walk's group test (jus_Class_02096658::vfunc_06 0x02031EAC): an entry is drawn when its owner
+    /// (+0x38, the widget: ALWidgetBase ctor 0x02021848 → FUN_02021FF4 → ctor 0x02014604, or the clone's new widget via
+    /// 0x0201476C) is null or display +0x4C &amp; widget +0x3C ≠ 0. FUN_0214E284 sets +0x4C = (battle +0x14C &amp; +0x150) | 0x800
+    /// on both displays. Drawables whose group is not traced (null) are always drawn.</summary>
+    private bool DrawGroupShown(BattleTopCompositor.Drawable d) =>
+        DrawGroupVisible(ObjectGroups14C, ObjectGroups150, d.Group);
+
+    /// <summary>The test of <see cref="DrawGroupShown"/> for battle +0x14C / +0x150 and a drawable's group.</summary>
+    public static bool DrawGroupVisible(uint groups14C, uint groups150, uint? group) =>
+        group is not { } g || (((groups14C & groups150) | 0x800u) & g) != 0;
 
     /// <summary>Draw-list order (FUN_02031EAC): higher DrawPrio &gt;&gt; 4 first, equal keys oldest insertion first.</summary>
     private static IEnumerable<BattleTopCompositor.Drawable> Sorted(List<(Widget Order, BattleTopCompositor.Drawable D)> list) =>

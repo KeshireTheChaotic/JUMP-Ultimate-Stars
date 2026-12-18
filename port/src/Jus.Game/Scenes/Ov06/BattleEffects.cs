@@ -58,6 +58,19 @@ public sealed class BattleEffect
     public bool Dead { get; internal set; }
     /// <summary>Destroy the node now (vfunc 8 / 0xC); it is dropped at the next <see cref="BattleEffects.Step"/>.</summary>
     public void Remove() => Dead = true;
+    /// <summary>The widget's update group (vfunc 0x94; the draw walk tests it, see
+    /// <see cref="BattleTopCompositor.Drawable.Group"/>): 0x100 for FUN_0206C7FC / CommonEffect_Init's templates, else
+    /// what the caller sets; null = not traced.</summary>
+    public uint? Group { get; set; }
+    /// <summary>FUN_02023894 with the bound motion: the binder 0x0201F11C runs again (vfunc 0xD4) and zeroes the time
+    /// (+0x38 / +0x3C); then vfunc 0x6C clears the ended flag.</summary>
+    public void Rebind()
+    {
+        _time = 0;
+        _started = false;
+        Ended = false;
+        _sprite.SetFrame(0);
+    }
     /// <summary>The motion is paused (node +0x28 bit 1: FUN_020282F4 sets, FUN_02028330 clears).</summary>
     public bool Paused { get; set; }
     /// <summary>Per-frame callback (FUN_02028384 task callbacks such as FUN_02159BEC), run after the motion step.</summary>
@@ -223,6 +236,7 @@ public sealed class BattleEffects
         if (e is null) return null;
         e.X = x; e.Y = y;
         e.DrawPrio = BattleDrawable.EffectDrawPrio;                                // FUN_0206C7FC: drawable vfunc 0x10(0x80000)
+        e.Group = 0x100;                                                           // FUN_0206C7FC: vfunc 0x94(0x100)
         e.Visible = true;                                                          // vfunc 0xD8(1)
         return e;
     }
@@ -235,6 +249,7 @@ public sealed class BattleEffects
         var e = Create(id, out int templatePrio);
         if (e is null) return null;
         e.DrawPrio = templatePrio;
+        e.Group = 0x100;                                                           // the template's group (CommonEffect_Init), copied by 0x0202716C
         e.Visible = true;
         return e;
     }
@@ -260,6 +275,7 @@ public sealed class BattleEffects
         if (e is null) return null;
         e.X = x; e.Y = y;
         e.DrawPrio = BattleDrawable.EffectDrawPrio;
+        e.Group = 0x100;                                                           // FUN_0206C7FC: vfunc 0x94(0x100)
         e.Visible = true;
         return e;
     }
@@ -326,6 +342,6 @@ public sealed class BattleEffects
     {
         foreach (var e in _active)
             if (!e.Dead && e.Visible)
-                yield return (e.Order, new BattleTopCompositor.Drawable(e.DrawPrio, e.Alpha8, s => e.Draw(s, toScreen)));
+                yield return (e.Order, new BattleTopCompositor.Drawable(e.DrawPrio, e.Alpha8, s => e.Draw(s, toScreen), e.Group));
     }
 }

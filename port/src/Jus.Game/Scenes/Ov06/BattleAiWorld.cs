@@ -173,6 +173,9 @@ internal sealed class BattleAiWorld(
     /// FUN_0208369C(category): the object manager's lists (BattleScene.Objects.cs; set by the scene).</summary>
     public IReadOnlyList<AiFieldObject> FieldObjects(int category) => FieldObjectSource?.Invoke(category) ?? [];
     public Func<int, IReadOnlyList<AiFieldObject>>? FieldObjectSource { get; set; }
+    /// <summary>The game's halt (JusGame.Halt) for the original's data aborts.</summary>
+    public Action<string>? AbortSink { get; set; }
+    public void Abort(string reason) { if (AbortSink is { } a) a(reason); else throw new InvalidOperationException(reason); }
     /// <summary>Note track +0x80 / +0x84 of player p's character object (BattleScene.Objects.cs; set by the scene).</summary>
     public AiShot? Shot(int player, int slot) => ShotSource?.Invoke(player, slot);
     public Func<int, int, AiShot?>? ShotSource { get; set; }

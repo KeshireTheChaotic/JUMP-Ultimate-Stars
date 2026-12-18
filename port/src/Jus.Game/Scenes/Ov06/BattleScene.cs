@@ -91,7 +91,10 @@ public sealed partial class BattleScene : ISceneTask
         public BattleBox? Box, PrevBox;
 
         public bool FacingLeft => Sprite.Flipped;
-        public void SetFacing(bool left) => Sprite.Flipped = left;
+        /// <summary>FUN_02083950's FUN_0207506C: the flip, and the facing swap for a character whose table word has bit 0.</summary>
+        public void SetFacing(bool left) => Sprite.SetFacing(left, FacingSwap);
+        /// <summary>CharaData +0x8E: bit 0 of the battle character table word (0x020924B4 + c·8, FUN_02074728).</summary>
+        public bool FacingSwap { get; set; }
         public int Motion { get; private set; }
 
         /// <summary>FUN_0215F278: motion base + n on the sprite node; the note track follows the motion.</summary>
@@ -145,6 +148,10 @@ public sealed partial class BattleScene : ISceneTask
     private readonly Ov06KomaTable _komas;
     private readonly Func<int, int, BattleCharaParams>? _params;
     private readonly JusTables? _tables;
+
+    /// <summary>CharaData +0x8E for battle character <paramref name="character"/>: bit 0 of 0x020924B4 + c·8 (FUN_02074728).</summary>
+    private static bool FacingSwapOf(JusTables? tables, int character) =>
+        tables?.BattleCharaNames is { } n && (uint)character < (uint)n.Length && (n[character].Base & 1) != 0;
     private readonly BattleChrBTable? _chrB;
     private readonly BattleDeckUiDisplay? _deckUi;
     private readonly int _music = -1;
@@ -292,7 +299,9 @@ public sealed partial class BattleScene : ISceneTask
                 RespawnX = start.X, RespawnY = start.Y, RespawnLeft = left,
                 Col3C = TeamMask(game, i, setup.PlayerCount) | 0x23C000 | 0x400000 | ((1u << i) << 4),
                 Col38 = (koma.SizeNibbles & 0xF) == 1 ? 0x20u : 0,                  // FUN_02157114 (koma +0xB low nibble 1)
+                FacingSwap = FacingSwapOf(tables, koma.Character),
             };
+            f.SetFacing(left);                                                      // FUN_021570EC → FUN_02157024 → FUN_02083950(obj, +0x1EA)
             f.Move.X = f.Move.PrevX = start.X;
             f.Move.Y = f.Move.PrevY = start.Y;
             _moves.Add(f.Move);
@@ -399,7 +408,7 @@ public sealed partial class BattleScene : ISceneTask
             try { aiParam = res.Read(Ov11.BattleAiParamFile.Path); } catch (FileNotFoundException) { }
             var world = new BattleAiWorld(setup, game.Globals, i => _fighters.ElementAtOrDefault(i), i => _decks.ElementAtOrDefault(i),
                 () => _flow, _stage, tables?.BattleCollision, _params, _chrB, tables, res, _colMan, () => _floorCol)
-            { FieldObjectSource = AiFieldObjects, ShotSource = AiShot, ChrS = ChrS() };                // object manager / shots (Objects.cs)
+            { FieldObjectSource = AiFieldObjects, ShotSource = AiShot, ChrS = ChrS(), AbortSink = game.Halt };                // object manager / shots (Objects.cs)
             if (tables is not null)
             {
                 _ai = new Ov11.BattleAi(world, Ov11.BattleAiTables.From(tables), aiParam, setup.PlayerCount, game.BattleRandom, p.Log);
@@ -488,7 +497,9 @@ public sealed partial class BattleScene : ISceneTask
         ClearTrackShots(player);                                                    // FUN_021585B8 (0x02157358)
         f.Notes = new BattleNoteTrack(motions);
         SubscribeNotes(f);
-        f.Sprite = new Ov06CharaSprite(bank, motions, baseId) { Flipped = left, Visible = f.Sprite.Visible };
+        f.Sprite = new Ov06CharaSprite(bank, motions, baseId) { Visible = f.Sprite.Visible };
+        f.FacingSwap = FacingSwapOf(_tables, koma.Character);
+        f.SetFacing(left);                                                          // FUN_02157434 / FUN_02083950
         f.Colour = Colour(bank);                                                    // the new koma's CharaData colour work
         if (_tables is not null)
         {
@@ -594,7 +605,7 @@ public sealed partial class BattleScene : ISceneTask
         var input = _game.Platform.Input;
         _ai?.LatchDevices();                                                        // pads latch before the task list (FUN_02034690)
         _tutorial?.LatchDevices();
-        _tutorial?.UpdateScript(input);                                             // CommonTutorial script task (0x80000)
+        _tutorial?.UpdateScript(input, _flow is { Pause.Paused: true });           // script + sprite node tasks (0x80000); the sprites stop with the world as before
         _flow?.UpdatePause(input);                                                  // pause task 0x82000
         bool frozen = _flow is { Pause.Paused: true };
         if (!frozen) StepWorld(input);                                              // the world tasks, main task at 0x9A000
@@ -883,6 +894,7 @@ public sealed partial class BattleScene : ISceneTask
             f.SetFacing(f.RespawnLeft);
         }
         public void SnapPursuer(int player) => s.SnapPursuer(player);              // FUN_02161888 (BattleScene.CharacterOverlays.cs)
+        public void HoldCamera(int player, bool on) => s._camera.Hold(player, on);   // DAT_02172968 +0x2E bit 0
         public void CameraNext() => s._camera.FollowNext();
         public bool Local(int player) => player == s._setup.LocalPlayer;
         public void CancelHitStop() => s._flow?.CancelHitStop();
@@ -943,7 +955,7 @@ public sealed partial class BattleScene : ISceneTask
             s._effects.Clear();                                                      // FUN_0206C5B4
             s._items?.DestroyAll();                                                  // FUN_021620C0 → FUN_02164CA8 → FUN_02165490
         }
-        public bool Watching => false;
+        public bool Watching => CommState.Fun02087724(s._game.Globals.Battle, s._game.Platform.Log) == 2;   // FUN_02087724() == 2
         public void CameraTarget(int player) => s._camera.Follow(player);
         /// <summary>The demo's motion length: FUN_02153354 → FUN_02023894 plays motion resource + cell of the row's
         /// archive, and its motion-end event fires the callbacks.</summary>

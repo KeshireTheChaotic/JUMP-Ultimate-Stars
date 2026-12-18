@@ -28,6 +28,9 @@ public interface IBattleObjNode
     /// from the creator (not traced). During the hit-stop the node's motion runs only while
     /// <see cref="BattleHitStop.Runs"/>.</summary>
     uint? TaskGroup => null;
+    /// <summary>Node vfunc 0x94 (ALObjectImp::vfunc_37 0x0202843C: group +0x3C = g | 0x80000000) where a node keeps it;
+    /// a no-op for nodes the port does not gate.</summary>
+    void SetTaskGroup(uint group) { }
 }
 
 /// <summary>
