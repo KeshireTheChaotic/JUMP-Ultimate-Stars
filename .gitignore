@@ -31,3 +31,8 @@ TestResults/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Reverse-engineering data and notes stay local
+reverse_engineering/
+RE_GAP_AUDIT_*.md
+.unsnooze/
