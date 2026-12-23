@@ -21,8 +21,9 @@ namespace Jus.Game.Scenes.Ov06;
 /// status 0x1C (the attacker's chara +0xB4 motion, written by support note command 0x10 FUN_02159C7C) is translated
 /// (<see cref="StatusPictureFrame"/>, hidden at the slot-1 end). Not translated: the drawn object-group filter of display +0x4C
 /// (<see cref="IBattleStatusWorld.ObjectGroups"/> keeps the battle-work masks only). FUN_02087724() (communication
-/// state; 2 skips statuses 0x11 / 0x1C / 0x1D at 0x02159434 / 0x021596E0 / 0x021597F8) is 0 outside a communication
-/// session (<see cref="CommState"/>), so the checks never skip.
+/// state; 2 skips statuses 0x11 / 0x1C / 0x1D at 0x02159434 / 0x021596E0 / 0x021597F8) is followed for what is drawn.
+/// "Resisted" (FUN_0215986C) still ends 0x1C / 0x1D on a watching machine, where the original lets them go on: it changes
+/// the battle, and every machine of a rollback session has to compute the same one.
 /// </summary>
 public sealed partial class BattleFighterLink
 {
@@ -271,7 +272,7 @@ public sealed partial class BattleFighterLink
                 if (s.Timer == 0) StartSlowState();                              // FUN_0215BF70
                 return true;
             case 0x02159434:                                                     // status 0x11
-                if (World?.Local(Player) != true)
+                if (World?.Local(Player) != true && StatusWorld?.Watching != true)
                 {
                     if (StatusWorld?.LocalChara is { } lc && ((lc.AbilityBits2 >> 3) & 1) != 0) { ShowToOthers(); return true; }   // ability 0x23
                     StatusWorld?.ObjectGroups(0, 1u << Player, null);            // FUN_0214E2D8(1 << player)

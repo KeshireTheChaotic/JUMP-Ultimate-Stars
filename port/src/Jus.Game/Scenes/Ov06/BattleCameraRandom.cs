@@ -58,6 +58,10 @@ public sealed class Mt19937
 
     private static uint Twist(uint u, uint v) => (((u & 0x80000000u) | (v & 0x7FFFFFFFu)) >> 1) ^ ((v & 1) != 0 ? 0x9908B0DFu : 0u);
 
+    /// <summary>A value that differs as soon as two generators have drawn a different number of times or were seeded
+    /// differently (for comparing machines; the original has no such query).</summary>
+    public uint StateWord => _mt[0] ^ (uint)_left * 0x9E3779B1u;
+
     /// <summary>FUN_02031070.</summary>
     public uint Next()
     {

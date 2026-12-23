@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov01;
+using Jus.Game.Net.Comm;
 
 namespace Jus.Game.Scenes.Ov05;
 
@@ -42,16 +43,15 @@ namespace Jus.Game.Scenes.Ov05;
 /// - Leaving: FUN_021605B0 (window via func_0x021BAC28, groups locked), FUN_021605F8 (by message id / answer),
 ///   FUN_02160674 / FUN_02160698 (refocus +0x58, unlock), FUN_021603FC / FUN_02160418 (fade, commit per mode, exit
 ///   code DAT_020AFCB8 = +8).
+/// - Mode 3: a friend code goes on the friend list (<see cref="WiFiGame.AddFriendCode"/>); message 0x34 / 0x35 / 0x36 / 0x46.
 /// - Mode 4: <see cref="DeckPassword.Check"/> (FUN_02161D6C) and <see cref="DeckPassword.Store"/>.
 ///
 /// Not translated:
-/// - Mode 3 submit: func_0x0219C43C / func_0x021A28D4 (ov10 WiFiGame registration) decide the message 0x34 / 0x35
-///   / 0x36 / 0x46; the game is halted there.
 /// - The focus skins (ALWidgetBase::RegistSkin 0x021B3B7C with the draw links FUN_02160B50 / 0x02160BA8 / 0x02160C00,
 ///   their callbacks FUN_02160C58 / FUN_02160CBC, and the per-control instances FUN_021B7744): the port draws the
 ///   registered skin sprite (control record +0x20: 1 = 0x801011, 2 = 0x801012 at (0, −1); keys 0x801010 at (1, 0)
-///   with CommonPaletteAnime kind 5 on colour 0x41) on the focused widget of the focused group, and plays FUN_02160C58's
-///   SE 0x78/3 when the focus moves onto an unlocked control. When the engine calls those callbacks is not read.
+///   with CommonPaletteAnime kind 5 on colour 0x41) on the focused widget of the focused group. FUN_02160C58's SE follows
+///   the engine's timing (<see cref="FocusFollow{T}"/>).
 /// - Whether 0x80000002 (repeat) pad messages reach the shortcut controls (vfunc_31 0x021B6470; the listener list of
 ///   FUN_02028F98 is not read): shortcuts fire on the trigger only (0x021B54C4).
 /// - Layer composition: BG priorities from the create calls (mode_bg 0, txt_bg 3, text BG1 0; input_bg 3, font 2);
@@ -112,7 +112,7 @@ public sealed class InputScene : ISceneTask
     private readonly Widget?[] _controls = new Widget?[13];
     private readonly Widget[] _keyW = new Widget[80];
     private int _ctlSlide;                                    // the control group's motion time (frames)
-    private Widget? _skinLeaf;
+    private readonly FocusFollow<Widget> _follow = new();
     private readonly PadRepeat _pad = new();
 
     // art
@@ -133,6 +133,8 @@ public sealed class InputScene : ISceneTask
 
     public int Mode { get; }
     public bool Finished { get; private set; }
+    /// <summary>The window message shown, if any (for tests).</summary>
+    public int? Message => _window.Open ? _window.MessageId : null;
     public Ov05MessageWindow Window => _window;
     public int Page => _page;
     public int Caret => _caret;
@@ -293,7 +295,6 @@ public sealed class InputScene : ISceneTask
                 break;
         }
         game.Fade.Start(FadeKind.FromBlack, 1);                              // FUN_02073EBC(2, 1)
-        _skinLeaf = Leaf;
     }
 
     private Widget K(int row, int col) => _keyW[row * 10 + col];
@@ -349,6 +350,7 @@ public sealed class InputScene : ISceneTask
         if (w.G.Child is { } old) old.Focus = false;
         w.Focus = true;
         w.G.Child = w;
+        _follow.Request(w);
         if (w.Key && !Locked(w)) Sound(3);                                   // FUN_02161008: flag 1, FUN_021B712C, SE 0x78/3
     }
 
@@ -358,6 +360,7 @@ public sealed class InputScene : ISceneTask
         if (g.Focus) return;
         (g == _ctl ? _keys : _ctl).Focus = false;
         g.Focus = true;
+        if (g.Child is { } c) _follow.Request(c);                            // SetState(2) on the children (0x021B7B4C)
     }
 
     /// <summary>vfunc 0x15C → SetState(4) (FUN_021B59A4): +0xB1 locks all input (DAT_021D5160 = −1), else for 2
@@ -380,13 +383,10 @@ public sealed class InputScene : ISceneTask
         w.Pressed = false;
     }
 
-    /// <summary>FUN_02160C58 (stand-in, see the class notes): SE 0x78/3 when the focus moved onto an unlocked control.</summary>
-    private void SkinFollow()
+    /// <summary>FUN_02160C58 (skins 1 and 2, the controls): SE 0x78/3 unless locked. The keys' FUN_02160CBC has none.</summary>
+    private void SkinFollow(Widget w, bool jump)
     {
-        var leaf = Leaf;
-        if (leaf == _skinLeaf) return;
-        _skinLeaf = leaf;
-        if (leaf is { Key: false } && !Locked(leaf)) Sound(3);
+        if (!w.Key && !Locked(w)) Sound(3);
     }
 
     private void Dispatch()
@@ -397,13 +397,12 @@ public sealed class InputScene : ISceneTask
         if (input.TouchEdge() && Hit(input.TouchX, input.TouchY) is { } hit
             && NativeTouch.Dispatch(input, true, true, immediate: true, locked: Locked(hit)) != TouchDispatch.None)
             Touch(hit);
-        SkinFollow();
         if (Leaf is { } leaf && !Locked(leaf))
         {
             if ((trg & 0x10) != 0) Press(leaf);                              // 0x80000000, decide mask +0xB8 = 0x10 (+0xA5 = 0)
             else if ((rep & 0x10) == 0) Follow(leaf, rep);                   // 0x80000002, +0xA4 = 1
         }
-        SkinFollow();
+        _follow.Update(SkinFollow);
         foreach (var w in _controls)                                         // 0x021B54C4: +0xC0 shortcut masks on the trigger
         {
             if (w is null || w.Shortcut == 0 || (trg & (uint)w.Shortcut) != (uint)w.Shortcut || Locked(w)) continue;
@@ -411,7 +410,6 @@ public sealed class InputScene : ISceneTask
             if (w.Ab) { SetFocus(w); FocusGroup(w.G); }
             Press(w);
         }
-        SkinFollow();
     }
 
     /// <summary>The collision boxes (half-open, relative to the widget's position).</summary>
@@ -501,7 +499,6 @@ public sealed class InputScene : ISceneTask
                 ControlHandler(w);
             }
         }
-        SkinFollow();
     }
 
     // ------------------------------------------------------------------ handlers
@@ -609,10 +606,16 @@ public sealed class InputScene : ISceneTask
         int message;
         if (Mode == 3)
         {
-            Halt("Input: mode 3 registration (ov10 func_0x0219C43C / func_0x021A28D4) is not translated");
-            return;
+            message = WiFiGame.AddFriendCode(_game, WiFiGame.ParseCode(_value)) switch   // 0x0219C43C, 0x021A28D4
+            {
+                WiFiFriendResult.Added => 0x36,
+                WiFiFriendResult.AlreadyThere => 0x35,
+                WiFiFriendResult.OwnCode => 0x46,
+                _ => 0x34,
+            };
+            Sound(message == 0x36 ? 0 : 2);
         }
-        if (Mode == 4)
+        else if (Mode == 4)
         {
             message = 0x76;
             if (DeckPassword.Check(_game, _value, out var player, out var deck)) // FUN_02161D6C(0x02172374, 0x021723C0, value)
@@ -792,7 +795,6 @@ public sealed class InputScene : ISceneTask
                 }
                 break;
         }
-        SkinFollow();
         BgTasks();
         _header.Update(); _caption.Update(); _caretSprite.Update(); _up.Update(); _down.Update();
         _arrows[0].Update(); _arrows[1].Update();

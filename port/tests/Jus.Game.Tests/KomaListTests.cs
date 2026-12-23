@@ -105,7 +105,7 @@ public sealed class KomaListTests
         Frame(list, PadButtons.Down);
         Assert.Equal(0, list.Cursor);
         Assert.Equal(0, list.Scroll);
-        Assert.Empty(_p.SoundLog.Effects);             // no key sound in ov05 (DAT_021D514C = 0)
+        Assert.All(_p.SoundLog.Effects, e => Assert.Equal((0x78, 3), e));   // the skin's FUN_02150724, once per row
     }
 
     [Fact]
@@ -154,6 +154,7 @@ public sealed class KomaListTests
         Assert.True(i >= 0);
         Assert.False(list.Available(list.Entries[i]));
         while (list.Cursor != i) { Frame(list, PadButtons.Down); Frame(list); }
+        _p.SoundLog.Effects.Clear();
         _events.Clear();
         Frame(list, PadButtons.A);
         Assert.Equal([(0x78, 2)], _p.SoundLog.Effects);
@@ -167,6 +168,7 @@ public sealed class KomaListTests
         var list = Ready();
         int i = list.Entries.ToList().FindIndex(list.Available);
         while (list.Cursor != i) { Frame(list, PadButtons.Down); Frame(list); }
+        _p.SoundLog.Effects.Clear();
         var k = list.Entries[i];
         var save = _g.Globals.Save.Image.Data;
         save[0x968 + (k.Id >> 5) * 4 + ((k.Id & 31) >> 3)] |= (byte)(1 << (k.Id & 7));
@@ -215,5 +217,111 @@ public sealed class KomaListTests
         Assert.Equal((0, 2, (int?)null), _events.First(e => e.Ev == 0));
         Assert.True(list.Enabled);
         Assert.False(AlWidgetState.InputLockAll);
+    }
+    /// <summary>The J Power list (mode 1): dark names on the white rows, and the back button in front of the frame map.</summary>
+    [Fact]
+    public void TheJPowerListShowsNamesAndTheBackButton()
+    {
+        var p = new FakePlatform();
+        var g = new JusGame(p, new TestExternals());
+        g.Start();
+        g.Globals.Save.Image.Data.AsSpan(0x8F4, 0x74).Fill(0xFF);                       // every koma is owned
+        var scene = new JPowerKomaListScene(g, 0);
+        for (int i = 0; i < 40; i++) scene.Update();
+        int Dark(int x0, int y0, int x1, int y1)
+        {
+            int n = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                    if ((p.BottomScreen.Pixels[y * 256 + x] & 0xFF) < 0x40) n++;
+            return n;
+        }
+        Assert.InRange(Dark(26, 42, 100, 54), 20, 500);                                 // the second row's name
+        Assert.InRange(Dark(208, 176, 256, 192), 100, 740);                             // B: neither empty nor all black
+        Assert.DoesNotContain(p.Logs, l => l.Contains("unavailable"));
+    }
+    private static (JPowerKomaListScene Scene, Action<PadButtons> Key, Action<int, int> Touch) Panels(FakePlatform p)
+    {
+        var g = new JusGame(p, new TestExternals());
+        g.Start();
+        g.Globals.Save.Image.Data.AsSpan(0x8F4, 0x74).Fill(0xFF);
+        var scene = new JPowerKomaListScene(g, 0);
+        void Run() { do { p.Input = default; scene.Update(); } while (scene.Panels.TransitionActive); }
+        for (int i = 0; i < 40; i++) scene.Update();
+        p.SoundLog.Effects.Clear();
+        return (scene, k => { p.Input = InputState.Next(default, k, false, 0, 0); scene.Update(); Run(); },
+            (x, y) => { p.Input = InputState.Next(default, default, true, x, y); scene.Update(); Run(); });
+    }
+
+    /// <summary>FUN_02152C7C / FUN_02153070 / FUN_02153120: B goes to the close button and from there closes without a
+    /// change; A on it clears the filter.</summary>
+    [Fact]
+    public void TheCloseButtonKeepsOrClearsTheFilter()
+    {
+        var p = new FakePlatform();
+        var (s, key, _) = Panels(p);
+        int all = s.List.Entries.Count;
+        key(PadButtons.L);
+        Assert.Equal((1, 0), (s.Panels.Mode, s.Panels.Cursor));
+        Assert.Equal([(0x78, 3)], p.SoundLog.Effects);
+        p.SoundLog.Effects.Clear();
+        key(PadButtons.A);                                             // the series panel
+        Assert.Equal([(0x78, 4)], p.SoundLog.Effects);                 // its first focus is silent: input is locked
+        key(PadButtons.Right); key(PadButtons.A);
+        Assert.Equal(1, s.Panels.Mode);
+        int filtered = s.List.Entries.Count;
+        Assert.InRange(filtered, 1, all - 1);
+        key(PadButtons.A);
+        Assert.Equal((3, 1), (s.Panels.Mode, s.Panels.Cursor));        // the remembered cell
+        key(PadButtons.B);
+        Assert.True(s.Panels.OnClose);
+        key(PadButtons.Up);
+        Assert.False(s.Panels.OnClose);
+        key(PadButtons.B); key(PadButtons.B);
+        Assert.Equal((1, filtered), (s.Panels.Mode, s.List.Entries.Count));
+        key(PadButtons.A); key(PadButtons.B); key(PadButtons.A);
+        Assert.Equal((1, all), (s.Panels.Mode, s.List.Entries.Count));
+        key(PadButtons.A);
+        Assert.Equal(0, s.Panels.Cursor);
+    }
+
+    /// <summary>FUN_021520C8, tab 6: every filter goes, the focus stays on the tab.</summary>
+    [Fact]
+    public void TheLastTabClearsEveryFilter()
+    {
+        var p = new FakePlatform();
+        var (s, key, _) = Panels(p);
+        int all = s.List.Entries.Count;
+        key(PadButtons.L); key(PadButtons.A); key(PadButtons.A);
+        Assert.NotEqual(all, s.List.Entries.Count);
+        key(PadButtons.Left); key(PadButtons.A);
+        Assert.Equal((1, 6, all), (s.Panels.Mode, s.Panels.Cursor, s.List.Entries.Count));
+    }
+
+    /// <summary>The boxes of the static initializer 0x0216D828: a tab opens at once, a cell and a sort button take the focus
+    /// first, a bottom button is pressed at once.</summary>
+    [Fact]
+    public void ThePanelsAndButtonsTakeTouches()
+    {
+        var p = new FakePlatform();
+        var (s, _, touch) = Panels(p);
+        touch(80, 20);                                                 // tab 1: x 24–136, y 0–24
+        Assert.Equal((3, 0), (s.Panels.Mode, s.Panels.Cursor));
+        touch(0xCC + 0x90 / 2 - 0x90, 0);                              // outside: nothing
+        Assert.Equal(3, s.Panels.Mode);
+        touch(240, 10);                                                // the R tab is blocked by the panel
+        Assert.Equal(3, s.Panels.Mode);
+        var p2 = new FakePlatform();
+        var (s2, _, touch2) = Panels(p2);
+        touch2(240, 10);                                               // R: (232, 0), 24 × 26
+        Assert.Equal((2, 0), (s2.Panels.Mode, s2.Panels.Cursor));
+        touch2(228, 44 + 19);
+        Assert.Equal((2, 1), (s2.Panels.Mode, s2.Panels.Cursor));
+        touch2(228, 44 + 19);
+        Assert.Equal((0, 1), (s2.Panels.Mode, s2.List.Sort));
+        p2.SoundLog.Effects.Clear();
+        touch2(230, 184);                                              // B: (256, 192), box (−48, −16, 0, 10)
+        for (int i = 0; i < 10; i++) s2.Update();
+        Assert.Contains((0x78, 1), p2.SoundLog.Effects);
     }
 }

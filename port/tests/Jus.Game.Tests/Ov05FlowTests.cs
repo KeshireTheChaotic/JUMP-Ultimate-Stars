@@ -144,9 +144,11 @@ public sealed class Ov05FlowTests
         RunUntil(p, s, () => s.Idle);
         var k = s.OwnedKoma[0];
         Assert.True(s.ListEvent(2, 0, k));
-        Frame(p, s);
+        Assert.Equal(k, s.Chosen);                                   // +0xC
+        Assert.True(RunUntil(p, s, () => s.Editor is not null) > 0); // FUN_0214f020: list closed, two frames
         Assert.True(s.Editing);
-        Assert.Equal(k, s.Chosen);
+        Assert.Equal(k.Id, s.Editor!.Held);                          // FUN_0215a6a8(edit, +0xC, -0x10, 0)
+        Assert.Null(s.Chosen);                                       // +0xC = 0
         Assert.Contains((0x78, 6), p.SoundLog.Effects);
     }
 
@@ -162,6 +164,24 @@ public sealed class Ov05FlowTests
         Assert.True(RunUntil(p, s, () => s.Finished) > 0);
     }
 
+    /// <summary>KomaEdit_Create + FUN_02159088 + FUN_0215A6A8(edit, held, −0x10, 0), run until the open slide
+    /// (FUN_021591E8) has unlocked it.</summary>
+    private static KomaEdit OpenEditor(JusGame g, ComicDeck deck, KomaRecord? held, (int, int) cell, List<(int, int)>? events = null)
+    {
+        var e = new KomaEdit(g, deck, g.Globals.Session.EditorStock, cell);
+        e.SetCallback((ev, arg, _, _) => { events?.Add((ev, arg)); return 0; });
+        e.Hold(held);
+        for (int i = 0; i < 20 && !e.Ready; i++) e.Update(default);
+        Assert.True(e.Ready);
+        return e;
+    }
+
+    private static void Key(KomaEdit e, PadButtons key, int idle = 3)
+    {
+        e.Update(InputState.Next(default, key, false, 0, 0));
+        for (int i = 0; i < idle; i++) e.Update(default);
+    }
+
     [Fact]
     public void EditPlacesMovesAndStocksZeroIdAndReturnsToList()
     {
@@ -169,24 +189,26 @@ public sealed class Ov05FlowTests
         ComicDeck.ClearRecord(DeckSaveData.TempDeck(g.Globals));
         var s=new DeckMakeScene(g,0);RunUntil(p,s,()=>s.Idle);
         var k=s.Deck.Komas.Get(0)!.Value;
-        s.ListEvent(2,0,k);RunUntil(p,s,()=>s.Editing);
-        var edit=Assert.IsType<KomaEdit>(s.Editor);
+        s.ListEvent(2,0,k);
+        Assert.True(RunUntil(p,s,()=>s.Editor?.Ready==true)>0);
+        var edit=s.Editor!;
         Assert.Equal(0,edit.Held);
-        Frame(p,s,PadButtons.A);Frame(p,s);
-        Assert.Single(s.Deck.Placed);Assert.Equal(0,s.Deck.Placed[0].Koma.Id);
-        if(edit.DirectionPending){Frame(p,s,PadButtons.A);Frame(p,s);}
-        Frame(p,s,PadButtons.A);Frame(p,s);
+        Frame(p,s,PadButtons.A);RunUntil(p,s,()=>edit.Ready);       // FUN_02159FE4: placed at the cursor cell
+        Assert.Single(s.Deck.Placed);Assert.Equal(0,s.Deck.Placed[0].Koma.Id);Assert.Equal(-1,edit.Held);
+        if(edit.DirectionPending){Frame(p,s,PadButtons.A);RunUntil(p,s,()=>edit.Ready&&!edit.DirectionPending);}
+        Frame(p,s,PadButtons.A);RunUntil(p,s,()=>edit.Ready);       // picked up again (FUN_0215A6A8)
         Assert.Empty(s.Deck.Placed);Assert.Equal(0,edit.Held);
-        // Move to stock column, select first reserve, and transfer before leaving.
-        for(int i=0;i<5;i++){Frame(p,s,PadButtons.Right);Frame(p,s);}
-        Frame(p,s,PadButtons.Down);Frame(p,s);
-        Frame(p,s,PadButtons.A);Frame(p,s);
-        Assert.Contains(0,edit.Stock);Assert.Equal(-1,edit.Held);
-        Frame(p,s,PadButtons.X);Frame(p,s);
-        Assert.False(s.Editing);Assert.Contains(0,g.Globals.Session.EditorStock);
+        // FUN_02159D08: Right past the held shape's extent goes to reserve 1 (row < 3); FUN_0215ABB0 stores it.
+        for(int i=0;i<5&&edit.Held>=0;i++){Frame(p,s,PadButtons.Right);RunUntil(p,s,()=>edit.Ready);}
+        Frame(p,s,PadButtons.A);RunUntil(p,s,()=>edit.Ready);
+        Assert.Equal(0,edit.Stock[0]);Assert.Equal(-1,edit.Held);
+        Frame(p,s,PadButtons.X);                                    // tool 1 → callback(0, 1) → FUN_0214EA0C closes
+        Assert.True(RunUntil(p,s,()=>!s.Editing&&s.List is not null)>0);
+        Assert.Equal(0,g.Globals.Session.EditorStock[0]);           // FUN_0215B0FC
         Assert.False(s.List!.Available(k));
-        s.ListEvent(0,1,null);RunUntil(p,s,()=>s.Editing);
-        Assert.Contains(0,s.Editor!.Stock);
+        RunUntil(p,s,()=>s.Idle);
+        s.ListEvent(0,1,null);RunUntil(p,s,()=>s.Editor?.Ready==true);
+        Assert.Equal(0,s.Editor!.Stock[0]);
     }
 
     [Fact]
@@ -197,20 +219,25 @@ public sealed class Ov05FlowTests
         var b=deck.Komas.Records.First(k=>k.Kind==0&&k.ShapeGroup==3);
         var h=deck.Komas.Records.First(k=>k.Kind==2&&k.Person!=b.Person);
         Assert.Equal(ComicDeck.PlaceOk,deck.PlaceAndUpdate(h.Id,0,0,0));
-        var edit=new KomaEdit(g,deck,b,(0,0));
-        edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
+        var edit=OpenEditor(g,deck,b,(0,0));
+        Key(edit,PadButtons.A);                                     // FUN_020770A8 moves the help koma to the reserve
         Assert.Single(deck.Placed);Assert.Equal(b.Id,deck.Placed[0].Koma.Id);
         Assert.Contains(h.Id,edit.Stock);
-        edit.Update(InputState.Next(default,PadButtons.L,false,0,0));
-        edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
-        edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
+        for(int i=0;i<30&&!edit.Ready;i++)edit.Update(default);
+        Key(edit,PadButtons.L,30);                                  // tool 0: the seal panel (0x021598B0)
+        Key(edit,PadButtons.A,30);                                  // seal 0 (FUN_0215B198 → FUN_0215B3B0, 13 frames)
+        Assert.Equal(0,edit.SelectedSeal);
+        Key(edit,PadButtons.A,10);                                  // FUN_020773AC on the cursor cell
         Assert.NotEqual(0,deck.Placed[0].Flags&0x10);
+        Assert.Equal(-1,edit.SelectedSeal);
         edit.Draw(p.BottomScreen);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count()>16);
     }
 
+    /// <summary>FUN_02159FE4: a covered koma is removed (FUN_020770A8) whether or not a reserve slot is free; with
+    /// all six slots taken it is in neither, and the second FUN_02076DD8 places the held koma.</summary>
     [Fact]
-    public void FullStockRejectsOverlapWithoutMutatingDeck()
+    public void FullStockDropsCoveredKoma()
     {
         var(p,g)=GameWithSave();
         var deck=new ComicDeck(KomaTable.Load(p.Assets),KomaShapes.Load(p.Assets));
@@ -218,11 +245,12 @@ public sealed class Ov05FlowTests
         var h=deck.Komas.Records.First(k=>k.Kind==2&&k.Person!=b.Person);
         Assert.Equal(ComicDeck.PlaceOk,deck.PlaceAndUpdate(h.Id,0,0,0));
         deck.Komas.Records.Where(k=>k.Kind==2&&k.Person!=b.Person&&k.Id!=h.Id).Take(6).Select(k=>k.Id).ToArray().CopyTo(g.Globals.Session.EditorStock,0);
-        var edit=new KomaEdit(g,deck,b,(0,0));
-        var before=new byte[ComicDeck.RecordSize];deck.Store(before);
-        edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
-        var after=new byte[ComicDeck.RecordSize];deck.Store(after);
-        Assert.Equal(before,after);Assert.Equal(b.Id,edit.Held);
+        var edit=OpenEditor(g,deck,b,(0,0));
+        var stock=edit.Stock.ToArray();
+        Key(edit,PadButtons.A);
+        Assert.Single(deck.Placed);Assert.Equal(b.Id,deck.Placed[0].Koma.Id);
+        Assert.Equal(-1,edit.Held);
+        Assert.Equal(stock,edit.Stock);Assert.DoesNotContain(h.Id,edit.Stock);
     }
 
     [Fact]
@@ -249,11 +277,14 @@ public sealed class Ov05FlowTests
         Assert.Equal(0x7e,s.Help!.Message);
         Frame(p,s,PadButtons.Right);Frame(p,s);Assert.Equal(0x7f,s.Help.Message);
         Frame(p,s,PadButtons.B);RunUntil(p,s,()=>s.Help==null);
+        RunUntil(p,s,()=>s.Idle);                                   // FUN_0214f3b4 / f42c / f544
         Assert.True(s.List!.Enabled);
-        s.ListEvent(0,1,null);RunUntil(p,s,()=>s.Editing);
-        Frame(p,s,PadButtons.Select);RunUntil(p,s,()=>s.Help?.Ready==true);
+        s.ListEvent(0,1,null);RunUntil(p,s,()=>s.Editor?.Ready==true);
+        Frame(p,s,PadButtons.Select);                               // tool 3 (Select) → callback(0, 3) → FUN_0214f24c(work, 1)
+RunUntil(p,s,()=>s.Help?.Ready==true);
         Assert.Equal(1,s.Help!.Mode);Assert.Equal(0x77,s.Help.Message);
         Frame(p,s,PadButtons.B);RunUntil(p,s,()=>s.Help==null);
+        Assert.True(RunUntil(p,s,()=>s.Editor?.Ready==true)>0);   // FUN_0214f544: FUN_021590dc unlocks it
         Assert.True(s.Editing);
         var after=new byte[ComicDeck.RecordSize];s.Deck.Store(after);Assert.Equal(before,after);
     }
@@ -301,12 +332,21 @@ public sealed class Ov05FlowTests
         var h=new KomaHelp(g,0);
         for(int i=0;i<8;i++)h.Update(default);
         void Key(PadButtons key)=>h.Update(InputState.Next(default,key,false,0,0));
+        // KomaHelp_Create mode 0: 0x02170474 ×14 (0x7E..0x8B), 0x021702C4 ×5 (0x8E, 0x8F, 0x90, 0x7D, 0x91)
         for(int i=0;i<6;i++)Key(PadButtons.Right);
         Assert.Equal(0x84,h.Message);
-        Key(PadButtons.Down);Assert.Equal(21,h.FocusIndex);
-        Key(PadButtons.Left);Assert.Equal(13,h.FocusIndex);
-        Key(PadButtons.Down);Assert.Equal(14,h.FocusIndex);
-        Key(PadButtons.Up);Assert.Equal(13,h.FocusIndex);
+        p.SoundLog.Effects.Clear();
+        Key(PadButtons.B);                                            // a press in the same frame would be silent: input is locked
+        Assert.Equal([(0x78,1)],p.SoundLog.Effects);
+        h=new KomaHelp(g,0);p.SoundLog.Effects.Clear();
+        for(int i=0;i<8;i++)h.Update(default);
+        Assert.Equal([(0x78,3)],p.SoundLog.Effects);                  // the first focus, once
+        for(int i=0;i<6;i++)Key(PadButtons.Right);
+        Assert.Equal(7,p.SoundLog.Effects.Count(e=>e==(0x78,3)));
+        Key(PadButtons.Down);Assert.Equal(0x8B,h.Message);           // item 6 Down → item 13
+        Key(PadButtons.Left);Assert.Equal(0x8A,h.Message);           // item 13 Left → item 12
+        Key(PadButtons.Down);Assert.Equal(0x8F,h.Message);           // item 12 = 8 + 4 Down → bottom DAT_0216D698[4] = 1
+        Key(PadButtons.Up);Assert.Equal(0x8A,h.Message);             // bottom 1 Up → item DAT_0216D690[1] = 12
     }
 
     [Fact]
@@ -320,8 +360,7 @@ public sealed class Ov05FlowTests
         Key(PadButtons.A);
         RunUntil(p,s,()=>s.Panels!.Mode==3&&!s.Panels.TransitionActive);
         int first=s.Panels!.ShapeGroup;
-        Key(PadButtons.Right);Assert.NotEqual(first,s.Panels.ShapeGroup);
-        Key(PadButtons.Down);
+        Key(PadButtons.R);Assert.NotEqual(first,s.Panels.ShapeGroup);          // FUN_02152C7C → FUN_02154108
         int expected=s.Panels.Choices[0];
         Key(PadButtons.A);
         RunUntil(p,s,()=>!s.Panels.TransitionActive);
@@ -347,17 +386,21 @@ public sealed class Ov05FlowTests
                 for(int y=0;y<4;y++)for(int x=0;x<5;x++)
                 {
                     if(deck.At(x,y)!=null||!new[]{(0,1),(1,0),(0,-1),(-1,0)}.Any(d=>deck.At(x+d.Item1,y+d.Item2)?.Koma.Id==b.Id))continue;
-                    int offset=0xA90+slot*12+b.Character/8,mask=1<<(b.Character%8);
-                    g.Globals.Save.Image.Data[offset]&=(byte)~mask;
-                    var edit=new KomaEdit(g,deck,partners[0],(x,y));
+                    // FUN_020718B0: word 0x020B0D48 + slot·0xC + (chr >> 5)·4, bit chr & 31
+                    int offset=0xA90+slot*12+(b.Character>>5)*4;uint mask=1u<<(b.Character&31);
+                    uint Word()=>BitConverter.ToUInt32(g.Globals.Save.Image.Data,offset);
+                    BitConverter.TryWriteBytes(g.Globals.Save.Image.Data.AsSpan(offset),Word()&~mask);
+                    g.Globals.Save.Dirty.Clear();
+                    var edit=OpenEditor(g,deck,partners[0],(x,y));
                     edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
                     Assert.True(edit.PartnerNoticePending);
-                    Assert.NotEqual(0,g.Globals.Save.Image.Data[offset]&mask);
-                    Assert.Contains((0xA90,36),g.Globals.Save.Dirty);
+                    Assert.NotEqual(0u,Word()&mask);
+                    Assert.Contains((0xA90+(b.Character>>5)*12,12),g.Globals.Save.Dirty);   // FUN_02073114 as called
+                    Assert.True(g.Globals.Save.AutoSaveRequested);
                     for(int f=0;f<100&&!edit.PartnerNoticeReady;f++)edit.Update(default);
                     Assert.True(edit.PartnerNoticeReady);
                     edit.Draw(p.BottomScreen);
-                    edit.Update(InputState.Next(default,PadButtons.A,false,0,0));
+                    Key(edit,PadButtons.A,10);
                     Assert.False(edit.PartnerNoticePending);
                     return;
                 }

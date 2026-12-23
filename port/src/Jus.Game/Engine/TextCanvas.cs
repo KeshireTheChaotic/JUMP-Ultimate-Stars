@@ -95,6 +95,23 @@ public sealed class TextCanvas
         }
     }
 
+    /// <summary>ALTextImp vfunc 0x6C (0x021C6AA0): UTF-16 codes up to a 0, for a Unicode font (font/DSFont.aft). 10 is
+    /// <see cref="NewLine"/>; the text is not aligned.</summary>
+    public void PrintWide(ReadOnlySpan<byte> utf16)
+    {
+        for (int i = 0; i + 1 < utf16.Length; i += 2)
+        {
+            int c = utf16[i] | utf16[i + 1] << 8;
+            if (c == 0) return;
+            if (c == 10) NewLine();
+            else Put(c);
+        }
+    }
+
+    /// <summary>The vertex colour of a text on the 3D layer (vfunc 0xFC), which multiplies DSFont's white; null = the
+    /// font's palette.</summary>
+    public uint? Ink { get; set; }
+
     public void NewLine()
     {
         CursorX = 0;
@@ -148,7 +165,8 @@ public sealed class TextCanvas
                 int index = PaletteAt(tx, ty) * 16 + c;
                 if (index >= pal.Length) continue;
                 ref uint dst = ref px[dy * IScreen.Width + dx];
-                dst = a >= 256 ? pal[index] : Blend(pal[index], dst, a);
+                uint colour = Ink ?? pal[index];
+                dst = a >= 256 ? colour : Blend(colour, dst, a);
             }
         }
     }

@@ -50,7 +50,7 @@ public sealed class DeckMakeScene : ISceneTask
     private readonly AlftFont _font;
     private readonly Ov05MessageWindow _window;
     private readonly TileBackground? _listBg;
-    private JPowerListPanels? _panels;
+    private KomaListPanels? _panels;
     private KomaList? _list;              // +0x14
     private Action? _step;                // the scene task's current function
     private bool _editing;
@@ -126,24 +126,9 @@ public sealed class DeckMakeScene : ISceneTask
     {
         if (Finished) return;
         _window.Update();
-        if(_help is {} help)
-        {
-            help.Update(_game.Platform.Input);
-            if(help.Finished){_help=null;_editor?.ResumeHelp();_list?.Enable();_list?.FocusList();AlWidgetState.InputLockAll=false;}
-        }
-        else if(_editor is {} edit)
-        {
-            edit.Update(_game.Platform.Input);
-            _state.RefreshDeck();_state.Select(edit.Focused);
-            if(edit.PageRequested){_state.NextPage();edit.ResumePage();}
-            if(edit.HelpRequested)_help=new KomaHelp(_game,1);
-            if(edit.Finished)
-            {
-                _cell=edit.Cell;_editor=null;_editing=false;
-                _state=new KomaStateView(_game,_deck,_deck.Shapes,_names,_font,0);
-                OpenList();
-            }
-        }
+        _help?.Update(_game.Platform.Input);
+        if(_editor is {} edit){edit.Update(_game.Platform.Input);_state.RefreshDeck();}   // locked while KomaHelp runs (FUN_021590b0)
+        else if(_help is not null){}
         else if(_step is not null||_panels?.Update(_game.Platform.Input)!=true)_list?.Update();
         _step?.Invoke();
         _state.Update();
@@ -162,9 +147,7 @@ public sealed class DeckMakeScene : ISceneTask
                 case 2:                                        // FUN_02154efc (KomaState page)
                     _state.NextPage();
                     break;
-                case 3:                                        // FUN_0214f24c (KomaHelp)
-                    _list?.Disable();_help=new KomaHelp(_game,0);
-                    break;
+                case 3: OpenHelp(0); break;                    // FUN_0214f24c(work, 0)
                 case 4: _list?.Disable(); _step = TestBattle; break;    // FUN_0214fe54, then FUN_0214eee4
             }
             return true;
@@ -197,10 +180,108 @@ public sealed class DeckMakeScene : ISceneTask
                 _list = null;                                  // FUN_0214fa38
             }
             _editing = true;
-            _editor=new KomaEdit(_game,_deck,_chosen,_cell);_state.SetMode(1);
-            _game.Platform.Sound.PlayEffect(0x78, 6);
-            _step = null;                                      // FUN_0214f0fc waits on KomaState/KomaEdit
+            _step = Frames(2, () =>                            // DAT_020a0e18 twice
+            {
+                _editor = new KomaEdit(_game, _deck, _game.Globals.Session.EditorStock, _cell);   // KomaEdit_Create(deck, FUN_02070690(), +0x40, +0x41)
+                _editor.SetCallback(EditEvent);                // FUN_02159088(edit, FUN_0214ea0c, work)
+                _editor.Hold(_chosen);                         // FUN_0215a6a8(edit, +0xC, -0x10, 0)
+                _chosen = null;
+                _state.SetMode(1);                             // FUN_02154f78(state)
+                _game.Platform.Sound.PlayEffect(0x78, 6);
+                _step = null;                                  // FUN_0214f0fc waits on KomaState → FUN_0214eb48
+            });
         };
+    }
+
+    /// <summary>Runs <paramref name="then"/> after <paramref name="n"/> engine frames (DAT_020a0e18 runs a whole
+    /// frame inline).</summary>
+    private Action Frames(int n, Action then) => () => { if (--n <= 0) then(); };
+
+    /// <summary>FUN_0214ea0c(edit, work, event, arg, pointer): the KomaEdit callback. KomaEdit discards the result.</summary>
+    public int EditEvent(int ev, int arg, DeckNode? node, KomaRecord? record)
+    {
+        int result = 0;
+        switch (ev)
+        {
+            case 0:
+                switch (arg)
+                {
+                    case 1:
+                    case 4:
+                        _editor!.Close();                      // FUN_02159108
+                        _state.SetMode(0);                     // FUN_02154f78(state, 1)
+                        _step = Frames(1, () => _step = CloseEdit);   // DAT_020a0e18, task FUN_0214f130
+                        break;
+                    case 2: _state.NextPage(); result = 1; break;   // FUN_02154efc
+                    case 3: OpenHelp(1); break;                // FUN_0214f24c(work, 1)
+                }
+                break;
+            case 3: case 4: _state.Select(node?.Koma); break;  // FUN_02155064(state, 0, node, …)
+            case 5: _state.Select(record); break;              // FUN_02155064(state, record, 0, 0)
+        }
+        return result;
+    }
+
+    /// <summary>FUN_0214f130: once KomaEdit has closed (FUN_02159180) the reserve goes to the session (FUN_0215b0fc),
+    /// the cursor to +0x40/+0x41 (FUN_02159434), it is destroyed, two frames, the list is created again
+    /// (KomaList_Create(0, deck, +0x34, …, 1)) → FUN_0214f220 enables it.</summary>
+    private void CloseEdit()
+    {
+        if (_editor is not { Closed: true } edit) return;
+        edit.TransferStock(_game.Globals.Session.EditorStock);
+        _cell = edit.Cell;
+        _editor = null;                                        // FUN_02158e20
+        _editing = false;
+        _step = Frames(2, () =>
+        {
+            OpenList(enable: false);
+            _step = () => { _list?.Enable(); _step = null; };  // FUN_0214f220
+        });
+    }
+
+    /// <summary>FUN_0214f24c(work, from): from 0 = the list (FUN_0214fe54), 1 = KomaEdit (FUN_021590b0); the KomaState
+    /// closes (FUN_0215502c), then FUN_0214f2b0 → two frames → KomaHelp_Create(from) → FUN_0214f34c waits for it
+    /// (FUN_0215deb8) → the select sprite on (FUN_02150128 / FUN_02159b40(…, 1)) → FUN_0214f3b4: ten frames, off →
+    /// FUN_0214f42c: KomaHelp destroyed, two frames, KomaState_Create(deck, from, 1), refocus and the selected koma →
+    /// FUN_0214f544: enable (FUN_0214fe78 / FUN_021590dc).</summary>
+    private void OpenHelp(int from)
+    {
+        if (from == 0) _list?.Disable();
+        else _editor?.LockInput(true);
+        _step = Frames(2, () =>
+        {
+            _help = new KomaHelp(_game, from);
+            _step = () =>
+            {
+                if (_help is not { Finished: true }) return;
+                if (from == 1) _editor?.ShowSelect(true);      // FUN_02150128(list, 1) is not translated
+                _step = Frames(10, () =>
+                {
+                    if (from == 1) _editor?.ShowSelect(false);
+                    _help?.Destroy();                          // FUN_0215de50
+                    _help = null;
+                    _step = Frames(2, () =>
+                    {
+                        _state = new KomaStateView(_game, _deck, _deck.Shapes, _names, _font, from);
+                        if (from == 0)
+                        {
+                            _list?.FocusList();                // FUN_0214fe9c
+                            _state.Select(_list?.Current);     // FUN_0214fec8
+                        }
+                        else if (_editor is { } e)
+                        {
+                            e.Refocus();                       // FUN_0215909c
+                            _state.Select(e.Held >= 0 ? _deck.Komas.Get(e.Held) : e.CursorNode?.Koma);   // FUN_02159bb4 / FUN_02159bbc
+                        }
+                        _step = () =>                          // FUN_0214f544
+                        {
+                            if (from == 0) _list?.Enable(); else _editor?.LockInput(false);
+                            _step = null;
+                        };
+                    });
+                });
+            };
+        });
     }
 
     // ---- scene task steps ----
@@ -303,10 +384,11 @@ public sealed class DeckMakeScene : ISceneTask
         Finished = true;
     }
 
-    private void OpenList()
+    private void OpenList(bool enable)
     {
         _list=new KomaList(_game,_deck,_names,_font,0,_lastSelected,_game.Globals.Session,_res);
-        _panels=new(_game,_list,_res,_font,0);_list.SetCallback(ListEvent);_list.Enable();_list.FocusList();AlWidgetState.InputLockAll=false;
+        _panels=new(_game,_list,_res,_font,0);_list.SetCallback(ListEvent);
+        if(enable){_list.Enable();_list.FocusList();AlWidgetState.InputLockAll=false;}
     }
     private void Draw()
     {

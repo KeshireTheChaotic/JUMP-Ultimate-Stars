@@ -33,10 +33,13 @@ namespace Jus.Game.Scenes.Ov01;
 /// 0x81001B at 0x0216DCBC.x + (2 − shown)·0xB000; else all three show 0x81001B; the label 0x81001A at 0x0216DCC8
 /// (0xA8). A row without a player shows 0x81000A (0xAB). Finally 0x810004 at 0x0216DC8C on row 0 (0xA3).</item>
 /// </list>
-/// Positions from the static initializer 0x0216B6F8 (pixels). Not translated: the player names (FUN_021691C0: OBJ text
-/// in font/DSFont.aft at 0x0216DCB0, DrawPrio 0xA7, from FUN_02070CDC(p) or the UTF-16 strings 0x0216A108 + 14·p when
-/// bit p of DAT_020AFEC2 is set; the UTF-16 print path and that table are not ported), parameter 2 (J Quiz: info/bg on
-/// BG3, jquiz/com_result00_b), the communication markers' updates (0x0216924C), the motions' vfunc 0xAC(0).
+/// Positions from the static initializer 0x0216B6F8 (pixels). The player names (FUN_021691C0) are
+/// OBJ text in font/DSFont.aft at 0x0216DCB0, DrawPrio 0xA7: the player's record FUN_02070CDC(p), or the UTF-16 string
+/// 0x0216A108 + 14·p for a CPU (bit p of DAT_020AFEC2). The voice markers follow FUN_020872B0(p) every frame (0x0216924C: 1 =
+/// 0x810028, 2 = 0x810029, else hidden).
+/// <para>Parameter 2 is J Quiz, which has its own copy of the function (ov04 0x0215C0C0; names 0x0215CDF0, markers
+/// 0x0215CE7C): BG3 = info/bg with jquiz/quiz_bg.ncl, moving (0, 0) → (256, −256) in 0x400 frames again and again; BG2 =
+/// jquiz/com_result00_b; no rule header; always digits.</para>
 /// </summary>
 public sealed class ResultRankPanel
 {
@@ -51,7 +54,10 @@ public sealed class ResultRankPanel
     private readonly JusGame _game;
     private readonly DstxBank _bank;
     private readonly AlmtMotionSet _motions;
-    private readonly TileBackground? _bg2;
+    private readonly TileBackground _bg2;
+    private readonly TileBackground? _bg3;                                     // parameter 2
+    private int _bg3Counter;
+    private readonly SpriteWidget?[] _voice = new SpriteWidget?[4];
     private readonly Widget _bg2Node = new();
     private readonly List<PaletteAnimation> _paletteAnims = [];
     private readonly ResultScreenCompositor _compositor = new();
@@ -70,11 +76,11 @@ public sealed class ResultRankPanel
 
     public ResultRankPanel(JusGame game, int param, Func<int, int> commState)
     {
-        if (param == 2) throw new NotSupportedException("ResultRank_Create(2) (J Quiz) is not translated");
         _game = game;
         var res = new ResourceManager(game.Platform.Assets);
         res.Mount("result/result.aar");
         res.Mount("result/result_rank_obj.aar");
+        if (param == 2) res.Mount("jquiz/jquiz_pack.aar");
         _bank = new DstxBank(res.Read(Bank, (byte)'@'));
         _motions = new AlmtMotionSet(res.Read(Bank, (byte)'A'));
         var battle = game.Globals.Battle.Raw;
@@ -99,9 +105,11 @@ public sealed class ResultRankPanel
         }
 
         // BG2 result/result_rank (FUN_0216909C), parameter 1 → t_result_rank.ncl
-        var img = DsigImage.Load(res, "result/result_rank.dig");
+        string bg2 = param == 2 ? "jquiz/com_result00_b" : "result/result_rank";
+        var img = DsigImage.Load(res, bg2 + ".dig");
         if (param == 1) ResultScene.ApplyNcl(img, res.Read("result/t_result_rank.ncl"));
-        _bg2 = new TileBackground(img, AltmMap.Load(res, "result/result_rank.atm"));
+        _bg2 = new TileBackground(img, AltmMap.Load(res, bg2 + ".atm"));
+        if (param == 2) _bg3 = Ov04.JQuizScene.BaseBackground(res);
         Stage.Add(_bg2Node);
         _bg2Node.X = 0x100000;
         _bg2Node.Attach(Tween.Position(_bg2Node, 0, 0, 8, 0xB, false));        // jus_TagIPMV 'LI', 8, flags 0xB
@@ -123,7 +131,8 @@ public sealed class ResultRankPanel
 
         int rule = BitConverter.ToInt32(battle, 0x10);                         // DAT_020AFEA0
         int local = BitConverter.ToInt32(battle, 8);                           // DAT_020AFE98
-        Sprite(rule + 0x810000, Positions[0], 0xA2, Root);
+        if (param != 2) Sprite(rule + 0x810000, Positions[0], 0xA2, Root);
+        var font = AlftFont.Load(game.Platform.Assets, "font/DSFont.aft");
         var scores = new List<IReadOnlyList<SpriteWidget>>();
         for (int r = 0; r < 4; r++)
         {
@@ -141,11 +150,15 @@ public sealed class ResultRankPanel
             Sprite(p + 0x81000B, Positions[8], 0xA6, row);
             var marker = Sprite(0x810028, p == local ? Positions[13] : Positions[12], 0xA5, row);
             marker.Visible = false;
+            _voice[p] = marker;
+            var name = new TextCanvas(font, 0x80, 0x10);                       // FUN_021691C0
+            name.PrintWide((battle[0x32] >> p & 1) != 0 ? game.Tables?.ResultCpuName(p) ?? [] : game.Globals.PlayerRecords.Of(p)[..0x14]);
+            row.Add(new TextWidget(name) { DrawPrio = 0xA7000, Layer = LayerObj }).SetPixelPosition(Positions[9].X, Positions[9].Y);
             short v = BitConverter.ToInt16(stage, 0x16 + 2 * p);                // 0x020AFEF2
             var digits = new List<SpriteWidget>();
             var (dx, dy) = Positions[10];
             for (int k = 0; k < 3; k++) digits.Add(Sprite(0x810010, (dx, dy), 0xA8, row, 0xB000 * k));
-            if (rule != 1)
+            if (param == 2 || rule != 1)
             {
                 bool any = false;
                 int shown = 0, div = 100, left = v;
@@ -193,6 +206,13 @@ public sealed class ResultRankPanel
 
     public void Update()
     {
+        for (int p = 0; p < 4; p++)                                            // 0x0216924C
+        {
+            if (_voice[p] is not { } v) continue;
+            int state = _game.Comm.Wrappers.VoiceOf(p);
+            if (v.Visible = state is 1 or 2) v.SetMotion(0x810027 + state);
+        }
+        _bg3Counter = (_bg3Counter + 1) % 0x400;
         Stage.Update();
         foreach (var a in _paletteAnims) a.Update();
     }
@@ -200,7 +220,14 @@ public sealed class ResultRankPanel
     /// <summary>The sub engine: BG2 (priority 2, drawn opaque: its colour 0 is the backdrop) and the OBJs.</summary>
     public void Draw(IScreen screen)
     {
-        _bg2!.ScrollX = -(_bg2Node.X >> 12);
+        if (_bg3 is { } base3)
+        {
+            (base3.ScrollX, base3.ScrollY) = (-(_bg3Counter >> 2), _bg3Counter >> 2);
+            _compositor.Compose(screen, 0, [new(2, 2, s => _bg2.DrawAt(s, _bg2Node.X >> 12, 0)), new(3, 3, s => base3.Draw(s))],
+                Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
+            return;
+        }
+        _bg2.ScrollX = -(_bg2Node.X >> 12);
         _bg2.ScrollY = -(_bg2Node.Y >> 12);
         _compositor.Compose(screen, 0, [new(2, 2, s => _bg2.Draw(s))], Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
     }

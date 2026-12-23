@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>The port's network links: groups of machines on the local network (in place of the DS's local wireless) and through a WiiLink WFC server (in place of Nintendo WFC).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Jus.Net.Tests" />
+    <InternalsVisibleTo Include="Jus.Game.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Jus.Game\Jus.Game.csproj" />
+  </ItemGroup>
+
+</Project>

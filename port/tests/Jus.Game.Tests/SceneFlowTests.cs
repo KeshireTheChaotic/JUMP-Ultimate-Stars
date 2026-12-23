@@ -40,14 +40,11 @@ internal sealed class FakePlatform : IPlatform
 /// <summary>Externals with controllable answers; everything else neutral.</summary>
 internal sealed class TestExternals : ISceneExternals
 {
-    public bool CommBoot, Wireless, WirelessError;
+    public bool CommBoot;
     public int TitleResult;
     public bool BootedForCommunication => CommBoot;
     public void ReseedRandom() { }
     public int TitleStartGame() => TitleResult;
-    public bool IsWirelessActive() => Wireless;
-    public bool HasWirelessError() => WirelessError;
-    public void BeforeSceneCreate() { }
     public int Fun020703b8(int arg) => 0;
     public void Fun020703c8(int a, int b) { }
     public void Fun0207231c(int a) { }
@@ -55,9 +52,6 @@ internal sealed class TestExternals : ISceneExternals
     public int Fun02166f04(int code) => 0;
     public void OptionAction(int code) { }
     public void Fun0207367c(int a) { }
-    public void LeaveCommunication(int kind) { }
-    public int Fun02087770() => 0;
-    public void Fun0208779c() { }
     public void BattleBookkeeping(uint address, int arg = 0) { }
 }
 
@@ -100,8 +94,7 @@ public sealed class SceneFlowTests
         var game = new JusGame(platform);
         game.Start();
         var director = game.Globals.Director;
-        director.SceneId = (int)SceneId.StageSelect;
-        director.Params[6].Arg = 1; // Communication-dependent StageSelect remains unavailable.
+        director.SceneId = (int)SceneId.MainCommunication;   // download play: not in the port
         director.ExitCode = 42;
 
         platform.Input = InputState.Next(default, PadButtons.Right, false, 0, 0);
@@ -113,7 +106,7 @@ public sealed class SceneFlowTests
         var scene = Assert.IsType<PlaceholderScene>(game.Director.Current);
         Assert.False(scene.Finished);
         Assert.Equal(42, director.ExitCode);
-        Assert.Equal((int)SceneId.StageSelect, director.SceneId);
+        Assert.Equal((int)SceneId.MainCommunication, director.SceneId);
     }
 
     [Fact]
@@ -195,7 +188,9 @@ public sealed class SceneFlowTests
     {
         _game.Start();
         Run(0);                            // Copyright created
-        _x.Wireless = _x.WirelessError = true;
+        _game.Comm.Network = new FakeCommHub().Machine();
+        Assert.True(_game.Comm.Wrappers.Open());
+        _game.Comm.RaiseError();           // FUN_0208C300
         _game.Frame();
         Assert.Equal(0x2A, D.SceneId);
         Assert.Null(_game.Director.Current);     // created on the next frame
@@ -255,11 +250,21 @@ public sealed class SceneFlowTests
         }
     }
 
-    private static string FindRoot()
+    private static string FindRoot() => RomAssetsForTests.FindRoot();
+    /// <summary>Scene 41 has nothing to set up on a PC: it restarts the game in the communication menu.</summary>
+    [Fact]
+    public void TheConnectionSettingsLeadBackToTheCommunicationMenu()
     {
-        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
-            if (File.Exists(Path.Combine(d.FullName, "JUS.nds"))) return d.FullName;
-        throw new FileNotFoundException("JUS.nds not found above the test directory");
+        var platform = new FakePlatform();
+        var game = new JusGame(platform, new TestExternals());
+        game.Start();
+        game.Director.RequestScene(true, 0x29, 0x23, 0x23, 0xB);                       // the menu's exit code 13
+        for (int i = 0; i < 200 && game.Globals.Director.SceneId != 0x23; i++) game.Frame();
+        Assert.Equal((0x23, 2), (game.Globals.Director.SceneId, game.Globals.Director.MenuCursor));
+        Assert.True(game.Globals.SoftResetEnabled);
+        for (int i = 0; i < 60; i++) game.Frame();
+        Assert.Equal((0, 0), (platform.TopScreen.Brightness, platform.BottomScreen.Brightness));
+        Assert.IsType<Scenes.Ov07.CommuMenuScene>(game.Director.Current);
     }
 }
 

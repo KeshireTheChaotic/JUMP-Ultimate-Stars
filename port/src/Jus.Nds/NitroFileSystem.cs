@@ -13,7 +13,16 @@ public sealed class NitroFileSystem
     public IReadOnlyDictionary<string, int> Files => _files;
     public IReadOnlyList<string> Directories => _dirs;
 
-    public int? Lookup(string path) => _files.TryGetValue(path.TrimStart('/'), out var id) ? id : null;
+    /// <summary>Exact name first; otherwise compared without case, as the FS path search does (case-insensitive compare FUN_02063B6C; the game asks for
+    /// e.g. "common/button.aar" where the FNT has "Common").</summary>
+    public int? Lookup(string path)
+    {
+        path = path.TrimStart('/');
+        if (_files.TryGetValue(path, out var id)) return id;
+        foreach (var (name, fid) in _files)
+            if (string.Equals(name, path, StringComparison.OrdinalIgnoreCase)) return fid;
+        return null;
+    }
 
     public static NitroFileSystem Parse(ReadOnlySpan<byte> fnt, int fileCount)
     {

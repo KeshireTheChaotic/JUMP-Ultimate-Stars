@@ -22,12 +22,14 @@
     <Compile Include="..\..\src\Jus.Host\ControlsPanel.cs" Link="Host\ControlsPanel.cs" />
     <Compile Include="..\..\src\Jus.Host\FileSave.cs" Link="Host\FileSave.cs" />
     <Compile Include="..\..\src\Jus.Host\RomAssets.cs" Link="Host\RomAssets.cs" />
+    <Compile Include="..\Jus.Net.Tests\TestWfcServer.cs" Link="Net\TestWfcServer.cs" />
     <Compile Remove="TmpSnapTests.cs" Condition="'$(IncludeLocalSnapshotTests)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Jus.Game\Jus.Game.csproj" />
     <ProjectReference Include="..\..\src\Jus.Nds\Jus.Nds.csproj" />
+    <ProjectReference Include="..\..\src\Jus.Net\Jus.Net.csproj" />
     <ProjectReference Include="..\..\src\Jus.Sound\Jus.Sound.csproj" />
   </ItemGroup>
 

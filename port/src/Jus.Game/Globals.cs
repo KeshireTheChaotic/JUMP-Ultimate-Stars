@@ -37,10 +37,11 @@ public sealed class DirectorWork
     public byte Unk14, Unk15, Unk16, Unk17, Unk18;
     /// <summary>+0x80 (0x020AFD30): scene 12's argument is also the battle kind read at 0x0206ECEC.</summary>
     public int BattleKind { get => Params[12].Arg; set => Params[12].Arg = value; }
-    /// <summary>+0x138 (0x020AFDE8): communication error/menu code passed back to scene 35.</summary>
-    public int CommuCode;
-    /// <summary>+0x148 (0x020AFDF8): set by scene 4's exit.</summary>
-    public int Unk148;
+    /// <summary>+0x138 (0x020AFDE8): scene 35's argument is where the communication menu opens; its own exit code and the
+    /// exits of scenes 42 and 43 set it.</summary>
+    public int CommuCode { get => Params[35].Arg; set => Params[35].Arg = value; }
+    /// <summary>+0x148 (0x020AFDF8): scene 37's argument, set by scene 4's exit.</summary>
+    public int Unk148 { get => Params[37].Arg; set => Params[37].Arg = value; }
     /// <summary>+0x18C (0x020AFE3C): current scene; exits write the next scene here.</summary>
     public int SceneId;
 

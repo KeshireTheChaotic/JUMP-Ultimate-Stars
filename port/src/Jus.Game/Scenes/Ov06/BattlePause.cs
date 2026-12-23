@@ -206,8 +206,6 @@ public sealed class BattlePause
     }
 }
 
-/// <summary>Battle_PauseWiFiCreate 0x0214F524: the wireless pause. Not translated (wireless play is not
-/// ported); FUN_0214F6AC (off) is part of <see cref="IBattleFlowHost.FreezeForEnd"/>.</summary>
-public sealed class BattlePauseWiFi
-{
-}
+// Battle_PauseWiFiCreate 0x0214F524 has no counterpart: it holds a Wi-Fi battle until everybody's exchange runs (barrier
+// 0x0214F7AC) and whenever it stops (0x0214F6E8 / 0x0214F740). In the port that is the start and the stall of
+// Jus.Game.Net.RollbackSession. FUN_0214F6AC (off) is part of IBattleFlowHost.FreezeForEnd.

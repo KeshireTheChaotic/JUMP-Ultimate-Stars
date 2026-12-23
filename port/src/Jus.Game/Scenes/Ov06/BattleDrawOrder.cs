@@ -110,9 +110,10 @@ public sealed class BattleTopCompositor
     /// null = not traced (always drawn).</summary>
     public readonly record struct Drawable(int DrawPrio, int Alpha8, Action<IScreen> Draw, uint? Group = null);
 
-    private readonly BattleLayerBuffer[] _bg = [new(), new(), new(), new()];
-    private readonly BattleLayerBuffer _obj = new(), _g3 = new(), _scratch = new();
-    private readonly byte[] _objPrio = new byte[N], _g3Alpha = new byte[N];
+    // working buffers, rebuilt by every Compose
+    [Net.SharedInSnapshots] private readonly BattleLayerBuffer[] _bg = [new(), new(), new(), new()];
+    [Net.SharedInSnapshots] private readonly BattleLayerBuffer _obj = new(), _g3 = new(), _scratch = new();
+    [Net.SharedInSnapshots] private readonly byte[] _objPrio = new byte[N], _g3Alpha = new byte[N];
 
     /// <summary>The BG0 (3D layer) priority: Battle_Add 0x0214CD20.</summary>
     public int Bg0Priority { get; set; } = 1;

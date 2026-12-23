@@ -192,8 +192,8 @@ public sealed class JPowerSceneTests
         Key(p,g,PadButtons.Right);Assert.Equal(6,s.Panels.Cursor);
         Key(p,g,PadButtons.Right);Assert.Equal(0,s.Panels.Cursor);
         Key(p,g,PadButtons.A);Assert.Equal(3,s.Panels.Mode);
-        Key(p,g,PadButtons.A);Assert.True(s.List.FilterActive(0));
-        Key(p,g,PadButtons.B);Assert.Equal(0,s.Panels.Mode);
+        Key(p,g,PadButtons.A);Assert.True(s.List.FilterActive(0));Assert.Equal(1,s.Panels.Mode);
+        Key(p,g,PadButtons.Down);Assert.Equal(0,s.Panels.Mode);                                  // FUN_0215201C
         Key(p,g,PadButtons.R);Assert.Equal(2,s.Panels.Mode);
         Key(p,g,PadButtons.Down);Key(p,g,PadButtons.A);
         Assert.Equal(1,s.List.Sort);

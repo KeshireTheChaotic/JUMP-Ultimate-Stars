@@ -34,12 +34,16 @@ namespace Jus.Game.Scenes.Ov05;
 ///   - touch vfunc 0x134 = FUN_021ADD64 on the touch-down frame (+0xA5 = 0): the row under the stylus; the
 ///     cursor row of the focused list is pressed, another row becomes the cursor;
 ///   - the key sound FUN_021B7714 goes through DAT_021D514C, which ov05 never sets (the previous scenes'
-///     cleanups clear it), so moves are silent.
+///     cleanups clear it), but every row change moves the focus skin at once (vfunc 0x168 = FUN_021AD6E0 → FUN_021B89F8 →
+///     FUN_02150724): SE 0x78/3 unless input is locked.
 /// - Press handler FUN_021516B4 (state 4, FUN_021B65E8): no entry → unlock, end the press (FUN_021B7170), SE
 ///   0x78/2 unless mode 2; an entry that may not be chosen (FUN_021517EC: already in the deck, same koma or person
 ///   as a session koma (+0x14 ← 0x020AFE44), or a deck koma with the same person FUN_0214E654) → unlock, end, SE
 ///   0x78/2; else event 2 (entry): 0 → unlock, end; 1 → clear the koma's "new" bit (FUN_020713BC, save +0x968)
 ///   and SE 0x78/0.
+/// - ComicDeck mode 2 (DeckMakeTutorial, <see cref="ComicDeckTempBits"/>): the list filter is 0x0214D594 (the bits
+///   at ComicDeck +0x60), the row's "new" glyph reads +0x60 +0x74 (FUN_02151888) and a press clears that bit
+///   (FUN_021516B4) instead of save +0x968.
 /// - Row text (FUN_02151888): the name (komatxt, FUN_0214E030) padded with pad string 0x0216F504[len / 2], or
 ///   its first 16 bytes and pad string 0 when len / 2 ≥ 9. The row palette (draw callback +0x178 = FUN_0215152C,
 ///   mode 0 only): font palette 6 for a koma that may be chosen, 1 otherwise.
@@ -59,16 +63,11 @@ namespace Jus.Game.Scenes.Ov05;
 ///   FUN_02073840 reports the end (FUN_02150050).
 ///
 /// Not translated (unknown here): the second screen effect FUN_02073EF0 (kinds 0xF / 0x10, table 0x0209E698), so
-/// <see cref="Close"/> completes on the next update and a list created with fade-in starts at once; the sort /
-/// filter panels (R = kind 5: 0x0215ED18 panel, 0x0216D558 page table; L = kind 6: focus on the tab row FUN_02151CD8
-///  with handlers FUN_021520C8 / FUN_0215201C, the grid FUN_021529A8): pressing L or R is logged and does nothing;
-/// the filter FUN_0214DF28 and builder FUN_0214D944 (power class from chr_b / chr_s, ComicDeck +0x40 / +0x48);
-/// mode 1 (J Power: JPowerData / DemoData, FUN_02162378); the list icons (series, "new" 0x8752, size, kind and
-/// class glyphs registered from sprites by func_0x021CB4D4) and the BG row palettes (FUN_0215152C / FUN_02151888
-/// write list00's map through layer vfunc 0x88); the scroll bar (FUN_02150798, slider 0x021AF494); the focus
-/// decorations (FUN_0215019C); the "new"-koma bits of ComicDeck mode 2; touch on the bottom buttons — their
-/// collision boxes (record +0x14) are all zero, so ALCollisionImp::vfunc_22 never hits them. The list's text x
-/// position and the cursor highlight are drawn by the port (stand-ins, see <see cref="Draw"/>).
+/// <see cref="Close"/> completes on the next update and a list created with fade-in starts at once; the scroll bar
+/// (FUN_02150798, slider 0x021AF494). The list's text x position is the port's (see <see cref="Draw"/>).
+/// The tabs, the sort panel (R) and the filter panels (L) are in <see cref="KomaListPanels"/>.
+/// - Touch on the bottom buttons (FUN_021B6FE4): their boxes (record +0x14) are written by the static initializer
+///   0x0216D828; pressed at once, without taking the focus.
 /// </summary>
 public sealed class KomaList
 {
@@ -79,12 +78,13 @@ public sealed class KomaList
     public const int VisibleRows = ListHeight / RowHeight;
 
     private sealed record ButtonRecord(int Kind, int Group, int Idle, int Pressed, int Key, int X, int Y);
+    private uint _trigger, _triggerOrRepeat;            // this frame's pad (FUN_021B6470's 0x80000000 / 0x80000002)
 
     private readonly JusGame _game;
     private readonly ComicDeck _deck;
     private readonly KomaText _names;
     private readonly AlftFont _font;
-    private readonly Func<KomaRecord,bool>? _ownedOverride;
+    private readonly ComicDeckTempBits? _tempBits;           // ComicDeck mode 2: the block at ComicDeck +0x60
     private readonly Func<int,bool>? _jpowerAvailable;
     private readonly Func<KomaRecord,int>? _treeIndex;
     private int TreeIndex(KomaRecord k)=>_treeIndex?.Invoke(k)??_names.Value8(k.Id);
@@ -114,14 +114,14 @@ public sealed class KomaList
     /// session block whose list state (0x020AFE5C) is restored and whose koma pointers (0x020AFE44) are the
     /// exclusions; KomaBook passes null for both.</summary>
     public KomaList(JusGame game, ComicDeck deck, KomaText names, AlftFont font, int mode, int selectKoma,
-        SessionWork? state, ResourceManager? res = null, Func<KomaRecord,bool>? ownedOverride = null, Func<int,bool>? jpowerAvailable = null, Func<KomaRecord,int>? treeIndex = null)
+        SessionWork? state, ResourceManager? res = null, ComicDeckTempBits? tempBits = null, Func<int,bool>? jpowerAvailable = null, Func<KomaRecord,int>? treeIndex = null)
     {
         _game = game;
         _deck = deck;
         _names = names;
         _font = font;
         _mode = mode;
-        _ownedOverride = ownedOverride;
+        _tempBits = tempBits;
         _jpowerAvailable = jpowerAvailable;
         _treeIndex=treeIndex;
         _session = state?.Unk04 ?? new int[6];
@@ -189,13 +189,18 @@ public sealed class KomaList
         var row=new List<byte>();
         void Glyph(int code){row.Add((byte)(code>>8));row.Add((byte)code);}
         Glyph(0x875E+k.Series);
-        if((_game.Globals.Save.Image.Data[0x968+k.Id/8]&(1<<(k.Id%8)))!=0)Glyph(0x8752);
+        // FUN_02151888: ComicDeck mode 2 reads the +0x60 +0x74 bit, other modes save +0x968 (0x020B0C20)
+        if(_tempBits is {} bits?bits.IsNew(k.Id):(_game.Globals.Save.Image.Data[0x968+k.Id/8]&(1<<(k.Id%8)))!=0)Glyph(0x8752);
         row.AddRange(RowText(k));
         int[] shapeCodes=[0x83A0,0x83A2,0x83A5,0x83AC,0x83BF,0x8440,0x8450,0x8470];
         Glyph(0x8740+k.ShapeGroup);Glyph(shapeCodes[k.ShapeGroup]+k.ShapeIndex);
         Glyph(0x8748+k.Kind);Glyph(0x874D+PowerClass(k));
         return row.ToArray();
     }
+
+    /// <summary>The ComicDeck list filter +0x18E8 (FUN_0214D5E4): mode 1 = 0x0214D5C0 (save +0x8F4 owned bits), any
+    /// other mode = 0x0214D594 (the bits of the block at ComicDeck +0x60, <see cref="ComicDeckTempBits"/>).</summary>
+    private bool Owned(KomaRecord k) => _tempBits is { } bits ? bits.Owned(k.Id) : _game.Globals.Save.KomaOwned(k.Id);
 
     public IReadOnlyList<KomaRecord> Entries => _entries;
     /// <summary>The list cursor (+0x138, vfunc 0x194).</summary>
@@ -227,6 +232,8 @@ public sealed class KomaList
     /// <summary>FUN_0214FE9C: focus the container and the list (func_0x021B6214(…, 1)).</summary>
     public void FocusList()
     {
+        _kind6Disabled = false;                                        // +0xE4 FUN_02151650: func_0x021B65E0(+0x88)
+        FocusTaken?.Invoke();
         _list.State.SetState(_list, 1);
         _list.State.SetState(_list, 2);
     }
@@ -292,27 +299,44 @@ public sealed class KomaList
     public void ApplyFilter(int tab,int value,int gridPosition)
     {
         if((uint)tab>=6)throw new ArgumentOutOfRangeException(nameof(tab));
-        _filter[tab]=value;_filterValue[tab]=gridPosition;Rebuild(Current is {} k?(_mode==1?TreeIndex(k):k.Id):0);
+        _filterValue[tab]=gridPosition;
+        if(_filter[tab]==value)return;
+        _filter[tab]=value;Rebuild(Current is {} k?(_mode==1?TreeIndex(k):k.Id):0);
     }
-    public void ResetFilters(){Array.Fill(_filter,-1);Array.Clear(_filterValue);Rebuild(Current is {} k?(_mode==1?TreeIndex(k):k.Id):0);}
+    public void ResetFilters()
+    {
+        if(_filter.All(v=>v==-1))return;                               // FUN_02153A9C: +0x544 / +0x545 only on a change
+        Array.Fill(_filter,-1);Rebuild(Current is {} k?(_mode==1?TreeIndex(k):k.Id):0);
+    }
+    /// <summary>+0x454 + 4·tab: the cell last chosen in the tab's panel (row or size group &lt;&lt; 16 | column).</summary>
+    public int FilterPosition(int tab)=>_filterValue[tab];
     public void ApplySort(int sort)
     {
         if(sort is <0 or >4)throw new ArgumentOutOfRangeException(nameof(sort));
         _sort=sort;Rebuild(Current is {} k?(_mode==1?TreeIndex(k):k.Id):0);
     }
     public int Sort=>_sort;
+    /// <summary>The R (5) and L (6) buttons.</summary>
     public event Action<int>? PanelRequested;
+    /// <summary>The list takes the focus.</summary>
+    public event Action? FocusTaken;
+    /// <summary>FUN_02152094: with the focus on a tab the L button is off (func_0x021B65D8(+0x88)).</summary>
+    public void TabFocused() => _kind6Disabled = true;
+    /// <summary>The row callback again, when the list gets the focus back (FUN_0215201C, FUN_02151650).</summary>
+    public void RowEvent() { if (_entries.Count != 0) _callback(1, Cursor, null); }
+    /// <summary>FUN_021B712C for the list, the bottom buttons and the tabs.</summary>
+    public bool InputBlocked => Blocked;
     public int[] FilterChoices(int tab)
     {
-        var all=_deck.Komas.Records.Where(k=>_game.Globals.Save.KomaOwned(k.Id)&&(_mode!=1||k.Kind==2));
+        var all=_deck.Komas.Records.Where(k=>Owned(k)&&(_mode!=1||k.Kind==2));
         return tab switch
         {
-            0=>_deck.Komas.Records.Where(k=>k.Series!=0&&(_ownedOverride?.Invoke(k)??_game.Globals.Save.KomaOwned(k.Id))).Select(k=>k.Series).Distinct().Order().ToArray(),
+            0=>_deck.Komas.Records.Where(k=>k.Series!=0&&Owned(k)).Select(k=>k.Series).Distinct().Order().ToArray(),
             1=>Enumerable.Range(0,10).ToArray(),
             2=>all.Select(k=>k.ShapeGroup).Distinct().Order().ToArray(),
             3=>all.Select(k=>k.ShapeIndex|k.ShapeGroup<<8).Distinct().Order().ToArray(),
-            4=>all.Select(k=>k.Kind).Distinct().Order().ToArray(),
-            5=>all.Select(PowerClass).Distinct().Order().ToArray(),
+            4=>[0,1,2],                                                // FUN_02154504
+            5=>[0,1,2,3],                                              // FUN_02154588
             _=>[]
         };
     }
@@ -323,7 +347,7 @@ public sealed class KomaList
         var maps = _game.Tables?.ReadOv05(0x0216F40C, 0x0E);
         int builder = maps is null ? 0 : maps[Math.Clamp(_sort, 0, 7)];
         // FUN_0214D5E4: filter 0x0214D5C0 (owned bits) for ComicDeck mode 1
-        var list = _deck.Komas.Records.Where(k => (_ownedOverride?.Invoke(k) ?? _game.Globals.Save.KomaOwned(k.Id)))
+        var list = _deck.Komas.Records.Where(Owned)
             .Where(k => _mode!=1 || k.Kind==2)
             .Select(k => (Koma: k, Key: Key(builder, k))).OrderBy(e => e.Key).ToList();
         for (int i = 0; i < 6; i++)
@@ -395,7 +419,11 @@ public sealed class KomaList
             scroll -= rh * 0x1000;
         Scroll = scroll >> 12;
         _callback(1, Cursor, null);                                    // +0x14C = FUN_021514E4
+        SkinMoved();
     }
+
+    /// <summary>vfunc 0x168 = FUN_021AD6E0: the follow function FUN_02150724.</summary>
+    private void SkinMoved() { if (!Blocked) _game.Platform.Sound.PlayEffect(0x78, 3); }
 
     /// <summary>vfunc 0x1A0 = FUN_021AD7C8 with mode 0.</summary>
     private void SetScroll(int row)
@@ -407,6 +435,7 @@ public sealed class KomaList
         Scroll = scroll;
         if (Cursor < row + Margin) SetCursor(row + Margin);
         else if (row - Margin + VisibleRows - 1 < Cursor) SetCursor(row - Margin + VisibleRows - 1);
+        else SkinMoved();
     }
 
     /// <summary>vfunc 0x1A4 = FUN_021ADB60 (+0x140 wrap = 1, +0x144 = 0).</summary>
@@ -448,18 +477,29 @@ public sealed class KomaList
     /// <summary>One frame: the list task (FUN_0214FF54 / FUN_0214FF74), then input, then the widgets.</summary>
     public void Update() => Update(_game.Platform.Input);
 
-    public void Update(InputState input)
+    public void Update(InputState input) => Step(input, true, true);
+
+    /// <summary>A frame while the tabs or a panel have the focus. <paramref name="buttons"/>: the group of the list and the
+    /// bottom buttons takes input (keys of the buttons, touches). Returns the frame's trigger and trigger | repeat.</summary>
+    public (uint Trigger, uint TriggerOrRepeat) UpdateUnfocused(InputState input, bool buttons)
+    {
+        Step(input, false, buttons);
+        return (_trigger, _triggerOrRepeat);
+    }
+
+    private void Step(InputState input, bool focused, bool buttons)
     {
         if (_closing) { _closing = false; Closed = true; }              // FUN_02150050 (effect not translated)
         if (_firstStep) { _firstStep = false; AlWidgetState.InputLockAll = false; }   // FUN_0214FF54: func_0x021B65CC
         uint repeat = _pad.Update((uint)input.Held);
         uint trg = (uint)input.Trigger, trgOrRepeat = trg | repeat;
-        HandleInput(input, trg, trgOrRepeat);
+        (_trigger, _triggerOrRepeat) = (trg, trgOrRepeat);
+        if (buttons) HandleInput(input, trg, trgOrRepeat, focused);
         _stage.Update();
         AdvanceFocusArt();
     }
 
-    private void HandleInput(InputState input, uint trg, uint trgOrRepeat)
+    private void HandleInput(InputState input, uint trg, uint trgOrRepeat, bool focused)
     {
         if (Blocked) return;
         // the bottom buttons' shortcut keys on 0x80000002 (FUN_021B6470)
@@ -472,8 +512,14 @@ public sealed class KomaList
                 if (Blocked) return;
             }
         }
-        if (input.TouchEdge()) ListTouch(input.TouchX, input.TouchY);  // vfunc 0x134 = FUN_021ADD64
-        if (Blocked || !ListFocused) return;
+        if (input.TouchEdge())
+        {
+            // FUN_021B6FE4 with +0xAA = 1, +0xAB = 0 (FUN_0215E9E4 with a key): pressed without taking the focus
+            foreach (var (_, w) in _buttons)
+                if (w.Contains(input.TouchX, input.TouchY) && (w.State.Flags & 0xC) == 0) { w.State.SetState(w, 4); return; }
+            ListTouch(input.TouchX, input.TouchY);                     // vfunc 0x134 = FUN_021ADD64
+        }
+        if (Blocked || !focused || !ListFocused) return;
         // FUN_021AD1A4
         if ((trg & (uint)PadButtons.A) != 0) { Press(); return; }
         if (_entries.Count == 0) return;
@@ -534,7 +580,8 @@ public sealed class KomaList
             Unpress();
             return;
         }
-        if (_ownedOverride is null) ClearNew(k.Id);                                                // FUN_020713BC (ComicDeck mode ≠ 2)
+        if (_tempBits is { } bits) bits.ClearNew(k.Id);                                            // ComicDeck mode 2: +0x60 +0x74 bit
+        else ClearNew(k.Id);                                                                       // FUN_020713BC (ComicDeck mode ≠ 2)
         sound.PlayEffect(0x78, 0);
     }
 
@@ -577,9 +624,12 @@ public sealed class KomaList
             var rec = new ButtonRecord(kind, BinaryPrimitives.ReadInt32LittleEndian(r), BinaryPrimitives.ReadInt32LittleEndian(r.AsSpan(4)),
                 BinaryPrimitives.ReadInt32LittleEndian(r.AsSpan(8)), BinaryPrimitives.ReadInt32LittleEndian(r.AsSpan(0xC)),
                 BinaryPrimitives.ReadInt16LittleEndian(r.AsSpan(0x10)), BinaryPrimitives.ReadInt16LittleEndian(r.AsSpan(0x12)));
-            Widget w = rec.Group != 0 && res is not null ? TrySprite(res, rec) ?? new Widget() : new Widget();
+            // kind 5, the sort tab, is drawn by the panels (FUN_0215E4E8 with their picture)
+            Widget w = rec.Group != 0 && kind != 5 && res is not null ? TrySprite(res, rec) ?? new Widget() : new Widget();
             bool art = w is SpriteWidget;
-            w.SetPixelPosition(rec.X, rec.Y);
+            w.SetPixelPosition(kind < 5 ? 0x100 - 50 * i : rec.X, rec.Y);   // FUN_02150A10
+            int Box(int o) => BinaryPrimitives.ReadInt16LittleEndian(r.AsSpan(o));
+            if (kind != 6) w.TouchBox = (Box(0x14), Box(0x16), Box(0x18), Box(0x1A));   // L has an empty box and no picture
             w.DrawPrio = 0x9F << 12;                                   // FUN_0215E9E4(…, 0x9F) → FUN_0214D494
             w.State.LockAllOnPress = true;                             // +0xB1 = 1
             if (art)
@@ -590,6 +640,13 @@ public sealed class KomaList
                 w.State.OnEnd(4, () => OnButton(rec.Kind, w));         // FUN_021B6760(…, 4, 0x02151270)
             }
             else w.State.OnStart(4, () => OnButton(rec.Kind, w));      // FUN_021B65E8(…, 4, 0x02151270)
+            if (art && i == 0 && _mode != 0)                           // FUN_02150AF0's end: +0x6C, the back button
+            {
+                ((SpriteWidget)w).SetMotion(0x510000);
+                w.State.SetIdleMotion(0x510000);
+                w.State.SetStateMotion(3, 0x510000);
+                w.State.SetPressedMotion(0x510001);
+            }
             _stage.Add(w);
             _buttons.Add((rec, w));
         }
@@ -619,12 +676,12 @@ public sealed class KomaList
                 _kind6Disabled = false;                                // func_0x021B65E0(+0x88)
                 break;
             case 5:
-                PanelRequested?.Invoke(5);
-                AlWidgetState.InputLockAll = false;
+                _kind6Disabled = false;                                // func_0x021B65E0(+0x88)
+                PanelRequested?.Invoke(5);                             // input stays locked until the panel is there
                 return;
             case 6:
-                PanelRequested?.Invoke(6);
                 AlWidgetState.InputLockAll = false;                    // func_0x021B65CC
+                PanelRequested?.Invoke(6);
                 w.State.ForceEnd(w);                                   // func_0x021B7170
                 return;
             default:                                                   // 2
@@ -674,7 +731,7 @@ public sealed class KomaList
             if (y + RowHeight <= ListY || y >= ListY + ListHeight) continue;
             var canvas = new TextCanvas(_font, ListWidth, RowHeight)
             {
-                PaletteIndex = _mode == 0 ? (Available(_entries[i]) ? 1 : 0) * 5 + 1 : 0,   // FUN_0215152C
+                PaletteIndex = _mode == 0 ? (Available(_entries[i]) ? 1 : 0) * 5 + 1 : 6,   // FUN_0215152C, else FUN_02150AF0: vfunc 0xA8(6)
             };
             var k=_entries[i];
             if(_glyphArt is not null)
@@ -689,6 +746,8 @@ public sealed class KomaList
         {
             _focusArt.X=ListX+114;_focusArt.Y=y0+8;_focusArt.DrawClipped(s,ListX,ListY,ListX+ListWidth,ListY+ListHeight);
         }
-        _stage.Draw(s);
     }
+
+    /// <summary>The bottom buttons: sprites in front of the panels' frame map (<see cref="KomaListPanels.Draw"/>).</summary>
+    public void DrawButtons(IScreen s) => _stage.Draw(s);
 }

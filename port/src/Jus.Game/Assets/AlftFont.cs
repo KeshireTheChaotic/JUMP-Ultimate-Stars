@@ -19,6 +19,7 @@ namespace Jus.Game.Assets;
 ///
 /// font/DSFont.aft (flags 1, fixed bounds) holds a 1bpp BMP; it is expanded to the internal linear 4bpp representation.
 /// </summary>
+[Net.SharedInSnapshots]
 public sealed class AlftFont
 {
     public int Flags { get; }

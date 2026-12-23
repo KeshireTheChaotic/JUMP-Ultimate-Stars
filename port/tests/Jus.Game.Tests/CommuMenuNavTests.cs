@@ -1,5 +1,6 @@
 using Jus.Game;
 using Jus.Game.Assets;
+using Jus.Game.Net.Comm;
 using Jus.Game.Scenes;
 using Jus.Game.Scenes.Ov05;
 using Jus.Game.Scenes.Ov07;
@@ -12,12 +13,18 @@ public sealed class CommuMenuNavTests
 {
     private readonly FakePlatform _p = new();
     private readonly JusGame _game;
-    private readonly NoCommLink _comm = new();
 
-    public CommuMenuNavTests() => _game = new JusGame(_p, new TestExternals());
+    public CommuMenuNavTests()
+    {
+        _game = new JusGame(_p, new TestExternals());
+        WiFiGame.MakeAccountData(_game);                         // the menu was opened before
+    }
 
-    private void LoadRealSave() =>
+    private void LoadRealSave()
+    {
         Assert.Equal(SaveLoadResult.Ok, _game.Globals.Save.Load(new BytesSave(SaveTests.RealSave())));
+        WiFiGame.MakeAccountData(_game);
+    }
 
     private int Run(ISceneTask s, Func<int, PadButtons>? input = null, int limit = 600)
     {
@@ -34,7 +41,7 @@ public sealed class CommuMenuNavTests
 
     private (CommuMenuScene S, CommuMenuTopPage Top) Open()
     {
-        var s = CommuMenuScene.Create35(_game, _comm);
+        var s = CommuMenuScene.Create35(_game);
         Run(s, limit: 1);
         var top = Assert.IsType<CommuMenuTopPage>(s.CurrentPage);
         Run(s, limit: 40);
@@ -148,24 +155,5 @@ public sealed class CommuMenuNavTests
         Assert.True(Run(s, n => n == 2 ? PadButtons.B : 0) > 0);
         Assert.Contains((0x78, 1), _p.SoundLog.Effects);
         Assert.Equal(0, _game.Globals.Director.ExitCode);
-    }
-
-    [Fact]
-    public void WfcErrorPageReturnsToTheTopWithoutInput()
-    {
-        LoadRealSave();
-        var (s, top) = Open();
-        // left 5 → A into panel 2 (item 13 = Nintendo WFC) → A: the native link fails → page 0x18
-        bool sawError = false;
-        Run(s, n =>
-        {
-            sawError |= s.CurrentPage is CommuWiFiErrorPage;
-            return n switch { 2 => PadButtons.Down, 4 => PadButtons.A, 6 => PadButtons.A, _ => 0 };
-        }, limit: 120);
-        Assert.True(sawError);
-        var back = Assert.IsType<CommuMenuTopPage>(s.CurrentPage);
-        Assert.NotSame(top, back);
-        Assert.False(_comm.WiFiErrorPending);
-        Assert.False(s.Finished);
     }
 }

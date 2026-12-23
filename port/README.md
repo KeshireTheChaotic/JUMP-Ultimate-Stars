@@ -41,6 +41,19 @@ the defaults above; environment variables are expanded). Command-line options
 `--rom`, `--save`, `--save-seed`) override it. Scripted `--frames` runs ignore the
 file. Key bindings stay in `controls.json` (F1).
 
+## Playing together
+
+Battles between machines use rollback netcode. Only copies of this port can play with each other; a DS cannot join.
+
+- **Local wireless** is the local network. Hosts use UDP ports 23720-23727 (allow `JUS.exe` in the firewall when Windows
+  asks). Two copies on one computer find each other too; give the second one its own save with `--save <file>`.
+- **Wi-Fi** uses WiiLink WFC (<https://wfc.wiilink.ca>) in place of Nintendo's closed service. `WifiServer` in `jus.json`
+  or `--wifi-server` selects another one: `dns:1.2.3.4` is a DNS server that answers the game's host names, anything else
+  is one address for everything (for example a `wfc-server` of your own). This has only been tested against the test
+  server in `tests/Jus.Net.Tests`, not against the live service.
+- If the host leaves, the whole group ends. Voice chat and sending the game to a DS (download play) are not supported.
+- The connection settings in the communication menu only restart into that menu: Windows handles the network.
+
 F11 or Alt+Enter toggles borderless fullscreen on the window's monitor (no
 display-mode change; the flip-model swap chains get independent flip there).
 
@@ -76,7 +89,7 @@ to a temporary directory and compares every named file and Copyright rendering.
 ## Host controls
 
 Press F1 anywhere during normal play to open the host-only controls overlay.
-The translated game frame loop pauses while it is open. Select a DS button in
+The translated game frame loop pauses while it is open (not while you are in a group with other players). Select a DS button in
 the left (keyboard) or right (controller) column using the arrow keys, D-pad,
 or mouse. Enter / physical controller A begins capture; click a binding to
 capture directly. Release controller inputs before pressing the new control.

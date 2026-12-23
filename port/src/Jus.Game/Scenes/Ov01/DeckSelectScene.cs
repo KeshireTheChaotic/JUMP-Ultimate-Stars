@@ -3,6 +3,8 @@ using Jus.Game.Assets;
 using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov05;
 using Jus.Game.Scenes.Ov06;
+using Jus.Game.Scenes.Ov07;
+using PadRepeat = Jus.Game.Engine.PadRepeat;
 
 namespace Jus.Game.Scenes.Ov01;
 
@@ -21,9 +23,14 @@ namespace Jus.Game.Scenes.Ov01;
 /// tab 0 without user decks → tab 1) and mode 4 (0x0215C528: tab 0, cursor = 0x020AFEB4, tabs 1 and 2 hidden
 /// (0x0215AA74), both Y buttons hidden), mode 6 (VS CPU, 0x0215C748: mode 5's set-up on slot DAT_020AFEDD of
 /// 0x020AFEB0/B4, Start +0x74 hidden too, press handler 0x0215CA44 = 0x0215C7F4 on that slot) and modes 7–11.
-/// Not translated: modes 0/2/3 (0x0215C580 / 0x0215C5C4: SelectStandby + SelectStandbyBar; only the communication
-/// links with table 0x02092440 = {0, 2, 3} reach them) and mode 12 (0x0215CD90: no FUN_0206E524 call passes 12); they
-/// keep tab 0 / cursor 0.</para>
+/// Not translated: mode 12 (0x0215CD90: no FUN_0206E524 call passes 12); it keeps tab 0 / cursor 0.</para>
+/// <para>Mode 0, a wireless group (0x0215C580, 0x0215C61C): the slot 0x020AFE98 chooses among the user decks only.
+/// <see cref="SelectStandby"/> (+0x2E0) covers the top screen (BG3, priority 1) after Y (0x0215A30C, +0x313),
+/// <see cref="SelectStandbyBar"/> (+0x2E4) shows who is ready, <see cref="CommWrapDisconnect"/> (+0x2EC) watches the group;
+/// <see cref="CommWrapNewComer"/> (+0x2F0) only acts in a Wi-Fi group of friends. Slot 0 chooses with A and goes on to the stage select.
+/// The others have an OK button (+0x90, record 0x0216C918, key Start) and then wait under message 0x4B until the host
+/// starts the battle (0x0215C944). Modes 2 and 3, a Wi-Fi group (0x0215C5C4), are the same with the voice chat and a time
+/// limit (0x0215CB54): when it is over, the deck under the cursor is chosen, or the first one that can fight.</para>
 /// <para>Presentation (0x0215754C; FUN_02043264 is not called, so the main engine is the top screen):</para>
 /// <list type="bullet">
 /// <item>Sub BG1 deck_sel00 (+0x20), sub BG2 deck_sel01 (+0x24, y = 8), sub BG3 info/bg (+0x28, a jus_TagIPCT "Position"
@@ -71,7 +78,7 @@ namespace Jus.Game.Scenes.Ov01;
 /// The list rows (0x0215AB48, FUN_02159CAC, FUN_0215B140 → FUN_0215B20C) print the row number, the deck name and the
 /// battle / support / help counts with inline glyphs registered by FUN_021CB4D4 (see <see cref="DrawRows"/>).
 /// Local management (mode 7), password (10), stored-deck deletion (11), personal view and the local
-/// list portions of modes 8/9 are implemented. Wireless standby, transfer/session callbacks, and mode 12
+/// list portions of modes 8/9 are implemented. The deck exchange's session callbacks and mode 12
 /// remain deferred. Presentation timing still requires DS framebuffer comparison.
 /// </summary>
 public sealed class DeckSelectScene : ISceneTask
@@ -106,7 +113,17 @@ public sealed class DeckSelectScene : ISceneTask
     public int PasswordScroll=>_passwordScroll;
     private readonly List<DeckEntry>[] _pages = [[], [], []];
     private readonly int _mode;
-    private readonly int _vsCpuSlot;
+    /// <summary>The entry of 0x020AFEB0 / 0x020AFEB4 the choice goes to.</summary>
+    private readonly int _slot;
+    private readonly SelectStandby? _board;                             // +0x2E0
+    private readonly SelectStandbyBar? _bar;                            // +0x2E4
+    private readonly CommWrapDisconnect? _disconnect;                   // +0x2EC
+    private readonly CommWrapNewComer? _newComer;                       // +0x2F0
+    private bool _timedOut;                                             // +0x301
+    private IEnumerator<int>? _timeUpTask;                              // 0x0215CBA4
+    private readonly SpriteWidget? _okButton;                           // +0x90
+    private bool _boardShown;                                           // +0x313
+    private bool _locked;                                               // +0xA8 of the group +0x60, which holds the list and the buttons
     private readonly Stage _sub = new(), _main = new();
     private readonly TileBackground _sel00, _sel01, _info, _base;
     private readonly Widget _infoNode = new(), _node150 = new(), _node154 = new(), _group60 = new(), _group64 = new();
@@ -150,8 +167,8 @@ public sealed class DeckSelectScene : ISceneTask
         var p = game.Platform;
         _mode = game.Globals.Director.Unk14 != 0 ? 6 : mode & 0xFF;
         // 0x0215C748 indexes 0x020AFEB0 / 0x020AFEB4 by DAT_020AFEDD (stage work +1) as it is; the arrays have 4 entries
-        _vsCpuSlot = _mode == 6 ? game.Globals.Stage.Raw[1] : 0;
-        if (_vsCpuSlot > 3) { p.Log($"DeckSelect: mode 6 slot {_vsCpuSlot} reads past 0x020AFEB0[4] in 0x0215C748; slot 0 used"); _vsCpuSlot = 0; }
+        _slot = _mode == 6 ? game.Globals.Stage.Raw[1] : Group ? game.Globals.Battle.I32(8) : 0;
+        if ((uint)_slot > 3) { p.Log($"DeckSelect: mode {_mode} slot {_slot} reads past 0x020AFEB0[4]; slot 0 used"); _slot = 0; }
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
         var tables = game.Tables ?? throw new InvalidDataException("jus/arm9tables.json is missing (deck folders 0x0209E590): re-run `jus extract`");
         var data = game.Globals.Save.Image.Data;
@@ -269,7 +286,7 @@ public sealed class DeckSelectScene : ISceneTask
         }
         _bButton = (SpriteWidget)Button(0, Back, null);                 // 0x0215A274
         _startButton = (SpriteWidget)Button(1, StartButton, null);      // 0x0215A298
-        _y1Button = (SpriteWidget)Button(2, null, null);                // 0x0215A30C: SelectStandby (+0x2E0), comm modes 0/2/3 only; not translated
+        _y1Button = (SpriteWidget)Button(2, ToggleBoard, null);         // 0x0215A30C
         _y2Button = (SpriteWidget)Button(3, TogglePersonal, null);       // 0x0215A354
         for (int i = 0; i < 3; i++)
         {
@@ -309,8 +326,8 @@ public sealed class DeckSelectScene : ISceneTask
         }
         else if (_mode == 6)                                            // 0x0215C748: mode 5's set-up on slot DAT_020AFEDD
         {
-            int kind = game.Globals.Battle.Raw[0x20 + _vsCpuSlot];
-            int index = game.Globals.Battle.Raw[0x24 + _vsCpuSlot];
+            int kind = game.Globals.Battle.Raw[0x20 + _slot];
+            int index = game.Globals.Battle.Raw[0x24 + _slot];
             _tab = kind == 0 ? 0 : kind == 2 ? 2 : 1;
             _cursor = Math.Max(0, _pages[_tab].FindIndex(e => e.Kind == kind && e.Index == index));
             Hide(_y1Button);                                            // 0x0215A9CC(+0x78)
@@ -339,6 +356,38 @@ public sealed class DeckSelectScene : ISceneTask
             _tab=(_mode==11||(_mode==10&&_pages[0].Count==0)||(_mode is 8 or 9&&_pages[2].Count>=50))?2:0;
             if(_mode==11){_tabShown[0]=false;_tabPlates[0].Visible=false;}
             _cursor=game.Globals.Battle.Raw[0x24];
+        }
+        else if (Group)                                                 // 0x0215C580 / 0x0215C5C4, 0x0215C61C
+        {
+            if (_mode != 0) game.Comm.Wrappers.StartVoice();
+            _board = new SelectStandby(game);
+            _bar = new SelectStandbyBar(game, 0x61, _mode == 0 ? 0 : 1) { Proceed = GroupProceeds, Error = GroupBroken, TimeUp = TimeUp };
+            _tabShown[1] = _tabShown[2] = false;                        // 0x0215AA74(1), (2)
+            _tabPlates[1].Visible = _tabPlates[2].Visible = false;
+            Hide(_startButton);
+            Hide(_y2Button);
+            _tab = 0;
+            _cursor = game.Globals.Battle.Raw[0x24 + _slot];
+            _disconnect = new CommWrapDisconnect(game, _window, GroupEnded, () => _locked = true, Unlock);
+            _newComer = new CommWrapNewComer(game, _window, _disconnect, () => _locked = true, Unlock);
+            _bar.Disconnect = _disconnect;
+            _bar.NewComer = _newComer;
+            if (_slot != 0)
+            {
+                var ok = tables.ReadRange(0x0216C918, 0x28);            // FUN_02158DC8 as for the buttons above
+                int O(int f) => BinaryPrimitives.ReadInt32LittleEndian(ok.AsSpan(f * 4));
+                var (bank, motions) = banks[O(3)];
+                _okButton = _group64.Add(new SpriteWidget(bank, motions, O(2)) { DrawPrio = 0x66000 });
+                _okButton.SetPixelPosition(O(0), O(1));
+                _okButton.TouchBox = (-128, -12, 0, 12);                // static initializer 0x0216A724
+                _okButton.State.SetIdleMotion(O(2));
+                _okButton.State.SetStateMotion(3, O(2));
+                _okButton.State.SetPressedMotion(O(4));
+                _okButton.State.SetStateMotion(8, O(5));
+                _okButton.State.SetStateMotion(10, O(5));
+                _okButton.State.LockAllOnPress = true;
+                _okButton.State.OnStart(4, OkPressed);                  // 0x0215C8A0
+            }
         }
         else p.Log($"DeckSelect: the set-up of mode {_mode} (table 0x02169D8C) is not translated; tab 0, cursor 0");
         if ((uint)_tab > 2) _tab = 0;
@@ -412,6 +461,9 @@ public sealed class DeckSelectScene : ISceneTask
 
     public bool Finished { get; private set; }
     public int Mode => _mode;
+    /// <summary>Modes 0, 2 and 3: a group chooses.</summary>
+    private bool Group => _mode is 0 or 2 or 3;
+    public CommWrapNewComer? NewComer => _newComer;
     public int Tab => _tab;
     public int Cursor => _cursor;
     public int ScrollRow => _scroll;
@@ -425,6 +477,10 @@ public sealed class DeckSelectScene : ISceneTask
     public int ListX0 => _group60.X >> 12;
     public int? Message => _window.Open ? _window.MessageId : null;
     public DeckSelectDeckDisp Display => _disp;
+    public SelectStandby? Board => _board;
+    public SelectStandbyBar? Bar => _bar;
+    /// <summary>The list and the buttons take no input (+0xA8 of the group +0x60).</summary>
+    public bool Locked => _locked;
     /// <summary>The BG2 (deck_sel01) map, for the tab-row tiles and row palettes.</summary>
     public AltmMap RowMap => _sel01.Map;
 
@@ -433,6 +489,16 @@ public sealed class DeckSelectScene : ISceneTask
         if (Finished) return;
         var input = _game.Platform.Input;
         uint repeat = _repeat.Update((uint)input.Held);                 // FUN_02028F98
+        if (_disconnect is not null)
+        {
+            _window.Update();
+            _disconnect.Update();
+            _newComer!.Update();
+            _bar!.Update();
+            _board!.Update();
+            if (_timeUpTask is { } t && !t.MoveNext()) _timeUpTask = null;
+            if (_atBarrier) PassBarrier();
+        }
         switch (_phase)
         {
             case Phase.FadeIn:
@@ -446,7 +512,7 @@ public sealed class DeckSelectScene : ISceneTask
                 HandleInput(input, (uint)input.Trigger | repeat);
                 break;
             case Phase.Message:
-                _window.Update();
+                if (_disconnect is null) _window.Update();
                 if (_window.Closed)
                 {
                     _phase=Phase.Browse;
@@ -459,7 +525,9 @@ public sealed class DeckSelectScene : ISceneTask
             case Phase.FadeOut:
                 if (_game.Fade.Step())
                 {
-                    _game.Platform.Sound.FadeOutMusic(0);               // 0x02159FD0
+                    _bar?.End();                                        // 0x02159FD0
+                    _disconnect?.End();
+                    _game.Platform.Sound.FadeOutMusic(0);
                     _game.Globals.Director.ExitCode = _exitCode;
                     AlWidgetState.InputLockAll = false;
                     Finished = true;
@@ -480,7 +548,7 @@ public sealed class DeckSelectScene : ISceneTask
 
     private void HandleInput(InputState input, uint trgOrRepeat)
     {
-        if (AlWidgetState.InputLockAll) return;
+        if (AlWidgetState.InputLockAll || _locked) return;
         uint trg = (uint)input.Trigger;
         if(ManagementOpen){ManageInput(input,trgOrRepeat);return;}
         if(_mode==7)
@@ -492,6 +560,12 @@ public sealed class DeckSelectScene : ISceneTask
         if ((trgOrRepeat & (uint)PadButtons.B) != 0 && Pressable(_bButton)) { Press(_bButton); return; }
         if ((trgOrRepeat & (uint)PadButtons.Start) != 0 && Pressable(_startButton)) { Press(_startButton); return; }
         if ((trg & (uint)PadButtons.Y) != 0 && _y2Button.Visible && Pressable(_y2Button)) { Press(_y2Button); return; }
+        if (Group)
+        {
+            if ((trgOrRepeat & (uint)PadButtons.Y) != 0 && Pressable(_y1Button)) { Press(_y1Button); return; }
+            if (_okButton is { } ok && Pressable(ok) && ((trgOrRepeat & (uint)PadButtons.Start) != 0
+                || input.TouchEdge() && ok.Contains(input.TouchX, input.TouchY))) { Press(ok); return; }
+        }
         for (int i = 0; i < 3; i++)
             if (_tabKey[i] != 0 && (trgOrRepeat & (uint)_tabKey[i]) == (uint)_tabKey[i] && Pressable(_tabs[i]))
             {
@@ -506,6 +580,7 @@ public sealed class DeckSelectScene : ISceneTask
             int x=input.TouchX,y=input.TouchY;
             if(y>=168&&x>=232&&Pressable(_bButton)){Press(_bButton);return;}
             if(y>=168&&x>=182&&_y2Button.Visible&&Pressable(_y2Button)){Press(_y2Button);return;}
+            if(y>=168&&x>=182&&Group&&Pressable(_y1Button)){Press(_y1Button);return;}
             if(y>=168&&x>=132&&x<182&&_startButton.Visible&&Pressable(_startButton)){Press(_startButton);return;}
             if(x>=234&&y>=ListY&&y<ListY+120&&n>VisibleRows)
             {
@@ -738,6 +813,13 @@ public sealed class DeckSelectScene : ISceneTask
             if(_mode==11){_pendingManage=7;_window.Show(0x58);_phase=Phase.Message;return;}
             _actionCursor=0;return;
         }
+        if (Group && _slot != 0) return;                           // 0x0215C930: only the OK button decides
+        ChooseDeck();
+    }
+
+    /// <summary>The check 0x0215A664 of the deck under the cursor, then the choice.</summary>
+    private void ChooseDeck()
+    {
         if (_pages[_tab].Count == 0) return;                            // index −1: nothing
         var deck = _pages[_tab][_cursor];
         _shownDeck.Load(deck.Record);
@@ -758,10 +840,136 @@ public sealed class DeckSelectScene : ISceneTask
         {
             _pendingManage=9;_window.Show(0x78);_phase=Phase.Message;return;
         }
-        _game.Globals.Battle.Raw[0x20 + _vsCpuSlot] = (byte)(_tab switch { 0 => 0, 1 => deck.Kind, _ => 2 });   // FUN_0215728C
-        _game.Globals.Battle.Raw[0x24 + _vsCpuSlot] = (byte)deck.Index;              // FUN_02157268
+        if (Group) { DeckChosen(); return; }
+        StoreChoice();
         _game.Platform.Sound.PlayEffect(0x78, 0);
         Leave(0);
+    }
+
+    private void StoreChoice()
+    {
+        var deck = _pages[_tab][_cursor];
+        _game.Globals.Battle.Raw[0x20 + _slot] = (byte)(_tab switch { 0 => 0, 1 => deck.Kind, _ => 2 });   // FUN_0215728C
+        _game.Globals.Battle.Raw[0x24 + _slot] = (byte)deck.Index;              // FUN_02157268
+    }
+
+    // ---- modes 0, 2 and 3: a group ----
+
+    /// <summary>0x0215CCC4.</summary>
+    private void Unlock()
+    {
+        if (!_timedOut) _locked = false;
+    }
+
+    /// <summary>0x0215CB54, the bar's callback +0x38: the time limit of a Wi-Fi group.</summary>
+    private void TimeUp()
+    {
+        _locked = true;
+        _disconnect!.CloseQuestion();
+        if (_window.Open) _window.RequestClose();
+        _timedOut = true;
+        _timeUpTask = ChooseForTheSlot().GetEnumerator();
+    }
+
+    /// <summary>0x0215CBA4.</summary>
+    private IEnumerable<int> ChooseForTheSlot()
+    {
+        while (_window.Open) yield return 0;
+        yield return 0;
+        if (_disconnect!.Triggered) yield break;
+        if (_pages[_tab].Count == 0) yield break;                       // (a group is not entered without a deck)
+        if (!CanFight())
+            for (int i = 0; i < _pages[_tab].Count; i++)
+            {
+                SetCursor(i);
+                if (CanFight()) break;
+            }
+        DeckChosen();
+
+        bool CanFight()
+        {
+            var deck = _pages[_tab][_cursor];
+            _shownDeck.Load(deck.Record);
+            return _shownDeck.Validity() == 0 && _shownDeck.CheckRecord(StoredRecord(_shownDeck, deck.Record));
+        }
+    }
+
+    /// <summary>0x0215A30C: the board slides in, or out to the right.</summary>
+    private void ToggleBoard()
+    {
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+        if (_boardShown) _board?.SlideOut(); else _board?.SlideIn();
+        _boardShown = !_boardShown;
+        AlWidgetState.InputLockAll = false;                             // func_0x021B65CC
+    }
+
+    /// <summary>0x0215C8A0, the OK button of the slots 1–3.</summary>
+    private void OkPressed()
+    {
+        _okButton!.State.ForceEnd(_okButton);                           // func_0x021B7170
+        AlWidgetState.InputLockAll = false;
+        ChooseDeck();
+    }
+
+    /// <summary>0x0215C944: the choice is stored; slot 0 goes on to the stage select, the others are ready and wait for
+    /// <see cref="GroupProceeds"/>.</summary>
+    private void DeckChosen()
+    {
+        var comm = _game.Comm.Wrappers;
+        StoreChoice();
+        _bar!.StopCountdown();
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+        if (_slot == 0)
+        {
+            comm.ClearMatchingFlag();                                   // FUN_02087628
+            if (_disconnect!.TryFinish()) Leave(0);
+            return;
+        }
+        _okButton!.State.SetIdleMotion(0x880062);
+        _okButton.State.SetStateMotion(3, 0x880062);
+        _okButton.State.SetPressedMotion(0x880062);
+        _okButton.SetMotion(0x880062);
+        _locked = true;                                                 // func_0x021B65D8(+0x60)
+        _newComer!.Quiet = true;
+        comm.SendReady(comm.LocalSlot);
+        _board!.SlideIn();
+        _window.Show(0x4B);
+    }
+
+    /// <summary>0x0215C7B4, the bar's callback +0x3C: the host starts the battle. On Wi-Fi the barrier FUN_02087390 runs
+    /// frames until everybody has reached it; <see cref="Update"/> does that here.</summary>
+    private void GroupProceeds()
+    {
+        _game.Comm.Wrappers.StopVoice();
+        _game.Comm.Wrappers.BeginBarrier();
+        _atBarrier = true;
+        PassBarrier();
+    }
+
+    private bool _atBarrier;
+
+    private void PassBarrier()
+    {
+        if (!_game.Comm.Wrappers.StepBarrier()) return;
+        _atBarrier = false;
+        _game.Comm.ClearReady();
+        _game.Comm.ClearProceed();
+        Leave(_exitCode < 0 ? 0 : _exitCode);                           // +0x311, 0 since 0x0215C944
+    }
+
+    /// <summary>0x0215C7D0, the bar's callback +0x4C.</summary>
+    private void GroupBroken()
+    {
+        _bar!.StopCountdown();
+        _game.Comm.Wrappers.StopVoice();
+        Leave(6);
+    }
+
+    /// <summary>0x0215CB38, the end callback of <see cref="CommWrapDisconnect"/>.</summary>
+    private void GroupEnded()
+    {
+        _game.Comm.Wrappers.StopVoice();
+        Leave(1);
     }
 
     // 0215B31C / 0215B8BC: list A opens original contextual actions. The new row is not a save record.
@@ -908,7 +1116,7 @@ public sealed class DeckSelectScene : ISceneTask
     {
         _panelRecord=record;
         if(record is null)return;
-        _panelTexts[0]=VsSceneArt.CString(record[..0x14],0);
+        _panelTexts[0]=record[..0x14];
         int names=BinaryPrimitives.ReadInt32LittleEndian(_personalNames);
         _panelTexts[1]=Limit(Lookup(_personalNames,Math.Min(record[0x34],names-1),4),12);
         _panelTexts[2]=Limit(Lookup(_locations,record[0x35],8),16);
@@ -922,6 +1130,13 @@ public sealed class DeckSelectScene : ISceneTask
         for(int f=0;f<4;f++)                                           // text fields 0x02169DEC: {font, x, y, palette}
         {
             int t=0xC+f*4;
+            if(f==0)                                                   // the name: UTF-16, vfunc 0x6C
+            {
+                var name=new TextCanvas(_personalLayout[t]==0?_font:_smallFont,224,16){PaletteIndex=_personalLayout[t+3]};
+                name.PrintWide(_panelTexts[f]);
+                name.Draw(screen,_personalLayout[t+1],_personalLayout[t+2]);
+                continue;
+            }
             VsSceneArt.Text(_personalLayout[t]==0?_font:_smallFont,_panelTexts[f],screen,_personalLayout[t+1],_personalLayout[t+2],_personalLayout[t+3]);
         }
         if(_panelRecord is not byte[] r)return;                        // FUN_0215F124(0)
@@ -981,11 +1196,13 @@ public sealed class DeckSelectScene : ISceneTask
         VsSceneArt.Draw(_buttonArt,0x510000,256,192,screen);
     }
 
-    /// <summary>0x0215A274.</summary>
+    /// <summary>0x0215A274; in a group 0x0215CB00.</summary>
     private void Back()
     {
+        if (_timedOut) return;
         _game.Platform.Sound.PlayEffect(0x78, 1);
-        Leave(1);
+        if (_disconnect is not null) _disconnect.Ask();
+        else Leave(1);
     }
 
     /// <summary>0x0215A298 (Start).</summary>
@@ -1019,6 +1236,8 @@ public sealed class DeckSelectScene : ISceneTask
         // top (main engine): deck_base (BG2), the deck panels, then the OBJs
         if(_personalView)DrawPersonal(top);
         else{_base.Draw(top);_disp.Draw(top);_main.Draw(top);}
+        _board?.Draw(top);
+        _newComer?.Draw(top);
         if(_phase==Phase.Password){DrawPassword(bottom);return;}
         // bottom (sub engine): info/bg (BG3), deck_sel01 (BG2, y = 8), deck_sel00 (BG1), the rows, then the OBJs
         _info.ScrollX = -(_infoNode.X >> 12);
@@ -1039,9 +1258,10 @@ public sealed class DeckSelectScene : ISceneTask
             VsSceneArt.Draw(_glyphBank,0x880012,246+gx,152,bottom);
             VsSceneArt.Draw(_glyphBank,0x880010,236+gx,48+_scroll*72/(ListCount-VisibleRows),bottom);
         }
+        _bar?.Draw(bottom);
         _sub.Draw(bottom);
         DrawManagement(bottom);
-        if (_phase == Phase.Message) _window.Draw(bottom);
+        if (_phase == Phase.Message || _disconnect is not null && _window.Open) _window.Draw(bottom);
     }
 
     /// <summary>0x0215AB48 for tabs 0 and 1 (mode ≠ 7): per visible row (from the list's scroll row vfunc 0x19C, at most 5,
@@ -1093,7 +1313,8 @@ public sealed class DeckSelectScene : ISceneTask
             c.Font=_tab==2&&!newRow?_smallFont:_font;
             c.Clear();                                                  // vfunc 0xC4
             c.PaletteIndex = pal;                                       // vfunc 0xA8
-            c.Print(text);                                              // vfunc 0x68
+            if (_tab == 2 && !newRow) c.PrintWide(text);                // FUN_0215B22C: vfunc 0x6C, UTF-16
+            else c.Print(text);                                         // vfunc 0x68
             int x = ListX + gx, y = ListY + r * RowHeight;
             c.Draw(screen, x, y);
             foreach (var g in c.Inline)                                 // the copied glyph nodes (DrawPrio 0x68, in front of the text's 0x69)

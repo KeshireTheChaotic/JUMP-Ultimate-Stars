@@ -150,29 +150,10 @@ public static class DeckPassword
     /// </summary>
     public static int Store(JusGame game, ReadOnlySpan<byte> player, ReadOnlySpan<byte> deck)
     {
-        var save = game.Globals.Save;
-        var image = save.Image.Data;
-        save.Dirty.Add((0x2BD4, 0x11F8));
-        save.Dirty.Add((0xAB5, 1));
-        save.Dirty.Add((0x1CFC, 0xED8));
-        int n = image[0xAB5];
-        if (n >= 0x32) return -1;
-        image[0xAB5] = (byte)(n + 1);
-        var rec = image.AsSpan(0x2BD4 + n * 0x5C, 0x5C);
-        ComicDeck.ClearRecord(rec);
-        var name = rec.Slice(0x40, ComicDeck.NameSize);
-        name.Clear();
-        if (game.Tables is { } t)
-        {
-            var d = ShiftJis.Encode(t.DefaultDeckName);
-            d.AsSpan(0, Math.Min(d.Length, name.Length)).CopyTo(name);
-        }
-        image.AsSpan(0x1CFC + n * 0x4C, 0x4C).Clear();
-        save.AutoSaveRequested = true;
-        save.Dirty.Add((0x1CFC + n * 0x4C, 0x4C));                            // FUN_02072050
-        player[..0x4C].CopyTo(image.AsSpan(0x1CFC + n * 0x4C, 0x4C));
-        save.Dirty.Add((0x2BD4 + n * 0x5C, 0x5C));                            // FUN_02072070
-        deck[..0x5C].CopyTo(rec);
+        int n = ReceivedDecks.Add(game);
+        if (n < 0) return -1;
+        player[..0x4C].CopyTo(ReceivedDecks.Record(game, n));
+        deck[..0x5C].CopyTo(ReceivedDecks.Deck(game, n));
         return n;
     }
 }

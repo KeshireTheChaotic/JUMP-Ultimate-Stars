@@ -91,7 +91,7 @@ public sealed class InputSceneTests
     }
 
     [Fact]
-    public void ModeThreeStartsOnTheDigitsAndHaltsOnRegistration()
+    public void ModeThreeStartsOnTheDigitsAndRegistersAFriendCode()
     {
         var (p, g) = Setup();
         var s = new InputScene(g, 3);
@@ -105,8 +105,9 @@ public sealed class InputSceneTests
         Assert.Equal(7, s.FocusedKey);
         d.Tap(PadButtons.A);
         Assert.Equal(1, s.Length);
-        d.Tap(PadButtons.Start);                 // control 11: submit → ov10, not translated
-        Assert.True(g.Halted);
+        d.Tap(PadButtons.Start);                 // control 11: submit; one digit is no friend code
+        Assert.Equal(0x34, s.Message);
+        Assert.False(g.Halted);
     }
 
     [Fact]

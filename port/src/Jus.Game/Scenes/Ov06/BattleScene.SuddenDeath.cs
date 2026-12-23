@@ -44,7 +44,8 @@ public sealed partial class BattleScene
                 deck?.SuddenDeathReset(false);                                       // FUN_0207871C(deck, 0)
             }
         }
-        if (rules.Rank[_setup.LocalPlayer] != 0) _camera.FollowNext();               // FUN_02152028
+        int me = _setup.LocalPlayer;                                                 // a watcher's 4..7 read +0x5C, the previous ranks
+        if ((me < 4 ? rules.Rank[me] : rules.PrevRank[me - 4]) != 0) _camera.FollowNext();   // FUN_02152028
         else _camera.Follow(_setup.LocalPlayer);                                     // FUN_02152078(local)
     }
 }

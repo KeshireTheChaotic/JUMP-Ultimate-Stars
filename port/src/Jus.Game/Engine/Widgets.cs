@@ -528,9 +528,17 @@ public sealed class AlWidgetState
     /// <summary>FUN_021B409C: states 0x20..0x23, 0x28, 0x2A (the "hide" motion).</summary>
     public void SetHideMotion(int motion) { foreach (int s in new[] { 0x20, 0x21, 0x22, 0x23, 0x28, 0x2A }) _motions[s] = motion; }
     /// <summary>FUN_021B65E8(widget, flag, handler): run when the flag is set.</summary>
-    public void OnStart(int flag, Action handler) => _start.Add((flag, handler));
+    public void OnStart(int flag, Action handler) => Set(_start, flag, handler);
     /// <summary>FUN_021B6760(widget, flag, handler): run when the flag is cleared.</summary>
-    public void OnEnd(int flag, Action handler) => _end.Add((flag, handler));
+    public void OnEnd(int flag, Action handler) => Set(_end, flag, handler);
+
+    /// <summary>One handler per flag: a second one replaces the first.</summary>
+    private static void Set(List<(int Flag, Action Handler)> list, int flag, Action handler)
+    {
+        int i = list.FindIndex(e => e.Flag == flag);
+        if (i >= 0) list[i] = (flag, handler);
+        else list.Add((flag, handler));
+    }
 
     private int? MotionFor(int flags) => _motions.TryGetValue(flags, out int m) ? m : null;
 

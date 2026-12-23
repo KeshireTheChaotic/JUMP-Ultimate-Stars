@@ -17,6 +17,7 @@ namespace Jus.Host;
 ///   --renderer vulkan|d3d12|gdi  presentation backend (default vulkan; falls back to GDI);
 ///   --present-capture file       with --frames: write the last presented frame as it is in the swap chain.
 ///   --resize "WxH@N,…"           set the client area to W x H at frame N (0x0 minimises), for testing.
+///   --wifi-server s  the Wi-Fi server: empty = WiiLink WFC, dns:1.2.3.4 = another DNS server, else one address for all;
 ///   --frames N     run N frames, then exit (for tests); --press injects buttons at given frames;
 ///   --snapshot     writes top.bmp/bottom.bmp of the last frame.</summary>
 internal static class Program
@@ -28,6 +29,8 @@ internal static class Program
     private static IPresenter? _presenter;
     private static Win32.WndProc? _wndProc;       // kept alive for the native callback
     private static nint _hwnd;
+    private static Exception? _stepError;
+    private static Action? _step;                 // one turn of the frame loop, for the timer while the window is moved
     private static bool _quit;
     private static ControlsPanel? _controls;
     private static GdiScreen? _controlsTop, _controlsBottom;
@@ -46,7 +49,7 @@ internal static class Program
         _scripted = opt.Frames is not null;
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JUS");
         Directory.CreateDirectory(data);
-        using var log = new StreamWriter(Path.Combine(data, "jus.log"), append: false) { AutoFlush = true };
+        using var log = OpenLog(data);
 
         Action<string> logLine = msg => { log.WriteLine(msg); Debug.WriteLine(msg); };
         // Scripted runs stay reproducible: only their command line counts.
@@ -58,6 +61,16 @@ internal static class Program
             logLine($"Fatal: {ex}");
             Win32.ShowError(_hwnd, $"JUS stopped because of an error:\n\n{ex.Message}\n\nDetails are in {Path.Combine(data, "jus.log")}.");
             return 1;
+        }
+    }
+
+    /// <summary>jus.log; a second game on the same PC (to try a group) writes jus-2.log and so on.</summary>
+    private static StreamWriter OpenLog(string data)
+    {
+        for (int i = 1; ; i++)
+        {
+            try { return new StreamWriter(Path.Combine(data, i == 1 ? "jus.log" : $"jus-{i}.log"), append: false) { AutoFlush = true }; }
+            catch (IOException) when (i < 8) { }
         }
     }
 
@@ -101,6 +114,11 @@ internal static class Program
         using var presenter = PresenterFactory.Create(opt.Renderer, _hwnd, logLine);
         _presenter = presenter;
         var game = new JusGame(_platform);
+        // local wireless: other machines on the own network; nothing is opened before a communication menu asks for it
+        using var lan = new Net.LanNetwork();
+        game.Comm.Network = lan;
+        var wifiServer = Net.Wfc.WfcServer.Parse(opt.WifiServer);
+        game.WfcService = () => new Net.Wfc.WfcService(wifiServer) { Log = logLine };
         game.Director.SceneCreated += id => Win32.SetWindowText(_hwnd,
             id is { } s ? $"JUS - scene {(int)s:D2} {s} (F1: Controls)" : "JUS - saving (F1: Controls)");
 
@@ -112,7 +130,9 @@ internal static class Program
             var clock = Stopwatch.StartNew();
             double next = 0;
             long frames = 0;
-            while (!_quit)
+            bool last = false;
+            _step = Step;
+            while (!_quit && !last)
             {
                 while (Win32.PeekMessage(out var msg, 0, 0, 0, Win32.PM_REMOVE))
                 {
@@ -120,13 +140,18 @@ internal static class Program
                     Win32.TranslateMessage(msg);
                     Win32.DispatchMessage(msg);
                 }
-                if (_quit) break;
+                if (_stepError is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+                if (!_quit) Step();
+            }
 
+            void Step()
+            {
+                if (_platform is null || _presenter is null || _controls is null) return;
                 double now = clock.Elapsed.TotalSeconds;
                 if (opt.Frames is null && now < next)
                 {
                     if (next - now > 0.002) Thread.Sleep(1);
-                    continue;
+                    return;
                 }
                 next = Math.Max(next + FrameSeconds, now - FrameSeconds);   // don't spiral after a stall
 
@@ -140,24 +165,31 @@ internal static class Program
                 if (wasOpen && !_controls.Open) _platform.SuppressUntilNeutral();
                 if (_controls.Open)
                 {
+                    // the other machines of a group don't wait while the panel is open
+                    if (game.Comm.Wrappers.IsActive)
+                    {
+                        _platform.BeginFrame(0, false, _controls.Bindings, new HashSet<ControllerButton>(), false);
+                        game.Frame();
+                    }
                     _controls.Draw(controlsTop, controlsBottom, controller.Connected);
                     Present();
-                    continue;
+                    return;
                 }
                 var injected = opt.Injected(frames);
                 _platform.BeginFrame(injected & ~TouchBit, (injected & TouchBit) != 0,
                     _controls.Bindings, physicalPad, focused);
                 game.Frame();
                 if (opt.Resizes.TryGetValue(frames, out var size)) Win32.SetClientSize(_hwnd, size.W, size.H);
-                if (opt.PresentCapture is { } cap && opt.Frames is { } last && frames == last - 1) _presenter.CaptureNext(cap);
+                if (opt.PresentCapture is { } cap && opt.Frames is { } end && frames == end - 1) _presenter.CaptureNext(cap);
                 Present();
                 frames++;
                 if (opt.Snapshot is { } sdir && opt.SnapshotFrames.Contains(frames)) Snapshot(sdir, $"f{frames:D5}_");
-                if (opt.Frames is { } n && frames >= n) break;
+                if (opt.Frames is { } n && frames >= n) last = true;
             }
         }
         finally
         {
+            _step = null;
             Win32.timeEndPeriod(1);
         }
         save.Flush();
@@ -274,6 +306,18 @@ internal static class Program
             case Win32.WM_KEYUP or Win32.WM_SYSKEYUP:
                 _platform?.Key((int)wParam, false);
                 return 0;
+            // Windows runs its own message loop while the window is moved or sized: a timer keeps the game going
+            case Win32.WM_ENTERSIZEMOVE:
+                Win32.SetTimer(hwnd, 1, 10, 0);
+                return 0;
+            case Win32.WM_EXITSIZEMOVE:
+                Win32.KillTimer(hwnd, 1);
+                return 0;
+            case Win32.WM_TIMER:
+                if (_quit || _stepError is not null) return 0;
+                try { _step?.Invoke(); }
+                catch (Exception ex) { _stepError = ex; }                             // must not pass through Windows; the loop throws it
+                return 0;
             case Win32.WM_KILLFOCUS:
                 _platform?.ReleaseAll();
                 break;
@@ -320,8 +364,12 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
     /// <summary>--fullscreen / --windowed; null = jus.json.</summary>
     public bool? Fullscreen { get; init; }
 
+    /// <summary>--wifi-server; null = jus.json / WiiLink WFC.</summary>
+    public string? WifiServer { get; init; }
+
     public static Options Parse(string[] args)
     {
+        string? wifiServer = null;
         long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
         int? scale = null; bool? fullscreen = null;
@@ -340,6 +388,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--save-seed": saveSeed = args[++i]; break;
                 case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
+                case "--wifi-server": wifiServer = args[++i]; break;
                 case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); break;
                 case "--fullscreen": fullscreen = true; break;
                 case "--windowed": fullscreen = false; break;
@@ -364,7 +413,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

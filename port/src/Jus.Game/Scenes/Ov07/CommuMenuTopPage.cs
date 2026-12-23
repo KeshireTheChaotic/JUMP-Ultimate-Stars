@@ -1,5 +1,7 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Net.Wfc;
+using Jus.Game.Net.Comm;
 using Jus.Game.Scenes.Ov00;
 using Jus.Game.Scenes.Ov05;
 
@@ -77,16 +79,9 @@ namespace Jus.Game.Scenes.Ov07;
 ///   0x10) and exit 0xD. Pages get +0x14 = id − 7 (FUN_0214FA20) so they can return to the item.
 /// - Messages: CommonWindow (func_0x021BA49C(0, 1, 1): main engine = the bottom screen here), ported as
 ///   <see cref="Ov05.Ov05MessageWindow"/>. Messages 0x25 / 0x50 are kind 3 (closed by A or a touch,
-///   SE 0x78/0, FUN_021BBAEC); 0x10 / 0x44 are kind 5, closed by FUN_021516F0 itself: 0x14 frames,
-///   RecordSave (not translated), 10 frames, FUN_021BACE0 (+0xA6), then it waits for the window to close.
+///   SE 0x78/0, FUN_021BBAEC); 0x10 / 0x44 are kind 5, closed by FUN_021516F0 itself (<see cref="CommuWindow.Save"/>).
 /// - Leaving (FUN_0214F7DC → 0x0214ED70): 4 frames, fade to black (FUN_02073EBC(3, 1)), music fade
 ///   (FUN_020735E4).
-///
-/// Not translated (unknown):
-/// - the focus decoration's position: 0x0214F970 places it at the (x0, y0) of the rectangle at its impl
-///   +0xA0 (stored by its vfunc 0x13C, 0x021B89F8), but the caller that passes that rectangle for a
-///   plain widget is not found, so the cursor sprite is not drawn;
-/// - RecordSave for item 15 / message 0x44 (its failure path shows message 0x11, FUN_021516F0).
 /// </summary>
 public sealed class CommuMenuTopPage : ISceneTask
 {
@@ -185,7 +180,7 @@ public sealed class CommuMenuTopPage : ISceneTask
 
         // the focus cursor (ALWidget focus decoration) and its glow on colours 0x21-0x23
         _cursor = _stage.Add(Sprite(bank, motions, 0x81000E, 0x7F));            // 0x0214F8C0: cell 0xE, priority 0x7F
-        _cursor.Visible = false;                                                 // position unknown (class summary)
+        _cursor.Visible = false;                                                 // until something has the focus
         _cursorGlow = new PaletteAnimation(bank.Texture, 0x21, 3, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
 
         _title = _stage.Add(Sprite(bank, motions, 0x810000, 0x70));             // FUN_02150B7C(base, 0x810000, 0)
@@ -355,16 +350,10 @@ public sealed class CommuMenuTopPage : ISceneTask
         if (_param == 0)
         {
             _locked = true;                                                     // FUN_0214FD84
-            var comm = _menu.Comm;
-            if (!comm.InitWiFi())                                               // func_0x02199e58 = 0
-            {
-                _window.Show(0x25);                                             // func_0x021BAC28
-                while (!_window.Closed) yield return 0;                         // func_0x021BAD2C
-            }
-            var save = _game.Globals.Save.Image.Data;
-            if (comm.EnsureUserData(save))                                      // 0x0219BA50
-                foreach (var f in SaveWithMessage(0x44)) yield return f;
-            comm.ExportUserData(save);                                          // 0x0219BACC
+            // message 0x25 (func_0x02199E58 = 0: the DS's own Wi-Fi settings were erased) has no counterpart on a PC
+            if (WiFiGame.MakeAccountData(_game))                                // 0x0219BA50
+                foreach (var f in CommuWindow.Save(_game, _window, 0x44)) yield return f;
+            ExportAccount();                                                    // 0x0219BACC
             _locked = false;                                                    // FUN_0214FDA4
         }
         if (_mode == 1) SetFocus(_focusLeft);
@@ -377,22 +366,8 @@ public sealed class CommuMenuTopPage : ISceneTask
         _initial = false;
     }
 
-    /// <summary>FUN_021516F0(win, id): show the message (FUN_021BAC28, FUN_021BAD88(win, 1)), wait 0x14
-    /// frames, RecordSave, wait 10 frames, ask the window to close (FUN_021BACE0) and wait for it.
-    /// RecordSave is not translated, so its failure path (message 0x11, 0x14 frames, FUN_0206DD40) is not
-    /// taken; FUN_0206DCDC(0/1) around it is not ported.</summary>
-    private IEnumerable<int> SaveWithMessage(int id)
-    {
-        _window.Show(id);
-        for (int i = 0; i < 0x14; i++) yield return 0;                          // FUN_021517C4(0x14)
-        _game.Platform.Log("CommuMenuTop: RecordSave is not translated");
-        for (int i = 0; i < 10; i++) yield return 0;                            // FUN_021517C4(10)
-        RequestClose(_window);                                                  // FUN_021BACE0
-        while (!_window.Closed) yield return 0;
-    }
-
-    /// <summary>FUN_021BACE0: window +0xA6 = 1.</summary>
-    private static void RequestClose(Ov05.Ov05MessageWindow window) => window.RequestClose();
+    /// <summary>The own record +0x40 (save +0xAB8): what others need to add this player to their friends.</summary>
+    private void ExportAccount() => WiFiGame.ExportOwn(_game, _game.Globals.Save.Image.Data.AsSpan(0xAB8 + 0x40, WfcFriendData.Size));
 
     /// <summary>One frame of engine input for the page's widgets (see the class summary).</summary>
     private void HandleInput(InputState input)
@@ -636,7 +611,7 @@ public sealed class CommuMenuTopPage : ISceneTask
     /// <summary>0x021501F8 after its SE: FUN_021516F0(win, 0x10), FUN_0214DD6C(menu, 0xD), FUN_0214F7DC.</summary>
     private IEnumerable<int> SaveThenEnd()
     {
-        foreach (var f in SaveWithMessage(0x10)) yield return f;
+        foreach (var f in CommuWindow.Save(_game, _window, 0x10)) yield return f;
         _menu.EndWith(0xD);
         Leave();
     }
@@ -683,30 +658,41 @@ public sealed class CommuMenuTopPage : ISceneTask
         _game.Globals.Battle.Raw[0x24] = 0;
     }
 
-    /// <summary>0x0214FFE8: Nintendo Wi-Fi Connection.</summary>
+    /// <summary>0x0214FFE8: the Wi-Fi connection.</summary>
     private void WiFi()
     {
         if (NoDeck()) return;
         _game.Platform.Sound.PlayEffect(0x78, 0);
         _locked = true;                                                         // +0xA8 = 0, FUN_0214FD84
-        var comm = _menu.Comm;
-        if (!comm.InitWiFi()) { RunBlocking(MessageThenUnlock(0x25)); return; } // settings erased
-        switch (comm.ConnectWfc())
+        RunBlocking(Connect());
+    }
+
+    /// <summary>The rest of 0x0214FFE8, which waits inside while the session shows its questions in this page's window.</summary>
+    private IEnumerable<int> Connect()
+    {
+        _game.Comm.ResetWiFiFlags();                                            // FUN_0208C538
+        if (_game.Comm.OpenWiFi() is { } wifi)                                  // 0x02166190
         {
-            case WfcConnectResult.Error:
-                Leave();                                                        // the switch then opens page 0x18
-                break;
-            case WfcConnectResult.Cancelled:
-                _locked = false;                                                // FUN_0214FDA4, back to the menu
-                break;
-            case WfcConnectResult.Connected:
-                comm.ExportUserData(_game.Globals.Save.Image.Data);
+            wifi.Window.Attach(new CommuWindow(_window), 1, true);              // 0x021A3228(window, 1, 1)
+            while (!wifi.Window.IsDecided) yield return 0;                      // 0x021A32A8
+            if (wifi.Window.HasFatalError)                                      // 0x021A3280
+            {
+                Leave();
+                yield break;
+            }
+            if (wifi.Window.IsConnected)                                        // 0x021A32FC
+            {
+                wifi.Window.Detach();                                           // 0x021A3248
+                ExportAccount();                                                // 0x0219BACC
                 _menu.Arg14 = 13 - 7;
                 _menu.Page = 0xE;
                 ClearBattleFlags();
                 Leave();
-                break;
+                yield break;
+            }
+            while (!wifi.IsOver) yield return 0;                                // 0x021A315C
         }
+        _locked = false;                                                        // FUN_0214FDA4
     }
 
     /// <summary>0x0214F834: the back button (touch or B).</summary>
@@ -739,14 +725,24 @@ public sealed class CommuMenuTopPage : ISceneTask
         _topRight.ScrollY = -(_right.Y >> 12);
         _topRight.Backdrop = 0;
         DrawLayer(bottom, _topRight);
-        // the focus decoration 0x0214F970 is not drawn: the rectangle that places it is not found
-        _cursor.Visible = false;
+        PlaceCursor();
         _stage.Draw(bottom);
 
         var top = p.TopScreen;
         top.Clear(0xFF000000);
         HelpPanel.Draw(top);
         _window.Draw(bottom);                                                   // main engine = bottom here
+    }
+
+    /// <summary>The focus decoration (0x0214F970, motion by box size FUN_0214F908). The widget hands it the rectangle (0, 0)
+    /// to its own size (0x021B6044), and it hangs on the widget (0x021B8AEC): so it sits at the widget's origin.</summary>
+    private void PlaceCursor()
+    {
+        int shape = _focus is >= 4 and <= 6 ? LeftItems[_focus - 4].Shape : _focus >= 8 ? 3 : 0;
+        _cursor.Visible = shape != 0;
+        if (shape == 0) return;
+        _cursor.SetMotion(CursorMotions[shape]);
+        (_cursor.X, _cursor.Y) = _byId[_focus].WorldPosition;
     }
 
     /// <summary>A wrapping BG layer whose colour 0 is transparent (Backdrop 0 marks it).</summary>

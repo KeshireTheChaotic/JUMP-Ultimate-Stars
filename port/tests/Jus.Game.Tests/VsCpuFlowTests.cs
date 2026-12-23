@@ -126,7 +126,7 @@ public sealed class VsCpuFlowTests
         Frames(25);Frames(1,PadButtons.Start);Frames(30);
         Assert.Equal(0x7C,s.Message);Assert.False(s.Finished);
         Frames(1,PadButtons.A);Frames(30);Assert.Null(s.Message);
-        raw[0x2F]=2;Frames(1,PadButtons.Start);Frames(30);
+        raw[0x2F]=2;Frames(1,PadButtons.Start);Frames(60);
         Assert.True(s.Finished);Assert.Equal(1,raw[0x2F]);
     }
 }

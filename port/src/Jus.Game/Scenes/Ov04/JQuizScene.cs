@@ -7,8 +7,8 @@ namespace Jus.Game.Scenes.Ov04;
 /// Overlay 4, J Quiz. The scene wrappers 0x0214CE1C/34/4C pass (mode, first dispatch) = (0, 1) / (1, 5) /
 /// (2, 9). The controller 0x0214CF9C runs one sub-scene at a time from the dispatch array 0x0216038C
 /// (1 top 0x0214CD20 → JQuizTop_Add 0x02150FF0, 2 single start 0x02153120, 3 JQuizMainSinglePlay_Add
-/// 0x021592B0, 4 single result 0x0215AB94, 5 JQuizBattleRuleDisp_Add 0x0215DA38, 9 JQuizJGalaxyMode_Add
-/// 0x0215A128); when a sub-scene ends it starts entry [+0x14] (index 0 or 10 = none: the scene ends with
+/// 0x021592B0, 4 single result 0x0215AB94, 5–8 the battle (rules, start, questions, result; JQuizScene.Battle.cs),
+/// 9 JQuizJGalaxyMode_Add 0x0215A128); when a sub-scene ends it starts entry [+0x14] (index 0 or 10 = none: the scene ends with
 /// exit code +0xC, DAT_020AFCB8).
 ///
 /// Translated (logic, sounds, timing, RNG):
@@ -22,10 +22,7 @@ namespace Jus.Game.Scenes.Ov04;
 ///   0x021B65CC); decide 0x02151FF8 (SE 0x78/0, +0x18 = item + 1, round length = table[item], next 2); back
 ///   button (Common/button 0x510000 at (256,192), key B, box (−48,−16)–(0,0), FUN_0214E548) 0x02151F0C
 ///   (SE 0x78/1, next 10); close 0x02152110 (4 frames, fade to black, cleanup).
-/// - Single start 0x02153120 → JQuizStartCore_Add 0x021526D8 with {next 3, …}: after the fade-in
-///   (0x02152E6C) waits up to 300 frames or until the start button (0x510014 at (256,192), key A, box
-///   (−48,−16)–(0,0), FUN_0214E6FC; handler 0x02152E04: SE 0x78/0, 0x021530D4) is pressed, then next = 3 and
-///   close 0x02152CC4 (4 frames, fade).
+/// - Single start 0x02153120 → JQuizStartCore_Add 0x021526D8 with {next 3, …}: <see cref="JQuizStartPage"/>.
 /// - Main 0x021592B0 and its tasks: 0x0215997C (fade-in) → 0x021599A8 (scores reset, total time 0, music 7,
 ///   question-number display) → 0x021599F8 (answer mix 0x021532F4, question 0x021537A4, answer plate in) →
 ///   0x02159A5C (timer 0x0215A034 on, answers on 0x02154368) → 0x02159AB8 (outcome) → 0x02159E58/E80/EA8
@@ -48,14 +45,12 @@ namespace Jus.Game.Scenes.Ov04;
 ///   buttons new round / top).
 ///
 /// Not translated (unknown or not read; nothing is substituted):
-/// - Battle mode (dispatch 5): its back button 0x0215E308 plays SE 0x78/1 and calls the communication
-///   library FUN_020869EC, whose callbacks end the scene — not ported, so the scene stays.
 /// - Touch on the top items and pause items: their ALCollision boxes (0x02160B80, 0x02161214) are empty in
 ///   the overlay, and ALCollisionImp::vfunc_22 0x021B1398 never hits an empty box; how the game makes them
 ///   touchable (if at all) is not found. Only the buttons with real boxes accept touch.
 /// - Pause decide by A: the items have no key binding; the focused item's A decide comes from the engine's
 ///   focus group (not read; same as JArenaTopMenu).
-/// - Widget graphics (score, time gauge, pause menu, start plate, CommonInfo) and their palette animations.
+/// - Widget graphics (score, time gauge, pause menu) of single play and their palette animations.
 /// </summary>
 public sealed partial class JQuizScene : ISceneTask
 {
@@ -71,7 +66,6 @@ public sealed partial class JQuizScene : ISceneTask
     private const int AnswerWaitFrames = 0x1E;                   // 0x02159AB8: FUN_02159900(0x1E)
     private const int EndWaitFrames = 0x3C;                      // 0x02159ED0: FUN_02159900(0x3C)
     private const int CloseWaitFrames = 4;                       // 0x02152110 / 0x021597BC / 0x02152CC4
-    private const int StartWaitFrames = 300;                     // 0x02152E6C
     private const int TopInputFrames = 0x18;                     // item 0 Position keys 0x10 → 0x18 (0x02150FF0)
     private const int PlateFrames = 8;                           // 0x02153BFC motion 1 (keys 0, 8)
     private const int ResultMotion2 = 0x3C, ResultMotion3 = 0x28; // 0x02156F10
@@ -106,7 +100,6 @@ public sealed partial class JQuizScene : ISceneTask
     private int _cursor;
     private int _frames;
     private bool _inputOn;
-    private bool _startPressed;
 
     // main
     private Main _main;
@@ -120,7 +113,6 @@ public sealed partial class JQuizScene : ISceneTask
     private int _pauseFocus;
     private int _pauseSelection = -1;
     private bool _lastCorrect;
-    private bool _loggedUntranslated;
 
     public JQuizScene(JusGame game, SceneId scene, int? randomSeed = null)
     {
@@ -172,6 +164,7 @@ public sealed partial class JQuizScene : ISceneTask
         ClearResult();
         _questionVisible = false;
         _illustration = null;
+        ClearBattle();
         switch (index)
         {
             case 1: StartTop(); break;
@@ -179,6 +172,9 @@ public sealed partial class JQuizScene : ISceneTask
             case 3: StartMain(); break;
             case 4: StartResult(); break;
             case 5: StartRules(); break;
+            case 6: StartBattleStart(); break;
+            case 7: StartBattleMain(); break;
+            case 8: StartBattleResult(); break;
             case 9: StartStory(); break;
             default:
                 // 0x0214CF9C: no function → the scene ends with +0xC
@@ -210,6 +206,11 @@ public sealed partial class JQuizScene : ISceneTask
         _game.Platform.Sound.ReleaseSceneSoundData();                     // FUN_0214FB48 → FUN_020735E4
         int next = _next;
         _next = 0;
+        if (_battle is not null)
+        {
+            _game.Comm.Wrappers.SetWindow(null);                           // 0x0215F6FC
+            if (_game.Comm.Wrappers.HasError) next = 0;
+        }
         Dispatch(next);
         return true;
     }
@@ -223,6 +224,8 @@ public sealed partial class JQuizScene : ISceneTask
     public void Update()
     {
         if (Finished) return;
+        if (_page is not null) { UpdatePage(); return; }
+        if (_battle is not null) { UpdateBattle(); return; }
         bool fadeDone = false;
         if (_fadingIn && _game.Fade.Step()) { _fadingIn = false; fadeDone = true; }
         if (!UpdateClose())
@@ -231,9 +234,7 @@ public sealed partial class JQuizScene : ISceneTask
             switch (_sub)
             {
                 case Sub.Top: UpdateTop(); break;
-                case Sub.Start: UpdateStart(fadeDone); break;
                 case Sub.Main: UpdateMain(fadeDone); break;
-                case Sub.Rules: UpdateRules(); break;
                 case Sub.Result: UpdateResult(fadeDone); break;
             }
         }
@@ -304,42 +305,7 @@ public sealed partial class JQuizScene : ISceneTask
         CorrectAnswers = 0;
         TotalTime = 0;
         _sub = Sub.Start;
-        _startPressed = false;
-        _inputOn = false;
-        // FUN_0214FC90 prepares music 7 without starting it (FUN_020736B4(0x38), not ported)
-        FadeIn();
-    }
-
-    private void UpdateStart(bool fadeDone)
-    {
-        if (fadeDone) { _inputOn = true; _frames = 0; return; }   // 0x02152E6C: unlock once the fade is done
-        if (!_inputOn) return;
-        var input = _game.Platform.Input;
-        if (!_startPressed && ((input.Trigger & PadButtons.A) != 0 || BackButtonTouched(input)))
-        {
-            _game.Platform.Sound.PlayEffect(0x78, 0);             // 0x02152E04
-            _startPressed = true;                                  // 0x021530D4: +0xBC = 1
-        }
-        if (_startPressed || _frames >= StartWaitFrames) Close(3); // next = +0xC4 (3), 0x02152CC4
-    }
-
-    // ----------------------------------------------------------------- battle rules (0x0215DA38)
-
-    private void StartRules()
-    {
-        _sub = Sub.Rules;
-        _game.PlayMusic(2, 0);                                     // FUN_0214FC10
-        _bottomBackground = new TileBackground(DsigImage.Load(_resources, "jquiz/com_rule00.dig"), AltmMap.Load(_resources, "jquiz/com_rule00.atm"));
-        FadeIn();
-    }
-
-    private void UpdateRules()
-    {
-        if ((_game.Platform.Input.Trigger & PadButtons.B) == 0) return;
-        _game.Platform.Sound.PlayEffect(0x78, 1);                 // 0x0215E308
-        if (!_loggedUntranslated)
-            _game.Platform.Log("ov04: battle mode back = communication FUN_020869EC, not translated");
-        _loggedUntranslated = true;
+        _page = new JQuizStartPage(_game, next: 3, plate: 0, motion: _item + 1, message: _item + 0x41, group: false);
     }
 
     // ----------------------------------------------------------------- story (0x0215A128)

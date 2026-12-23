@@ -59,10 +59,10 @@ internal sealed class KomaStateView
         _names = names;
         _font = font;
         _mode = mode;
-        _layout = game.Tables?.ReadOv05(0x0216D5D8, 0x34)??Convert.FromHexString("03010400000103091D3145590500010400000100000000010203040000000000000001000000020000000300000000C0000001C000");
+        _layout = game.Tables?.ReadOv05(0x0216D5D8, 0x34)??throw new InvalidDataException("ov05 0x0216D5D8 not exported (re-run jus extract)");
         var assets=game.Platform.Assets;
         _battle=assets.Read("bin/chr_b.bin");_chrB=new(_battle);_abilities=BattleAbilityTable.Load(assets);
-        _offsets=game.Tables?.ReadRange(0x02092E34,8)??[0,1,255,0,0,255,1,0];_support=assets.Read("bin/chr_s.bin");
+        _offsets=(game.Tables??throw new InvalidDataException("KomaState needs the JUS tables (re-run jus extract)")).ReadRange(0x02092E34,8);_support=assets.Read("bin/chr_s.bin");
         _battleText=assets.Read("bin/chr_b_t.bin");_supportText=assets.Read("bin/chr_s_t.bin");_abilityText=assets.Read("bin/ability_t.bin");
         _res = new ResourceManager(game.Platform.Assets);
         _res.Mount("deckmake/deckmake.aar");
@@ -303,8 +303,17 @@ internal sealed class KomaStateView
         int id=BinaryPrimitives.ReadUInt16LittleEndian(_battleText.AsSpan(o));
         // FUN_0215654C uses the three save-backed partner visibility bitsets.
         var raw=_game.Globals.Save.Image.Data;int bit=record.Character;
-        if((raw[0xA90+index*12+bit/8]&(1<<(bit%8)))==0)return [0x81,0x48,0x81,0x48,0x81,0x48];
+        if((raw[0xA90+index*12+bit/8]&(1<<(bit%8)))==0)return UnknownPartner();   // DAT_0216FA0C
         return _deck.Komas.Get(id) is {} partner?_names.NameBytes(partner.Id):[];
+    }
+    /// <summary>The string DAT_0216FA0C points to (FUN_02156004 shows it for a partner not yet met).</summary>
+    private byte[] UnknownPartner()
+    {
+        var t=_game.Tables!;
+        uint ptr=BinaryPrimitives.ReadUInt32LittleEndian(t.ReadOv05(0x0216FA0C,4)??throw new InvalidDataException("ov05 0x0216FA0C not exported (re-run jus extract)"));
+        var text=t.ReadOv05(ptr,8)??throw new InvalidDataException($"ov05 0x{ptr:X8} not exported (re-run jus extract)");
+        int end=Array.IndexOf(text,(byte)0);
+        return text[..(end<0?text.Length:end)];
     }
     private void BuildMoveDetails(KomaRecord r)
     {

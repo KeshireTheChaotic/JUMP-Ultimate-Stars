@@ -32,9 +32,9 @@ public sealed class DstxBank
 
     public int Type { get; }
     /// <summary>OBJ cells (type 3); empty for block banks.</summary>
-    public IReadOnlyList<SpritePart[]> Cells { get; }
+    [Net.SharedInSnapshots] public IReadOnlyList<SpritePart[]> Cells { get; }
     /// <summary>Block cells (types 4–6); empty for OBJ banks.</summary>
-    public IReadOnlyList<DstxBlock> Blocks { get; } = [];
+    [Net.SharedInSnapshots] public IReadOnlyList<DstxBlock> Blocks { get; } = [];
     public DsigImage Texture { get; }
 
     /// <summary>+4 version: 1 = OBJ-style banks; 2 = 3D sprite banks (jus_TagSPD3), whose cells end with
@@ -104,7 +104,7 @@ public sealed class DstxBank
 
     /// <summary>Types 5/6: the tile map between the block table and the texture (FUN_020433EC keeps a
     /// pointer and length; type 6 marks it with 2 = bytes per entry).</summary>
-    public byte[] ExtraData { get; } = [];
+    [Net.SharedInSnapshots] public byte[] ExtraData { get; } = [];
 
     /// <summary>The per-cell map of a type 5/6 bank as the engine reads it: FUN_02045220(texture, cell) = texture +0x5C
     /// (the region after the block table, set by FUN_020433EC) + u16 [cell·2]; then one value per tile, row by row (row
@@ -163,6 +163,7 @@ public sealed class DstxBank
 /// <summary>One motion of an "ALMT" set: keyed values of the "BoundsIndex" track (the cell to show),
 /// in 1/60 s frames. <paramref name="Loop"/> is the motion's flag bit 0 (record +7); playback of
 /// looping motions is not ported yet (no translated scene has a keyed looping motion).</summary>
+[Net.SharedInSnapshots]
 public sealed record SpriteMotion(int Id, int Length, IReadOnlyList<(int Frame, int Value)> Keys, bool Loop = false)
 {
     /// <summary>Value at <paramref name="frame"/> (step interpolation: the last key at or before it).</summary>
@@ -193,6 +194,7 @@ public sealed record SpriteMotion(int Id, int Length, IReadOnlyList<(int Frame, 
 /// [u16 frame][(size + 1) / 2 halfwords] keys, ended by frame 0xFFFF. For the SP01 class property 0
 /// is BoundsIndex (16-bit, the cell) and 1 is TextureID (32-bit).</para>
 /// </summary>
+[Net.SharedInSnapshots]
 public sealed class AlmtMotionSet
 {
     public const int BoundsIndex = 0, TextureId = 1;

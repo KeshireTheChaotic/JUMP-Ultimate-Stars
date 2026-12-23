@@ -23,6 +23,10 @@ internal sealed class HostConfig
     /// <summary>Seeds the save on first run only; never written.</summary>
     public string? SaveSeed { get; set; }
 
+    /// <summary>The Wi-Fi server in place of Nintendo WFC: empty = WiiLink WFC, "dns:1.2.3.4" = another DNS server that
+    /// answers the game's host names, anything else = one address for everything.</summary>
+    public string? WifiServer { get; set; }
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static HostConfig Load(string path, bool createIfMissing, Action<string> log)
@@ -60,6 +64,7 @@ internal sealed class HostConfig
         if (r is not ("vulkan" or "d3d12" or "gdi")) { log($"jus.json: unknown renderer '{Renderer}', using vulkan."); r = "vulkan"; }
         Renderer = r;
         if (Scale is < 1 or > 8) { log($"jus.json: scale {Scale} out of range 1..8, using 2."); Scale = 2; }
+        WifiServer = Blank(WifiServer);
         Data = Blank(Data); Rom = Blank(Rom); Save = Blank(Save); SaveSeed = Blank(SaveSeed);
         if (Data is not null && Rom is not null) { log("jus.json: both data and rom are set; using data."); Rom = null; }
     }
@@ -77,5 +82,6 @@ internal sealed class HostConfig
         SaveSeed = cli.SaveSeed ?? SaveSeed,
         Scale = cli.Scale ?? Scale,
         Fullscreen = cli.Fullscreen ?? Fullscreen,
+        WifiServer = cli.WifiServer ?? WifiServer,
     };
 }

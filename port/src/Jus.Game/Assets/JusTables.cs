@@ -19,10 +19,19 @@ public sealed class JusTables
     public (string Name, uint Base)[]? HelpCharaNames { get; init; }
     public required int[][] JArenaJobs { get; init; }
     public required string DefaultDeckName { get; init; }
+    /// <summary>0x02092440: 3 × 4 arguments for scenes 4, 6, 7 and 13 (FUN_0207003C); null in older data.</summary>
+    public int[]? CommuBattleArgs { get; init; }
+    /// <summary>*0x020A020C: the 0x14-byte UTF-16 name of CPU players (FUN_0208865C); null in older data.</summary>
+    public byte[]? CpuPlayerName { get; init; }
+    /// <summary>The game's names on the Wi-Fi service (overlays 7 and 10); null in older data.</summary>
+    public Net.Comm.WiFiTables? WiFi { get; init; }
     public required string CommonInfoRandom { get; init; }
     public required string OptionClose { get; init; }
     public (int[] Left, int[] Right)? CommuTopInfo { get; init; }
     public (byte[] Background, byte[] Window)? CommonInfoTitles { get; init; }
+    /// <summary>ov01 0x0216A108 (ov04 0x02160568 is a copy): 14 bytes of UTF-16 per player.</summary>
+    public byte[]? ResultCpuNames { get; init; }
+    public byte[] ResultCpuName(int player) => ResultCpuNames is { } n ? n[(player * 14)..(player * 14 + 14)] : [];
     // ov12 0x021D0118/0x021D0120 (words), 0x021D0128 (halfwords).
     public int[]? CommonWindowTiles { get; init; }
     /// <summary>Battle stage collision tables (ov06 0x02171528…, corner order 0x021714E8, masks 0x02171524,
@@ -85,6 +94,14 @@ public sealed class JusTables
     private static byte[][]? Hexes(JsonElement root, string section, string name) =>
         root.TryGetProperty(section, out var o) && o.TryGetProperty(name, out var a)
             ? [.. a.EnumerateArray().Select(x => Convert.FromHexString(x.GetString() ?? ""))] : null;
+    private static Net.Comm.WiFiTables ReadWiFi(JsonElement e)
+    {
+        string S(string n) => e.GetProperty(n).GetString() ?? "";
+        return new(new(e.GetProperty("productId").GetInt32(), S("gameName"), S("gameKey"), S("gameCode")),
+            S("matchKey"), S("matchValue"), S("matchFilter"), Convert.FromHexString(S("substituteName")),
+            Convert.FromHexString(S("substituteNameText")));
+    }
+
     private static int[] Ints(JsonElement e, string name) => [.. e.GetProperty(name).EnumerateArray().Select(x => x.GetInt32())];
 
     public static JusTables Parse(byte[] json)
@@ -105,10 +122,14 @@ public sealed class JusTables
             HelpCharaNames = r.TryGetProperty("charaNames", out var cn2) ? Names(cn2.GetProperty("help")) : null,
             JArenaJobs = [.. r.GetProperty("jarenaJobs").EnumerateArray().Select(a => a.EnumerateArray().Select(e => e.GetInt32()).ToArray())],
             DefaultDeckName = r.GetProperty("defaultDeckName").GetString() ?? "",
+            CommuBattleArgs = r.TryGetProperty("commuBattleArgs", out var cba) ? [.. cba.EnumerateArray().Select(e => e.GetInt32())] : null,
+            CpuPlayerName = r.TryGetProperty("cpuPlayerName", out var cpn) ? Convert.FromHexString(cpn.GetString() ?? "") : null,
+            WiFi = r.TryGetProperty("wifi", out var wf) ? ReadWiFi(wf) : null,
             CommonInfoRandom = r.GetProperty("strings").GetProperty("commonInfoRandom").GetString() ?? "",
             OptionClose = r.GetProperty("strings").GetProperty("optionClose").GetString() ?? "",
             CommuTopInfo = r.TryGetProperty("commuTopInfo", out var cti) ? (Ints(cti, "left"), Ints(cti, "right")) : null,
             CommonWindowTiles = r.TryGetProperty("commonWindowTiles", out var cwt) ? cwt.EnumerateArray().Select(e => e.GetInt32()).ToArray() : null,
+            ResultCpuNames = r.TryGetProperty("resultCpuNames", out var rcn) ? Convert.FromHexString(rcn.GetString() ?? "") : null,
             CommonInfoTitles = r.TryGetProperty("commonInfoTitles", out var cit)
                 ? (Convert.FromHexString(cit.GetProperty("background").GetString() ?? ""),
                    Convert.FromHexString(cit.GetProperty("window").GetString() ?? "")) : null,

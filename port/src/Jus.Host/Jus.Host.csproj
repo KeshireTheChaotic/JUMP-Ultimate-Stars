@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Jus.Game\Jus.Game.csproj" />
     <ProjectReference Include="..\Jus.Nds\Jus.Nds.csproj" />
+    <ProjectReference Include="..\Jus.Net\Jus.Net.csproj" />
     <ProjectReference Include="..\Jus.Sound\Jus.Sound.csproj" />
   </ItemGroup>
 

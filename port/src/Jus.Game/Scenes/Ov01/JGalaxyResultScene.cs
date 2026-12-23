@@ -175,7 +175,7 @@ public sealed class JGalaxyResultScene : ISceneTask
             {
                 _window.ShowJPower(Enumerable.Range(0,6).Select(j=>(int)BinaryPrimitives.ReadUInt16LittleEndian(_mission.AsSpan(off+4+j*2))).ToArray());                                             // 0x021BAC28(win, 1, six points)
                 for (int j = 0; j < 6; j++)
-                    AddScore(j, BinaryPrimitives.ReadUInt16LittleEndian(_mission.AsSpan(off + 4 + j * 2)));
+                    AddScore(_game, j, BinaryPrimitives.ReadUInt16LittleEndian(_mission.AsSpan(off + 4 + j * 2)));
                 _rewards.Add("Points awarded");
             }
             else
@@ -268,15 +268,15 @@ public sealed class JGalaxyResultScene : ISceneTask
 
     /// <summary>FUN_02072870(slot, delta): with delta ≠ 0 the current record's score +8 + 4·slot is clamped to
     /// 0..99999 and marked changed (also when the clamp leaves it unchanged).</summary>
-    private void AddScore(int slot, int delta)
+    internal static void AddScore(JusGame game, int slot, int delta)
     {
         if (delta == 0) return;
-        var save = _game.Globals.Save;
+        var save = game.Globals.Save;
         int rec = SaveImage.RecordsOffset + save.Image.Record * SaveImage.RecordSize;
         int off = rec + 8 + slot * 4;
         int before = BinaryPrimitives.ReadInt32LittleEndian(save.Image.Data.AsSpan(off));
         BinaryPrimitives.WriteInt32LittleEndian(save.Image.Data.AsSpan(off), (int)Math.Clamp((long)before + delta, 0L, 99999L));
-        Changed(rec + 8, 0x18);
+        Changed(save, rec + 8, 0x18);
     }
 
     /// <summary>0x0214E1D8 after the fade.</summary>
@@ -284,15 +284,16 @@ public sealed class JGalaxyResultScene : ISceneTask
     {
         var stage = _game.Globals.Stage.Raw;
         for (int i = 0; i < 6; i++)
-            AddScore(i, BinaryPrimitives.ReadInt16LittleEndian(stage.AsSpan(0x60 + i * 2)));   // FUN_02072870
+            AddScore(_game, i, BinaryPrimitives.ReadInt16LittleEndian(stage.AsSpan(0x60 + i * 2)));   // FUN_02072870
         Panel.Destroy();                                                     // FUN_021681D8
         AlWidgetState.InputLockAll = false;                                  // 0x021B65CC
         Finished = true;
     }
 
-    private void Changed(int offset, int length)
+    private void Changed(int offset, int length) => Changed(_game.Globals.Save, offset, length);
+
+    private static void Changed(SaveWork save, int offset, int length)
     {
-        var save = _game.Globals.Save;
         save.AutoSaveRequested = true;                                       // DAT_020B02AC
         if (!save.Dirty.Contains((offset, length)))
             save.Dirty.Add((offset, length));                                // FUN_02073114

@@ -12,6 +12,7 @@ namespace Jus.Game.Assets;
 public readonly record struct Ov06Koma(int Id, int Series, int Kind, int Character, int CharaType, int SizeNibbles);
 
 /// <summary><c>bin/koma.bin</c> (890 × 12 bytes, not compressed).</summary>
+[Net.SharedInSnapshots]
 public sealed class Ov06KomaTable
 {
     public IReadOnlyList<Ov06Koma> Records { get; }
@@ -122,6 +123,7 @@ public sealed class Ov06Deck(byte[] data)
 /// +0xC the wall data (BattleMapInitWall, when map info +0x2C ≠ 0). <c>stage/&lt;name&gt;.mob</c> holds
 /// u32 offsets to the moving floors (+0), items (+4) and grips (+8). The graphics are in the nested
 /// archive <c>stage/&lt;name&gt;.aar</c> (resources 0x400000..).</summary>
+[Net.SharedInSnapshots]
 public sealed class Ov06StageInfo
 {
     /// <summary>A BG layer record (BattleMapBG_Create's loop): s16 x, s16 y (pixels; the layer node's

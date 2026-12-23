@@ -22,7 +22,7 @@ public sealed class JPowerKomaListScene : ISceneTask
     private readonly TileBackground _bg;
     private readonly CommonInfo _info;
     private int _phase, _exit;
-    public JPowerListPanels Panels { get; }
+    public KomaListPanels Panels { get; }
     public KomaList List { get; }
     public bool Finished { get; private set; }
     public bool Ready => _phase == 1;

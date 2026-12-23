@@ -1,455 +1,529 @@
 using System.Buffers.Binary;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
-using Jus.Game.Scenes.Ov01;
 using Jus.Game.Scenes.Ov00;
+using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov05;
 
-/// <summary>Original database list records (PieceData, BgmData, DemoData).
-/// Entry string offsets are relative to each individual offset field.</summary>
-public sealed class DatabaseRecords
+/// <summary>
+/// Scene 32 Database (Database.cpp, Database_Add 0x02166CF0; ov05 0x02166CF0–0x0216D508). The Arg selects the start:
+/// low half 1 = menu with cursor 1, 2 = the demo list (its cursor on demo id Arg &gt;&gt; 16; the return from a demo),
+/// 3 = the personal page with focus 3 (the return from name input), anything else the menu with cursor 0.
+///
+/// Translated:
+/// - Database_Add 0x02166CF0 (work 0x44): +0x34 = Arg &gt;&gt; 16, +0x30 = −1; Arg == 0 clears player record work 0
+///   (FUN_020725A0) and takes location and introduction from the save's player record (FUN_02071F08 = save +0xAB8),
+///   else from the work record; +0x3C = that location (FUN_0207265C / FUN_0207260C into the work record, no change
+///   flag); screens swapped (FUN_02043264(1): main engine = bottom); CommonInfo(0x18, −1, engine 1, 0); music 6
+///   (FUN_020734E0 + FUN_0207361C); fade from black (FUN_02073EBC(2, 1)).
+/// - The scene task: FUN_02166F14 (fade in, then FUN_02073EBC(3, 1) arms the fade out, idle FUN_02166F48), the page
+///   change FUN_02167058 / FUN_021670C8 / FUN_021671AC over the row table 0x0217154C (8 × {destroy, create, pre,
+///   post}; rows with a pre or post fade both screens, kind 3 → 2, the others the bottom only, kind 7 → 6, through
+///   the second fader <see cref="DatabaseFade"/>; between destroy and create the engine runs two frames,
+///   DAT_020A0E18), the exit FUN_02166F4C / FUN_02166F6C (fade out; save player record +0x35 = +0x3C and +0x14 = the
+///   work record's (FUN_0207265C / FUN_0207260C with the change flag 0x020B02AC); pages and CommonInfo destroyed,
+///   FUN_020735E4; exit code DAT_020AFCB8 = +0x34 &lt;&lt; 16 | code).
+/// - Callbacks: menu FUN_02167288, personal FUN_021673E0, list FUN_02167524, piece FUN_02167654, location
+///   FUN_021676DC (CommonInfo icons 0x18 / 0x19 / 0x1A / 0x1B + list kind, messages FUN_021BD730, item text lines
+///   FUN_021BD7C0).
+/// - Pages: <see cref="MenuPage"/> (Database_MenuCreate 0x0216774C), <see cref="ListPage"/> (Database_ListCreate
+///   0x021685F4), <see cref="PiecePage"/> (Database_PieceCreate 0x0216A280), <see cref="PersonalPage"/>
+///   (Database_PersonalCreate 0x0216AE64), <see cref="LocationPage"/> (Database_LocationCreate 0x0216C038). Their
+///   button records (0x24 bytes: u32 bank, u32 idle motion, u32 pressed motion, u32 shortcut key, s16 x, s16 y, s16
+///   box[4] (written by the static initializers 0x0216EC7C / 0x0216ED94 / 0x0216EDF8 / 0x0216EE60 / 0x0216F080),
+///   u32 handler, s8 skin) and layout tables come from the exported overlay data (JusTablesExport, ov05 ranges).
+/// - Media: BGM preview (list kind 1) plays through the sound driver; a demo is played by scene 0xE (exit 2); the
+///   manga page shows the comic picture and story text. Nothing on these pages needs a player the port lacks.
+///
+/// Not translated (see also each page):
+/// - The scroll bars of both lists (ALWidget 0x021AF358 with FUN_021697D4 / FUN_02169998 and FUN_0216CC74 /
+///   FUN_0216CE3C; slider 0x021AF494).
+/// - The skins (ALWidgetBase::RegistSkin 0x021B3B7C, FUN_021B7744): the skin sprite is drawn on the focused widget (lists:
+///   at the cursor row, the box FUN_021AD6E0 passes; its x is taken as the list's). The SE of the follow functions
+///   FUN_021683B0 / FUN_02169760 / FUN_0216BDC8 / FUN_0216CC00 has the engine's timing (<see cref="FocusFollow{T}"/>).
+/// - Widget colour vfunc 0x100 (FUN_02023B14, colour (0, 0, 0, 1.0)) on the personal page's DS-font text, and the
+///   text background colour (ALTextDS vfunc_39) of the BG text widgets.
+/// - The engine's task order within a frame (the port runs input, widgets, page task, scene task, then draws), and
+///   the backdrop colour (palette RAM 0 of the BG palettes is not tracked; black is used).
+/// </summary>
+public sealed class DatabaseScene : ISceneTask
 {
-    public enum Category { Manga, Bgm, Demo }
-    private readonly SaveWork _save;
-    private readonly byte[][] _data;
-    private static readonly int[] Stride=[0x60,0x18,0x14],OwnedOffset=[0xA58,0xA40,0xA24],NewOffset=[0xA60,0xA4C,0xA2C];
-    public DatabaseRecords(JusGame game)
+    /// <summary>The page shown (the original keeps one pointer per page in the work: +4 menu, +0xC list, +0x10 piece,
+    /// +8 personal, +0x14 location).</summary>
+    public enum Page { None, Menu, List, Piece, Personal, Location }
+
+    private enum Task { FadeIn, Idle, PageOut, EngineFrames, PageIn, Exit, Done }
+
+    private readonly JusGame _game;
+    private Task _task = Task.FadeIn;
+    private int _engineFrames;
+    private bool _halted;
+
+    // work (Database_Add, 0x44 bytes)
+    private CommonInfo? _info;                               // +0
+    private int _code;                                       // +0x18
+    private int _row;                                        // +0x24
+    private int _menuCursor;                                 // +0x28
+    private int _listKind;                                   // +0x2C
+    private int _lastKind = -1;                              // +0x30
+    private int _listArg;                                    // +0x34
+    private int _personalFocus;                              // +0x38
+    private int _location;                                   // +0x3C
+    private bool _bothScreens;                               // +0x40
+
+    internal readonly DatabaseFade Fade2 = new();
+    internal readonly JusTables? Tables;
+    internal readonly ResourceManager Resources;
+    internal DatabaseTable? Pieces, Bgm, Demos, Locations, Names;
+
+    private DbPage? _page;
+
+    public bool Finished { get; private set; }
+    public Page CurrentPage => _page switch
     {
-        _save=game.Globals.Save;
-        _data=new[]{"piece","bgm","demo"}.Select(n=>Dscp.Unpack(game.Platform.Assets.Read($"bin/{n}.bin"))).ToArray();
+        MenuPage => Page.Menu, ListPage => Page.List, PiecePage => Page.Piece, PersonalPage => Page.Personal,
+        LocationPage => Page.Location, _ => Page.None,
+    };
+    /// <summary>The scene task is idle and no widget input lock is set.</summary>
+    public bool Ready => _task == Task.Idle && !AlWidgetState.InputLockAll && _page is { RootLocked: false };
+    public int MenuCursor => _menuCursor;
+    public int ListKind => _listKind;
+    public int ListArg => _listArg;
+    public int Location => _location;
+    public CommonInfo? Info => _info;
+    internal DbPage? PageObject => _page;
+    public MenuPage? Menu => _page as MenuPage;
+    public ListPage? List => _page as ListPage;
+    public PiecePage? Piece => _page as PiecePage;
+    public PersonalPage? Personal => _page as PersonalPage;
+    public LocationPage? LocationList => _page as LocationPage;
+    public (int Mask, int Value) BottomBlend => Fade2.Bottom;
+
+    public DatabaseScene(JusGame game, int arg)
+    {
+        _game = game;
+        Tables = game.Tables;
+        var assets = game.Platform.Assets;
+        Resources = new ResourceManager(assets);
+        try
+        {
+            Pieces = new DatabaseTable(assets, "bin/piece.bin", 0x60);           // PieceData_Create 0x0216D284
+            Bgm = new DatabaseTable(assets, "bin/bgm.bin", 0x18);                // BgmData_Create
+            Demos = new DatabaseTable(assets, "bin/demo.bin", 0x14);             // DemoData_Create 0x0216D3C8
+            Locations = new DatabaseTable(assets, "bin/location.bin", 8);       // LocationData_Create
+            Names = new DatabaseTable(assets, "bin/pname.bin", 4);              // PopularNameData_Create
+        }
+        catch (IOException e) { Halt($"Database: game data missing ({e.Message})"); return; }
+        if (Tables?.ReadOv05(0x021715ECu, 0x0C + 6 * 0x24) is null || Tables.ReadOv05(0x0216D78Cu, 0x9C) is null
+            || Tables.ReadOv05(0x02171EE8u, 15 * 0x24) is null)
+        {
+            Halt("Database: ov05 tables 0x0216D78C / 0x021715EC … not in the data (re-run `jus extract`)");
+            return;
+        }
+
+        // Database_Add 0x02166CF0
+        _listArg = arg >> 16 & 0xFFFF;                                        // +0x34 (asr #16, lsr #16)
+        var work = game.Globals.PlayerRecords.Of(0);                          // FUN_02070CDC(0)
+        var save = game.Globals.Save.Image.Data.AsSpan(0xAB8, PlayerRecordWork.Size);   // FUN_02071F08
+        byte location;
+        byte[] intro;
+        if (arg == 0)
+        {
+            work.Clear();                                                     // FUN_020725A0
+            location = save[0x35];
+            intro = save.Slice(0x14, 0x20).ToArray();
+        }
+        else
+        {
+            location = work[0x35];
+            intro = work.Slice(0x14, 0x20).ToArray();
+        }
+        _location = location;                                                 // +0x3C
+        work[0x35] = location;                                                // FUN_0207265C(work, location, 0)
+        intro.CopyTo(work.Slice(0x14, 0x20));                                 // FUN_0207260C(work, src, 0)
+        _info = new CommonInfo(game, 0x18, 0, -1, engine: 1);                // func_0x021BCF1C(0x18, −1, 1, 0)
+        switch (arg & 0xFFFF)
+        {
+            case 1: _menuCursor = 1; CreateMenu(); break;
+            case 2: _menuCursor = 4; _listKind = 2; _lastKind = 2; CreateList(); break;
+            case 3: _menuCursor = 0; _personalFocus = 3; CreatePersonal(); break;
+            default: CreateMenu(); break;
+        }
+        game.PlayMusic(6, 0);                                                 // FUN_020734E0(6), FUN_0207361C(6, 0)
+        game.Fade.Start(FadeKind.FromBlack, 1);                               // FUN_02073EBC(2, 1)
     }
-    public int Count(Category c)=>BinaryPrimitives.ReadInt32LittleEndian(_data[(int)c]);
-    private int Offset(Category c,int id)
+
+    internal void Halt(string reason)
     {
-        if((uint)id>=Count(c))throw new ArgumentOutOfRangeException(nameof(id));
-        return 4+id*Stride[(int)c];
+        if (_halted) return;
+        _halted = true;
+        _game.Halt(reason);
     }
-    private byte[] String(Category c,int p)
+
+    internal JusGame Game => _game;
+    internal void Sound(int n) => _game.Platform.Sound.PlayEffect(0x78, n);   // FUN_0207342C(0x78, n)
+
+    // ------------------------------------------------------------------ page creation (the row table's functions)
+
+    /// <summary>FUN_02167228.</summary>
+    private void CreateMenu()
     {
-        var b=_data[(int)c];int o=p+BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(p));
-        if((uint)o>=b.Length)throw new InvalidDataException("Database string offset");
-        return VsSceneArt.CString(b,o);
+        _info?.SetIcon(0x18);
+        var menu = new MenuPage(this, _menuCursor);
+        _page = menu;
+        menu.SetCallback(MenuCallback);                                      // FUN_0216812C: event 4 at once
     }
-    public byte[] Name(Category c,int id)=>String(c,Offset(c,id));
-    public int PlaybackId(Category c,int id)
+
+    /// <summary>FUN_02167470.</summary>
+    private void CreateList()
     {
-        int o=Offset(c,id);
-        return c switch{Category.Bgm=>BinaryPrimitives.ReadUInt16LittleEndian(_data[1].AsSpan(o+16)),Category.Demo=>(sbyte)_data[2][o+16],_=>id};
+        _info?.SetIcon(0x1B + _listKind);                                    // kinds 0 / 1 / 2 → 0x1B / 0x1C / 0x1D
+        var list = new ListPage(this, _listKind, _listArg);
+        _page = list;
+        list.SetCallback(ListCallback);                                      // FUN_02169364: FUN_02169624 at once
     }
-    public int StoryLineCount(int id)=>Math.Clamp((int)BinaryPrimitives.ReadInt16LittleEndian(_data[0].AsSpan(Offset(Category.Manga,id)+0x5C)),0,18);
-    public byte[] StoryLine(int id,int line)
+
+    /// <summary>FUN_02167380.</summary>
+    private void CreatePersonal()
     {
-        if((uint)line>=22)throw new ArgumentOutOfRangeException(nameof(line));
-        return String(Category.Manga,Offset(Category.Manga,id)+4+4*line);
+        _info?.SetIcon(0x19);
+        var p = new PersonalPage(this, _personalFocus);
+        _page = p;
+        p.SetCallback(PersonalCallback);                                     // FUN_0216BAA0: event 1 at once
     }
-    public bool Owned(Category c,int id)=>(uint)id<Count(c)&&(_save.Image.Data[OwnedOffset[(int)c]+id/8]&(1<<(id%8)))!=0;
-    public bool IsNew(Category c,int id)=>(uint)id<Count(c)&&(_save.Image.Data[NewOffset[(int)c]+id/8]&(1<<(id%8)))!=0;
-    public int[] Unlocked(Category c)=>Enumerable.Range(0,Count(c)).Where(i=>Owned(c,i)).ToArray();
-    public void MarkRead(Category c,int id)
+
+    /// <summary>FUN_02167608.</summary>
+    private void CreatePiece()
     {
-        if(!Owned(c,id)||!IsNew(c,id))return;
-        int o=NewOffset[(int)c];_save.Image.Data[o+id/8]&=(byte)~(1<<(id%8));
-        _save.Dirty.Add((o+(id/32)*4,4));_save.AutoSaveRequested=true;
+        var p = new PiecePage(this, _listArg);
+        _page = p;
+        p.SetCallback(PieceCallback);                                        // FUN_0216AC3C
+    }
+
+    /// <summary>FUN_0216767C.</summary>
+    private void CreateLocation()
+    {
+        _info?.SetIcon(0x1A);
+        var p = new LocationPage(this, _location);
+        _page = p;
+        p.SetCallback(LocationCallback);                                     // FUN_0216CB60
+    }
+
+    private void DestroyPage()                                               // FUN_02167264 / 02167500 / 021673BC / 02167630 / 021676B8
+    {
+        _page?.Destroy();
+        _page = null;
+    }
+
+    /// <summary>The row table 0x0217154C: {destroy, create, pre, post}. Rows 4 (pre FUN_02167204: CommonInfo
+    /// destroyed) and 5 (post FUN_021671D4: CommonInfo created) are the only ones with a pre / post.</summary>
+    private static bool HasPrePost(int row) => row is 4 or 5;
+
+    private void CreateRow(int row)
+    {
+        switch (row)
+        {
+            case 0: CreatePersonal(); break;                                 // menu → personal
+            case 1: CreateMenu(); break;                                     // personal → menu
+            case 2: CreateList(); break;                                     // menu → list
+            case 3: CreateMenu(); break;                                     // list → menu
+            case 4: CreatePiece(); break;                                    // list → piece
+            case 5: CreateList(); break;                                     // piece → list
+            case 6: CreateLocation(); break;                                 // personal → location
+            case 7: CreatePersonal(); break;                                 // location → personal
+        }
+    }
+
+    /// <summary>FUN_02167058(work, row).</summary>
+    private void ChangePage(int row)
+    {
+        _row = row;
+        if (!HasPrePost(row)) Fade2.Start(7, 0, 0x3F);                       // FUN_02073EF0(7, 0)
+        else
+        {
+            _bothScreens = true;
+            Fade2.Start(3, 0, 0x3F);                                         // FUN_02073EF0(3, 0)
+        }
+        _task = Task.PageOut;
+        PageOutStep();                                                       // FUN_021670C8 is called once at once
+    }
+
+    /// <summary>FUN_021670C8.</summary>
+    private void PageOutStep()
+    {
+        if (!Fade2.Step()) return;
+        if (_row == 4) { _info = null; }                                     // pre FUN_02167204 (FUN_021BD500)
+        DestroyPage();
+        _engineFrames = 2;                                                   // (*DAT_020A0E18)() twice
+        _task = Task.EngineFrames;
+    }
+
+    private void PageInStart()
+    {
+        if (_row == 5) _info ??= new CommonInfo(_game, 0x18, 0, -1, engine: 1);   // post FUN_021671D4
+        CreateRow(_row);
+        if (_bothScreens) { _bothScreens = false; Fade2.Start(2, 0, 0x3F); }  // FUN_02073EF0(2)
+        else Fade2.Start(6, 0, 0x3F);                                        // FUN_02073EF0(6)
+        _task = Task.PageIn;
+    }
+
+    /// <summary>FUN_02166F4C(work, code).</summary>
+    private void Exit(int code)
+    {
+        _code = code;
+        _task = Task.Exit;
+    }
+
+    /// <summary>FUN_02166F6C, once the fade is done.</summary>
+    private void Finish()
+    {
+        var work = _game.Globals.PlayerRecords.Of(0);
+        var saveSpan = _game.Globals.Save.Image.Data.AsSpan(0xAB8, PlayerRecordWork.Size);
+        if (saveSpan[0x35] != (byte)_location)                               // FUN_0207265C(save, +0x3C, 1)
+        {
+            saveSpan[0x35] = (byte)_location;
+            _game.Globals.Save.AutoSaveRequested = true;
+        }
+        if (!saveSpan.Slice(0x14, 0x20).SequenceEqual(work.Slice(0x14, 0x20)))   // FUN_0207260C(save, work + 0x14, 1)
+        {
+            work.Slice(0x14, 0x20).CopyTo(saveSpan.Slice(0x14, 0x20));
+            _game.Globals.Save.AutoSaveRequested = true;
+        }
+        DestroyPage();
+        _info = null;                                                        // FUN_02167204
+        _game.Platform.Sound.ReleaseSceneSoundData();                        // FUN_020735E4
+        _game.Globals.Director.ExitCode = _listArg << 16 | _code & 0xFFFF;   // DAT_020AFCB8
+        _task = Task.Done;
+        Finished = true;
+    }
+
+    // ------------------------------------------------------------------ callbacks
+
+    /// <summary>FUN_02167288 (menu).</summary>
+    private void MenuCallback(int ev, int value)
+    {
+        if (ev == 0)
+        {
+            switch (value)
+            {
+                case 0: ChangePage(0); break;
+                case 1: Exit(1); break;
+                case 2: _listKind = 0; ChangePage(2); break;
+                case 3: _listKind = 1; ChangePage(2); break;
+                case 4: _listKind = 2; ChangePage(2); break;
+                case 5: Exit(0); break;
+            }
+            if (value != 5) _menuCursor = value;
+        }
+        else if (ev == 4) _info?.Show(value);                                // func_0x021BD730
+        if (_lastKind != _listKind) { _lastKind = _listKind; _listArg = 0; }
+    }
+
+    /// <summary>FUN_021673E0 (personal).</summary>
+    private void PersonalCallback(int ev, int value)
+    {
+        if (ev == 0)
+        {
+            if (value == 2) { _personalFocus = 2; ChangePage(6); }
+            else if (value == 3) { _personalFocus = 3; Exit(3); }
+            else if (value == 0xB) { _personalFocus = 0; ChangePage(1); }
+        }
+        else if (ev == 1) _info?.Show(value);
+    }
+
+    /// <summary>FUN_02167524 (list).</summary>
+    private void ListCallback(int ev, int value)
+    {
+        switch (ev)
+        {
+            case 0:
+                if (value == 0) ChangePage(3);
+                break;
+            case 2:
+                if (_listKind == 0) ChangePage(4);
+                else if (_listKind == 2) Exit(2);
+                _listArg = value;
+                break;
+            case 3:
+                _info?.Show(value);
+                break;
+            case 4:
+                for (int i = 0; i < 3; i++)                                  // FUN_02169674 never returns null
+                    if (List?.ItemString(value, i) is { } s) _info?.SetLine(i, s);   // func_0x021BD7C0
+                break;
+        }
+    }
+
+    /// <summary>FUN_02167654 (piece).</summary>
+    private void PieceCallback(int ev, int value)
+    {
+        if (ev == 0 && value == 0) ChangePage(5);
+    }
+
+    /// <summary>FUN_021676DC (location).</summary>
+    private void LocationCallback(int ev, int value)
+    {
+        if (ev == 0) { if (value == 0xE) ChangePage(7); }
+        else if (ev == 2)
+        {
+            if (_location != value)
+            {
+                _location = value;
+                _game.Globals.PlayerRecords.Of(0)[0x35] = (byte)value;       // FUN_0207265C(work, +0x3C & 0xFF, 0)
+            }
+            ChangePage(7);
+        }
+    }
+
+    // ------------------------------------------------------------------ frame
+
+    public void Update()
+    {
+        if (Finished || _halted) return;
+        if (_task == Task.EngineFrames)
+        {
+            if (--_engineFrames == 0) PageInStart();
+            Draw();
+            return;
+        }
+        _page?.Update();
+        _info?.Update();
+        if (_halted) return;
+        switch (_task)
+        {
+            case Task.FadeIn:                                                // FUN_02166F14
+                if (_game.Fade.Step()) { _game.Fade.Start(FadeKind.ToBlack, 1); _task = Task.Idle; }
+                break;
+            case Task.PageOut: PageOutStep(); break;
+            case Task.PageIn:                                                // FUN_021671AC
+                if (Fade2.Step()) _task = Task.Idle;
+                break;
+            case Task.Exit:                                                  // FUN_02166F6C
+                if (_game.Fade.Step()) { Finish(); return; }
+                break;
+        }
+        if (_task != Task.EngineFrames) Draw();
+    }
+
+    private void Draw()
+    {
+        var p = _game.Platform;
+        var top = new DbScreen();
+        var bottom = new DbScreen();
+        _page?.Draw(top, bottom);
+        if (_info is not null && _page is not PiecePage) top.Custom(_info.Draw);
+        top.Render(p.TopScreen, Fade2.Top);
+        bottom.Render(p.BottomScreen, Fade2.Bottom);
     }
 }
 
-/// <summary>Scene 32 Database_Add 02166CF0, menu 0216774C, lists 021685F4,
-/// manga data 0216A280, external routes through Scene32 exit wrapper.</summary>
-public sealed class DatabaseScene : ISceneTask
+/// <summary>
+/// The second screen fader (state 0x0214BD70): FUN_02073EF0(kind, speed) = FUN_02073F24(kind, speed, 0x3F), step
+/// FUN_02073840 → FUN_0207387C (counter += 4, level = counter &gt;&gt; speed, done at ≥ 16; true only once it was
+/// already done). The callbacks 0x0209E698 write the blend brightness of a display (FUN_0206E468: BLDCNT effect
+/// brightness on the masked layers, value &lt; 0 darker): 2 0x02073AE0 both displays level − 16, 3 0x02073B1C both
+/// −level, 6 0x02073BA0 display 0x0203B3E4 level − 16, 7 0x02073BC4 0x0203B3E4 −level, 8 0x02073BE8 0x0203B3E4
+/// (level − 16) &gt;&gt; 1, 9 0x02073C10 0x0203B3E4 −level &gt;&gt; 1. With the screens swapped 0x0203B3E4 is the bottom.
+/// The registers keep their last value.
+/// </summary>
+public sealed class DatabaseFade
 {
-    public enum Page { Menu, Personal, Manga, Bgm, Demo, Story, Location }
-    private readonly JusGame _game;
-    private readonly AlftFont _font;
-    private readonly ResourceManager _resources;
-    private readonly TileBackground _menu,_infoBg,_listBg,_personal,_playing,_story,_storyTop,_home,_homeList;
-    private TileBackground? _comic;
-    private readonly TileBackground[] _categoryBg;
-    private readonly (DstxBank Bank,AlmtMotionSet Motions) _menuBank,_buttons,_personalBank,_homeBank,_storyBank,_seriesBank,_scrollBank;
-    private readonly (DstxBank Bank,AlmtMotionSet Motions)[] _listBanks;
-    private CommonInfo _info;
-    private readonly SpriteActor _title;
-    private int[] _entries=[];
-    private int _phase,_exitCode,_scroll,_storyPage,_menuCursor,_frame;
-    private int _storyId=-1,_playingId=-1,_personalFocus,_locationFocus,_locationScroll,_locationGroup,_lastMid=4,_lastBottom=7;
-    private int[] _locations=[];
-    private readonly byte[] _locationData,_popularNames;
-    private readonly JPowerTreeData _power;
-    private static readonly int[] PersonalX=[72,72,128,128,8,69,110,8,52,142,190],PersonalY=[48,64,88,104,140,140,140,164,164,164,164];
-    private static readonly int[,] StatLayout={{2,19,145,3,1},{2,36,145,3,1},{2,53,145,3,1},{3,83,145,3,0},{5,130,139,13,0},{5,171,139,13,0},{5,213,139,13,0},{5,130,146,13,0},{5,171,146,13,0},{5,213,146,13,0},{3,25,169,3,0},{4,58,169,3,0},{4,96,169,3,0},{3,164,169,3,0},{4,206,169,3,0}};
-    public int PersonalFocus=>_personalFocus;
-    public int LocationFocus=>_locations.Length==0?-1:_locations[_locationFocus];
-    public int LocationGroup=>_locationGroup;
-    public IReadOnlyList<int> LocationEntries=>_locations;
-    private static readonly int[] LocationGroupX=[21,38,54,70,86,102,118,134,150,166,197,231];
-    private void SetLocationGroup(int group)
-    {
-        _locationGroup=(group+12)%12;_locationFocus=_locationScroll=0;
-        var raw=_game.Globals.Save.Image.Data;
-        _locations=Enumerable.Range(0,LocationCount).Where(id=>
-        {
-            int o=4+id*8;
-            int ordinal=BinaryPrimitives.ReadInt16LittleEndian(_locationData.AsSpan(o+4));
-            int series=BinaryPrimitives.ReadInt16LittleEndian(_locationData.AsSpan(o+6));
-            bool available=series is 0 or 42||(series>0&&series<64&&(raw[0x8E4+series/8]&(1<<(series%8)))!=0);
-            return available&&(_locationGroup<10?ordinal/10==_locationGroup:_locationGroup==10?series==0:series!=0);
-        }).ToArray();
-    }
-    public const int VisibleRows=7,ListY=48,LocationY=56,RowHeight=16;
-    public int LocationCount=>BitConverter.ToInt32(_locationData,0);
-    public byte[] LocationName(int id)=>RelativeString(_locationData,4+Math.Clamp(id,0,LocationCount-1)*8);
-    private static byte[] RelativeString(byte[] b,int p)
-    {if(p<0||p+4>b.Length)return [];int o=p+BitConverter.ToInt32(b,p);return o>=0&&o<b.Length?VsSceneArt.CString(b,o):[];}
+    private int _kind, _speed, _mask = 0x3F;
+    private ushort _counter;
+    private bool _done = true;
 
-    private static readonly int[] MenuX=[68,188,68,188,68],MenuY=[72,72,108,108,144];
-    private static readonly int[,] Neighbors={{4,2,1,1},{3,3,0,0},{0,4,3,3},{1,1,2,2},{2,0,4,4}};
-    public DatabaseRecords Records {get;}
-    private Page _page;
-    private int _pageFrame=8;
-    private readonly DsSurface _pageSurface=new(),_topSurface=new();
-    private Page? _nextPage;
-    private Action? _preparePage;
-    private int _swapFrame;
-    private bool _bothScreens;
-    private int _playingSlide=256;
-    private bool _playingClosing;
-    private int _playingDim;
-    public bool PageSwapActive=>_nextPage.HasValue;
-    public bool PlayingTransitionActive=>_playingId>=0&&(_playingSlide!=0||_playingClosing);
-    public int PageFade=>_nextPage.HasValue?(_swapFrame<=4?_swapFrame*4:_swapFrame<=7?16:Math.Max(0,(11-_swapFrame)*4)):0;
-    private void ChangePage(Page next,Action? prepare=null)
-    {
-        if(next==_page){prepare?.Invoke();return;}
-        _nextPage=next;_preparePage=prepare;_swapFrame=1;
-        // 0217154C rows 4,5 also destroy/create CommonInfo on the other LCD.
-        _bothScreens=next==Page.Story||_page==Page.Story;
-        AlWidgetState.InputLockAll=true;
-    }
-    private void AdvancePageSwap()
-    {
-        if(++_swapFrame==7)
-        {
-            bool wasStory=CurrentPage==Page.Story;
-            CurrentPage=_nextPage!.Value;
-            if(wasStory)_info=new(_game,0x18,0,-1,engine:1);
-            _preparePage?.Invoke();_preparePage=null;
-        }
-        if(_swapFrame>=12){_nextPage=null;AlWidgetState.InputLockAll=PageTransitionActive;}
-    }
-    public Page CurrentPage
-    {
-        get=>_page;
-        private set
-        {
-            if(_page==value)return;
-            _page=value;
-            _pageFrame=0;
-        }
-    }
-    // Native position motion 0x810001 (personal) / 0x820001 (list/location).
-    public int PageOffset=>CurrentPage==Page.Personal?(8-_pageFrame)*24:CurrentPage==Page.Menu?0:-(8-_pageFrame)*24;
-    public int PageOffsetX=>CurrentPage==Page.Menu?-(8-_pageFrame)*24:0;
-    public bool PageTransitionActive=>_pageFrame<8;
-    public int Cursor{get;private set;}
-    public IReadOnlyList<int> Entries=>_entries;
-    public bool Ready=>_phase==1&&!PageSwapActive&&!PageTransitionActive&&!PlayingTransitionActive;
-    public bool Finished{get;private set;}
-    public int PlayingId=>_playingId;
-    public DatabaseScene(JusGame game,int arg)
-    {
-        _game=game;var a=game.Platform.Assets;Records=new(game);_power=new(game);
-        _font=AlftFont.Load(a,"font/jskfont.aft");
-        _locationData=Dscp.Unpack(a.Read("bin/location.bin"));_popularNames=Dscp.Unpack(a.Read("bin/pname.bin"));
-        _resources=new(a);_resources.Mount("database/database.aar");_resources.Mount("database/top_obj.aar");_resources.Mount("Common/button.aar");
-        _menu=VsSceneArt.Background(_resources,"database/top_bg");
-        _infoBg=VsSceneArt.Background(_resources,"info/bg");
-        _listBg=VsSceneArt.Background(_resources,"database/list");
-        _personal=VsSceneArt.Background(_resources,"database/personal_bg");
-        _playing=VsSceneArt.Background(_resources,"database/playing");
-        _story=VsSceneArt.Background(_resources,"database/story_bg1");
-        _storyTop=VsSceneArt.Background(_resources,"database/story_bg0");
-        _home=VsSceneArt.Background(_resources,"database/home_bg");
-        _homeList=new(DsigImage.Load(_resources,"database/home_bg.dig"),AltmMap.Load(_resources,"database/home_list.atm"));
-        (DstxBank,AlmtMotionSet) Bank(string archive,int id)
-        {var r=new ResourceManager(a);r.Mount("database/database.aar");r.Mount(archive);return VsSceneArt.Bank(r,id);}
-        _personalBank=Bank("database/personal_obj.aar",0x800000);
-        _homeBank=Bank("database/home_obj.aar",0x810000);
-        _storyBank=Bank("database/story_obj1.aar",0x810000);
-        _scrollBank=Bank("database/scroll_obj.aar",0x800000);
-        _resources.Mount("Common/title_icon_2d.aar");
-        _seriesBank=VsSceneArt.Bank(_resources,0xA01000);
-        _menuBank=VsSceneArt.Bank(_resources,0x800000);_buttons=VsSceneArt.Bank(_resources,0x510000);
-        _title=new(_menuBank.Bank,_menuBank.Motions,0x800000){X=128,Y=0};
-        _categoryBg=Enumerable.Range(0,3).Select(i=>VsSceneArt.Background(_resources,$"database/list_bg{i}")).ToArray();
-        _listBanks=Enumerable.Range(0,3).Select(i=>{var r=new ResourceManager(a);r.Mount("database/database.aar");r.Mount($"database/list_obj{i}.aar");return VsSceneArt.Bank(r,0x810000);}).ToArray();
-        _info=new(game,0x18,0,-1,engine:1);
-        if(arg==0)game.Globals.Save.Image.Data.AsSpan(0xAB8,PlayerRecordWork.Size).CopyTo(game.Globals.PlayerRecords.Of(0));
-        switch(arg&0xFFFF)
-        {
-            case 1:_menuCursor=1;ShowMenu();break;
-            case 2:_menuCursor=4;OpenList(DatabaseRecords.Category.Demo,(int)((uint)arg>>16));break;
-            case 3:_menuCursor=0;_personalFocus=3;CurrentPage=Page.Personal;_info.SetIcon(0x19);_info.Show(0x45);break;
-            default:ShowMenu();break;
-        }
-        if(_nextPage is {} initial){CurrentPage=initial;_nextPage=null;_preparePage?.Invoke();_preparePage=null;}
-        game.PlayMusic(6,0);game.Fade.Start(FadeKind.FromBlack,1);
-    }
-    public bool Enabled(int menu)=>menu switch{2=>(_game.Globals.Save.ProgressFlags&0x400)!=0,3=>(_game.Globals.Save.ProgressFlags&0x100)!=0,4=>(_game.Globals.Save.ProgressFlags&0x800)!=0,_=>true};
-    private void ShowMenu()
-    {
-        ChangePage(Page.Menu,()=>{Cursor=_menuCursor;_info.SetIcon(0x18);_info.Show(Enabled(Cursor)?0x45+Cursor:0x4A);});
-    }
-    private DatabaseRecords.Category Category=>(DatabaseRecords.Category)((int)CurrentPage-(int)Page.Manga);
-    private void OpenList(DatabaseRecords.Category c,int playback=-1)
-    {
-        ChangePage((Page)((int)Page.Manga+(int)c),()=>{
-            _entries=Records.Unlocked(c);Cursor=Math.Max(0,Array.FindIndex(_entries,i=>Records.PlaybackId(c,i)==playback));
-            _scroll=Math.Max(0,Cursor-(VisibleRows-2));_info.SetIcon(0x1B+(int)c);_info.Show(0x45+(int)c+2);
-        });
-    }
-    private void Exit(int code)
-    {
-        // 02166F6C / 0207260C and 0207265C: only introduction and location.
-        var save=_game.Globals.Save;var record=_game.Globals.PlayerRecords.Of(0);
-        var destination=save.Image.Data.AsSpan(0xAB8,PlayerRecordWork.Size);
-        if(!record.Slice(0x14,0x20).SequenceEqual(destination.Slice(0x14,0x20)))
-        {
-            record.Slice(0x14,0x20).CopyTo(destination.Slice(0x14,0x20));save.Dirty.Add((0xACC,0x20));save.AutoSaveRequested=true;
-        }
-        if(record[0x35]!=destination[0x35]){destination[0x35]=record[0x35];save.Dirty.Add((0xAED,1));save.AutoSaveRequested=true;}
-        _exitCode=code;_game.Fade.Start(FadeKind.ToBlack,1);_phase=2;
-    }
-    private void SelectMenu()
-    {
-        if(!Enabled(Cursor)){_game.Platform.Sound.PlayEffect(0x78,2);return;}
-        _menuCursor=Cursor;
-        switch(Cursor)
-        {
-            case 0:ChangePage(Page.Personal,()=>{_personalFocus=0;_info.SetIcon(0x19);_info.Show(0x45);});break;
-            case 1:Exit(1);break;
-            case 2:case 3:case 4:OpenList((DatabaseRecords.Category)(Cursor-2));break;
-        }
-    }
-    private void SelectEntry()
-    {
-        if(_entries.Length==0)return;
-        var c=Category;int id=_entries[Cursor];Records.MarkRead(c,id);
-        if(c==DatabaseRecords.Category.Demo)Exit((Records.PlaybackId(c,id)<<16)|2);
-        else if(c==DatabaseRecords.Category.Bgm)
-        {
-            _playingId=id;_playingSlide=256;_playingClosing=false;_playingDim=0;_game.PlayMusic(Records.PlaybackId(c,id),0);
-        }
-        else
-        {
-            _storyId=id;_storyPage=0;ChangePage(Page.Story);_info.Show(0x47);
-            string? series=Scenes.Ov00.CommonInfo.SeriesCode(id+1);
-            _comic=null;
-            if(!string.IsNullOrEmpty(series))
-            {
-                var r=new ResourceManager(_game.Platform.Assets);r.Mount("database/comic/comic.aar");
-                _comic=VsSceneArt.Background(r,"database/comic/"+series);
-            }
-        }
-    }
-    private void Back()
-    {
-        if(_playingId>=0){_playingClosing=true;_game.PlayMusic(6,0);return;}
-        if(CurrentPage==Page.Menu)
-        {
-            Exit(0);
-        }
-        else if(CurrentPage==Page.Story){ChangePage(Page.Manga,()=>{_info.SetIcon(0x1B);_info.Show(0x47);});}
-        else if(CurrentPage==Page.Location){ChangePage(Page.Personal,()=>{_personalFocus=2;_info.SetIcon(0x19);_info.Show(0x45);});}
-        else ShowMenu();
-    }
-    public void Update()
-    {
-        if(Finished)return;
-        var p=_game.Platform;var i=p.Input;++_frame;
-        bool swapping=PageSwapActive;
-        if(swapping)AdvancePageSwap();
-        bool transition=PageTransitionActive;
-        if(transition&&(!swapping||_swapFrame>7))_pageFrame++;
-        if(!PageTransitionActive&&!PageSwapActive)AlWidgetState.InputLockAll=false;
-        bool playingMoving=PlayingTransitionActive;
-        if(_playingId>=0)
-        {
-            if(_playingClosing){_playingDim=Math.Max(0,_playingDim-2);_playingSlide-=42;if(_playingSlide< -256){_playingId=-1;_playingClosing=false;_playingSlide=256;}}
-            else if(_playingSlide>0){_playingDim=Math.Min(8,_playingDim+2);_playingSlide=Math.Max(0,_playingSlide-42);}
-        }
-        if(_phase==0){if(_game.Fade.Step())_phase=1;}
-        else if(_phase==2)
-        {
-            if(_game.Fade.Step()){p.Sound.FadeOutMusic(0);_game.Globals.Director.ExitCode=_exitCode;Finished=true;return;}
-        }
-        else if(transition||swapping||playingMoving){ /* Original entrance callback unlocks the widgets after frame 8. */ }
-        else if((i.Trigger&PadButtons.B)!=0||(i.TouchEdge()&&i.TouchX>=224&&i.TouchY>=168))Back();
-        else if(CurrentPage==Page.Menu)
-        {
-            int direction=(i.Trigger&PadButtons.Up)!=0?0:(i.Trigger&PadButtons.Down)!=0?1:(i.Trigger&PadButtons.Right)!=0?2:(i.Trigger&PadButtons.Left)!=0?3:-1;
-            if(direction>=0){Cursor=Neighbors[Cursor,direction];_info.Show(Enabled(Cursor)?0x45+Cursor:0x4A);}
-            if((i.Trigger&PadButtons.A)!=0)SelectMenu();
-            else if(i.TouchEdge())
-            {
-                for(int k=0;k<5;k++)if(Math.Abs(i.TouchX-MenuX[k])<55&&Math.Abs(i.TouchY-MenuY[k])<16){bool activate=Cursor==k;Cursor=k;_info.Show(Enabled(k)?0x45+k:0x4A);if(activate)SelectMenu();break;}
-            }
-        }
-        else if(CurrentPage==Page.Personal)
-        {
-            int f=_personalFocus;
-            if(f is >=4 and <=6)_lastMid=f;
-            if(f>=7)_lastBottom=f;
-            if((i.Trigger&PadButtons.Up)!=0)_personalFocus=f switch{0=>_lastBottom,>=4 and <=6=>3,7=>4,8=>5,>=9=>6,_=>f-1};
-            if((i.Trigger&PadButtons.Down)!=0)_personalFocus=f switch{3=>_lastMid,>=7=>0,>=4=>f+3,_=>f+1};
-            if((i.Trigger&PadButtons.Right)!=0&&f is 4 or 5 or 7 or 8 or 9)_personalFocus=f+1;
-            if((i.Trigger&PadButtons.Left)!=0&&f is 5 or 6 or 8 or 9 or 10)_personalFocus=f-1;
-            bool activateTouch=false;
-            if(i.TouchEdge())
-            {
-                int hit=-1;
-                for(int k=0;k<11;k++)if(Math.Abs(i.TouchX-PersonalX[k])<16&&Math.Abs(i.TouchY-PersonalY[k])<8){hit=k;break;}
-                if(hit>=0){activateTouch=hit==_personalFocus;_personalFocus=hit;}
-            }
-            if((i.Trigger&PadButtons.A)!=0||activateTouch)
-            {
-                if(_personalFocus==2)
-                {
-                    SetLocationGroup(0);
-                    ChangePage(Page.Location,()=>_info.SetIcon(0x1A));
-                }
-                else if(_personalFocus==3)Exit(3);
-            }
-        }
-        else if(CurrentPage==Page.Location)
-        {
-            if((i.Trigger&(PadButtons.Left|PadButtons.L))!=0)SetLocationGroup(_locationGroup-1);
-            if((i.Trigger&(PadButtons.Right|PadButtons.R))!=0)SetLocationGroup(_locationGroup+1);
-            if(i.TouchEdge()&&i.TouchY>=16&&i.TouchY<48)SetLocationGroup(Enumerable.Range(0,12).MinBy(k=>Math.Abs(LocationGroupX[k]-i.TouchX)));
-            if(_locations.Length>0&&(i.Trigger&PadButtons.Up)!=0)_locationFocus=(_locationFocus+_locations.Length-1)%_locations.Length;
-            if(_locations.Length>0&&(i.Trigger&PadButtons.Down)!=0)_locationFocus=(_locationFocus+1)%_locations.Length;
-            _locationScroll=ScrollFor(_locationScroll,_locationFocus,_locations.Length);
-            bool touch=false;
-            if(i.TouchEdge()&&i.TouchX>=16&&i.TouchX<222&&i.TouchY>=LocationY&&i.TouchY<LocationY+VisibleRows*RowHeight)
-            {int n=_locationScroll+(i.TouchY-LocationY)/RowHeight;if(n<_locations.Length){touch=n==_locationFocus;_locationFocus=n;}}
-            if(_locations.Length>0&&((i.Trigger&PadButtons.A)!=0||touch))
-            {_game.Globals.PlayerRecords.Of(0)[0x35]=(byte)LocationFocus;Back();}
-        }
-        else if(CurrentPage==Page.Story)
-        {
-            if((i.Trigger&(PadButtons.A|PadButtons.Right))!=0)_storyPage=Math.Min(Math.Max(0,(Records.StoryLineCount(_storyId)-1)/9),_storyPage+1);
-            else if((i.Trigger&PadButtons.Left)!=0)_storyPage=Math.Max(0,_storyPage-1);
-        }
-        else if(_playingId<0)
-        {
-            if(_entries.Length>0)
-            {
-                if((i.Trigger&PadButtons.Up)!=0)Cursor=Math.Max(0,Cursor-1);
-                if((i.Trigger&PadButtons.Down)!=0)Cursor=Math.Min(_entries.Length-1,Cursor+1);
-                _scroll=ScrollFor(_scroll,Cursor,_entries.Length);
-                if((i.Trigger&PadButtons.A)!=0)SelectEntry();
-                else if(i.TouchEdge()&&i.TouchX<238&&i.TouchY>=ListY&&i.TouchY<ListY+VisibleRows*RowHeight)
-                {
-                    int pos=_scroll+(i.TouchY-ListY)/RowHeight;
-                    if(pos<_entries.Length){if(Cursor==pos)SelectEntry();else Cursor=pos;}
-                }
-            }
-        }
-        Draw();
-    }
-    // Native list widget: seven 16px rows, one-row scroll margin (021685F4 / 0216C038).
-    private static int ScrollFor(int scroll,int cursor,int count)
-    {
-        if(cursor<scroll+1)scroll=cursor-1;
-        if(cursor>=scroll+VisibleRows-1)scroll=cursor-VisibleRows+2;
-        return Math.Clamp(scroll,0,Math.Max(0,count-VisibleRows));
-    }
-    private void DrawRow(byte[] text,IScreen screen,int x,int y,int palette,int left,int top,int right)
-    {
-        var canvas=new TextCanvas(_font,224,16){PaletteIndex=palette};canvas.Print(text);
-        canvas.DrawClipped(screen,x,y,left,top,right,top+VisibleRows*RowHeight);
-    }
-    private void Draw()
-    {
-        var p=_game.Platform;var s=p.BottomScreen;
-        if(CurrentPage!=Page.Story){_info.Update();_info.Draw(p.TopScreen);}
-        _infoBg.ScrollX=-(_frame>>2);_infoBg.ScrollY=_frame>>2;_infoBg.Draw(s);
-        var output=s;
-        if(PageTransitionActive){_pageSurface.Clear(0);s=_pageSurface;}
-        if(CurrentPage==Page.Menu)
-        {
-            _menu.DrawOver(s);_title.Update();_title.Draw(s);
-            for(int k=0;k<5;k++)
-                VsSceneArt.Draw(_menuBank,Enabled(k)?0x800002+k:0x800007,MenuX[k],MenuY[k],s);
-            VsSceneArt.Draw(_menuBank,0x800008,MenuX[Cursor],MenuY[Cursor],s);
-        }
-        else if(CurrentPage==Page.Personal)
-        {
-            _personal.DrawOver(s);
-            var record=_game.Globals.PlayerRecords.Of(0).ToArray();
-            VsSceneArt.Draw(_personalBank,0x800000,128,0,s);
-            VsSceneArt.Text(_font,VsSceneArt.CString(record,0),s,112,41,0);
-            VsSceneArt.Text(_font,RelativeString(_popularNames,4+Math.Min(record[0x34],BitConverter.ToInt32(_popularNames,0)-1)*4),s,112,57,6);
-            VsSceneArt.Text(_font,LocationName(record[0x35]),s,48,81,6);
-            VsSceneArt.Text(_font,VsSceneArt.CString(record,0x14),s,48,97,0);
-            var image=_game.Globals.Save.Image;var raw=image.Data;int o=SaveImage.RecordsOffset+image.Record*SaveImage.RecordSize;
-            int seconds=BitConverter.ToInt32(raw,o+0x24)/60;
-            int[] values=[seconds/3600%100,seconds/60%60,seconds%60,_game.Globals.Save.KomaOwnedCount(),
-                .._power.Balances,BitConverter.ToUInt16(raw,o+6),BitConverter.ToUInt16(raw,o+2),BitConverter.ToUInt16(raw,o+4),BitConverter.ToUInt16(raw,0x8E0),BitConverter.ToUInt16(raw,0x8E2)];
-            for(int k=0;k<15;k++)
-            {
-                int width=StatLayout[k,0],x=StatLayout[k,1],y=StatLayout[k,2],motion=StatLayout[k,3],step=motion==3?7:6;
-                string digits=Math.Max(0,values[k]).ToString().PadLeft(width,'0');if(digits.Length>width)digits=digits[^width..];
-                for(int d=0;d<width;d++)if(StatLayout[k,4]!=0||d==width-1||digits[..(d+1)].Any(c=>c!='0'))
-                    VsSceneArt.Draw(_personalBank,0x800000+motion+digits[d]-'0',x+d*step,y,s);
-            }
-            VsSceneArt.Draw(_personalBank,_personalFocus<4?0x800017:0x800018,PersonalX[_personalFocus],PersonalY[_personalFocus],s);
-        }
-        else if(CurrentPage==Page.Location)
-        {
-            _home.DrawOver(s);_homeList.DrawOver(s);VsSceneArt.Draw(_homeBank,0x810000,128,0,s);
-            VsSceneArt.Draw(_homeBank,0x810001+_locationGroup,LocationGroupX[_locationGroup],33,s);
-            for(int k=0;k<VisibleRows&&_locationScroll+k<_locations.Length;k++)
-            {
-                int id=_locations[_locationScroll+k],y=LocationY+k*RowHeight;
-                int series=BinaryPrimitives.ReadInt16LittleEndian(_locationData.AsSpan(4+id*8+6));
-                if(series>=0&&series<=42)VsSceneArt.Draw(_seriesBank,series==0?0xA0102A:0xA01000+series-1,30,y+8,s);
-                DrawRow(LocationName(id),s,42,y,id==LocationFocus?6:0,16,LocationY,222);
-                if(id==LocationFocus)VsSceneArt.Draw(_homeBank,0x81000D,120,y+8,s);
-            }
-        }
-        else if(CurrentPage==Page.Story)
-        {
-            _story.DrawOver(s);
-            var top=p.TopScreen;top.Clear(0xFF000000);
-            _comic?.DrawAt(top,0,(8-_pageFrame)*24);
-            _topSurface.Clear(0);_storyTop.DrawOver(_topSurface);
-            for(int k=0;k<4;k++)
-            {
-                var line=new TextCanvas(_font,240,16){Alignment=2,PaletteIndex=6};
-                line.Print(Records.StoryLine(_storyId,k));line.Draw(_topSurface,8,new[]{72,96,136,152}[k]);
-            }
-            DsDisplay.Overlay(top,_topSurface,Math.Max(0,256-32*_pageFrame),0);
-            VsSceneArt.Draw(_storyBank,0x810002,138,174,s);
-            VsSceneArt.Draw(_storyBank,0x810002+_storyPage,154,174,s);
-            for(int k=0;k<9&&_storyPage*9+k<Records.StoryLineCount(_storyId);k++)
-                VsSceneArt.Text(_font,Records.StoryLine(_storyId,4+_storyPage*9+k),s,8,24+16*k,0);
-        }
-        else
-        {
-            var c=Category;_categoryBg[(int)c].DrawOver(s);_listBg.DrawAt(s,0,0);
-            VsSceneArt.Draw(_listBanks[(int)c],0x810000,128,0,s);
-            for(int k=0;k<VisibleRows&&_scroll+k<_entries.Length;k++)
-            {
-                int pos=_scroll+k,id=_entries[pos];
-                DrawRow(Records.Name(c,id),s,28,ListY+RowHeight*k,pos==Cursor?6:0,0,ListY,238);
-                if(Records.IsNew(c,id))VsSceneArt.Draw(_scrollBank,0x800006,16,ListY+RowHeight*k+8,s);
-                if(pos==Cursor)VsSceneArt.Draw(_scrollBank,0x800007,128,ListY+RowHeight*k+8,s);
-            }
-            if(_playingId>=0){DsDisplay.DimGroup(s,_playingDim);_playing.DrawAt(s,_playingSlide,0);VsSceneArt.Text(_font,Records.Name(c,_playingId),s,16+_playingSlide,96,0);}
-        }
-        if(PageTransitionActive){DsDisplay.Overlay(output,_pageSurface,PageOffsetX,PageOffset);s=output;}
-        VsSceneArt.Draw(_buttons,0x510000,256,192,s);
-        if(PageSwapActive){DsDisplay.DimGroup(s,PageFade);if(_bothScreens)DsDisplay.DimGroup(p.TopScreen,PageFade);}
+    public (int Mask, int Value) Top { get; private set; } = (0x3F, 0);
+    public (int Mask, int Value) Bottom { get; private set; } = (0x3F, 0);
+    public bool Done => _done;
 
+    public void Start(int kind, int speed, int mask)
+    {
+        _kind = kind; _speed = speed; _mask = mask;
+        _counter = 0;
+        _done = false;
+        Apply(0);
+    }
+
+    public bool Step()
+    {
+        if (_done) return true;
+        _counter += 4;
+        int level = (_counter >> _speed) & 0xFFFF;
+        if (level > 15) { level = 16; _done = true; }
+        Apply(level);
+        return false;
+    }
+
+    private void Apply(int level)
+    {
+        switch (_kind)
+        {
+            case 2: Top = Bottom = (_mask, level - 16); break;
+            case 3: Top = Bottom = (_mask, -level); break;
+            case 6: Bottom = (_mask, level - 16); break;
+            case 7: Bottom = (_mask, -level); break;
+            case 8: Bottom = (_mask, (level - 16) >> 1); break;
+            case 9: Bottom = (_mask, -level >> 1); break;
+            default: throw new NotSupportedException($"fade 0x0214BD70 kind {_kind} is not used by Database");
+        }
+    }
+}
+
+/// <summary>
+/// One screen's layers, composed the way the DS does: per priority 3 → 0, BG3 … BG0, then the OBJs of that
+/// priority (OBJ priority = DrawPrio &gt;&gt; 6; among OBJs the higher DrawPrio is further back, and of equal ones the
+/// one added last is in front). BG0 is the 3D layer when its sprites / texts are added with <see cref="ThreeD"/>.
+/// The blend brightness (BLDCNT mask, BLDY) applies to the pixels of the masked layers that end up in front.
+/// </summary>
+public sealed class DbScreen
+{
+    private readonly List<(int Key, int Seq, DsLayers Kind, Action<IScreen> Draw)> _layers = [];
+    private readonly List<(int DrawPrio, int Seq, Action<IScreen> Draw)> _objs = [], _3d = [];
+    private int _seq;
+    private int _3dPrio = -1;
+    private readonly List<Action<IScreen>> _custom = [];
+
+    public void Bg(int bg, int prio, Action<IScreen> draw) => _layers.Add((prio * 8 + 1 + bg, _seq++, (DsLayers)(1 << bg), draw));
+    public void Obj(int drawPrio, Action<IScreen> draw) => _objs.Add((drawPrio, _seq++, draw));
+    public void ThreeD(int drawPrio, Action<IScreen> draw) => _3d.Add((drawPrio, _seq++, draw));
+    /// <summary>The 3D layer's BG0 priority (layer vfunc 0x10).</summary>
+    public void ThreeDPriority(int prio) => _3dPrio = prio;
+    /// <summary>A self-drawing screen (CommonInfo), drawn first; the blend applies to all of it.</summary>
+    public void Custom(Action<IScreen> draw) => _custom.Add(draw);
+
+    public void Render(IScreen output, (int Mask, int Value) blend)
+    {
+        var px = output.Pixels;
+        px.Fill(0xFF000000);
+        foreach (var c in _custom) c(output);
+        if (_custom.Count > 0 && blend.Value != 0) Darken(output, blend.Value);
+        var all = new List<(int Key, int Seq, DsLayers Kind, Action<IScreen> Draw)>(_layers);
+        if (_3dPrio >= 0 && _3d.Count > 0)
+        {
+            var items = _3d.OrderByDescending(o => o.DrawPrio).ThenBy(o => o.Seq).ToArray();
+            all.Add((_3dPrio * 8 + 1, -1, DsLayers.Bg0, s => { foreach (var i in items) i.Draw(s); }));
+        }
+        foreach (var g in _objs.GroupBy(o => o.DrawPrio >> 6))
+        {
+            var items = g.OrderByDescending(o => o.DrawPrio).ThenBy(o => o.Seq).ToArray();
+            all.Add((g.Key * 8, -1, DsLayers.Obj, s => { foreach (var i in items) i.Draw(s); }));
+        }
+        var surface = new DsSurface();
+        foreach (var l in all.OrderByDescending(l => l.Key))
+        {
+            surface.Clear(0);
+            l.Draw(surface);
+            if (blend.Value != 0 && (blend.Mask & (int)l.Kind) != 0) Darken(surface, blend.Value);
+            DsDisplay.Overlay(output, surface, 0, 0);
+        }
+    }
+
+    private static void Darken(IScreen s, int value)
+    {
+        var px = s.Pixels;
+        for (int i = 0; i < px.Length; i++)
+            if ((px[i] >> 24) != 0)
+                px[i] = DsDisplay.Color(px[i], 0, value < 0 ? DsBlendMode.Darken : DsBlendMode.Brighten, 0, 0, Math.Abs(value));
     }
 }

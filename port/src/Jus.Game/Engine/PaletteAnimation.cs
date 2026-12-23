@@ -28,7 +28,7 @@ public sealed class PaletteAnimation
     /// <summary>CommonPaletteAnime_Create(palette, start, count, kind, rate).</summary>
     public PaletteAnimation(DsigImage target, int start, int count, int kind)
     {
-        if (kind is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 9)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
+        if (kind is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 9)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
         _target = target;
         Start = start;
         Count = count;
@@ -99,6 +99,7 @@ public sealed class PaletteAnimation
                 else Dir19=-1;
                 Counter=(byte)(Counter+Dir19);
                 break;
+            case 7: pal.Fill(P16); break;                                                    // 0x0206B778: one colour
             case 9:                                                                          // 0x0206B7CC
                 if (Stopped) return;
                 for (int i = 0; i < Count; i++) pal[i] = Lerp(_saved[i], P16, Counter, (byte)P18);   // FUN_0206B848
@@ -121,6 +122,7 @@ public sealed class PaletteAnimation
         if (Kind <= 3) Dir19 = 1;
         else if (Kind == 5) Dir1B = 1;
         else if (Kind == 6) { Dir19=1;P1A=0;Stopped=false; }
+        else if (Kind == 7) { }                                                              // 0x0206B94C: empty
         else throw new NotSupportedException($"FUN_0206AF1C: the init function of kind {Kind} is not translated");
     }
 

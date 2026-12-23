@@ -19,6 +19,9 @@ namespace Jus.Nds;
 /// - charaNames   0x020924B0 (74 battle) / 0x02092700 (193 help): {char* name, u32 base} (CharaData_Create).
 /// - jarenaJobs   0x02092424 / 0x02092428 / 0x0209242C: 3 × 4 bytes, scene 23/24/27 Arg → J Arena job.
 /// - defaultDeckName 0x02092454 (FUN_02078B08).
+/// - commuBattleArgs 0x02092440: 3 × 4 s8, the arguments FUN_0207003C gives scenes 4, 6, 7 and 13.
+/// - wifi: overlay 7 0x0216AC20..0x0216AC67 and overlay 10 0x021A3658, the game's names on the Wi-Fi service.
+/// - cpuPlayerName *0x020A020C: 0x14 bytes, the name FUN_0208865C gives CPU players (a u16 at +8 has the slot added).
 /// - strings: ov12 0x021D4084 (the CommonInfo "random" entry), ov00 0x02161674 (the Option "close" entry).
 /// </summary>
 public static class JusTablesExport
@@ -97,6 +100,19 @@ public static class JusTablesExport
             ["jarenaJobs"] = new[] { 0x02092424u, 0x02092428u, 0x0209242Cu }
                 .Select(t => a9.AsSpan((int)(t - load), 4).ToArray().Select(b => (int)b).ToArray()).ToArray(),
             ["defaultDeckName"] = A9Str(0x02092454u),
+            ["commuBattleArgs"] = a9.AsSpan((int)(0x02092440u - load), 12).ToArray().Select(b => (int)(sbyte)b).ToArray(),
+            ["cpuPlayerName"] = Hex(a9.AsSpan((int)(U32(0x020A020Cu) - load), 0x14)),
+            // Wi-Fi: what the game calls itself on the service (FUN_02166674: product id in its literal pool, name, key), its match
+            // key with value and condition (FUN_02166B14, FUN_02166BB8), and the name shown in place of a refused one (ov10)
+            ["wifi"] = new Dictionary<string, object>
+            {
+                ["productId"] = 0x2A2F, ["gameName"] = OvStr(7, 0x0216AC48u), ["gameKey"] = OvStr(7, 0x0216AC58u), ["gameCode"] = "AJUJ",
+                ["matchKey"] = OvStr(7, (uint)ReadWords(OvRaw(7, 0x0216AC24u, 4))[0]),
+                ["matchValue"] = OvStr(7, (uint)ReadWords(OvRaw(7, 0x0216AC20u, 4))[0]),
+                ["matchFilter"] = OvStr(7, 0x0216AC60u),
+                ["substituteName"] = Hex(OvRaw(10, 0x021A3658u, 0x14)),
+                ["substituteNameText"] = Hex(OvRaw(10, 0x021A366Cu, 0x16)),
+            },
             // CommuMenuTop focus messages (ov07 FUN_0214F784).
             ["commuTopInfo"] = new Dictionary<string, object>
             {
@@ -235,6 +251,11 @@ public static class JusTablesExport
                 // DeckSelect_InitDeckData)
                 ["0216C4F0"] = Hex(OvRaw(1, 0x0216C4F0u, 0xC0)),
                 ["0216C5B0"] = Hex(OvRaw(1, 0x0216C5B0u, 0x118)),
+                // ov07 CommuMenuSuretigai.cpp (Scenes/Ov07/CommuPassingPage.cs): the order of its texts 0x02168AB8 (4 x s32), message
+                // and buttons per text 0x02168AC8 (6 x {s32, s32}), and the map rows with (0x02168AF8) and without (0x02168B46) answers
+                ["02168AB8"] = Hex(OvRaw(7, 0x02168AB8u, 0xDC)),
+                // the OK button of its communication modes (0x28, 0x0215C61C)
+                ["0216C918"] = Hex(OvRaw(1, 0x0216C918u, 0x28)),
                 ["02169D74"] = Hex(OvRaw(1, 0x02169D74u, 12)),
                 // DeckSelectPersonal.cpp DeckSelect_PersonalCreate 0x0215E900: the digit fields 0x02169DE0 (2 × 6), the text
                 // fields 0x02169DEC (4 × {font, x, y, palette}) and the BG colours 0x02169DFC (kind 1) / 0x02169E12 (kind 2)
@@ -242,6 +263,10 @@ public static class JusTablesExport
                 // StageSelect.cpp: four local button records and two records used with the preview on the touch screen.
                 ["02169E28"] = Hex(OvRaw(1, 0x02169E28u, 3 * 0x18)),
                 ["02169E70"] = Hex(OvRaw(1, 0x02169E70u, 4 * 0x18)),
+                // RuleSelect.cpp: its sprites (20 x {x, y, motion, bank, prio}, 0x02161F3C)
+                ["02169EE8"] = Hex(OvRaw(1, 0x02169EE8u, 20 * 0x14)),
+                // Result.cpp: the points of a group battle (3 x 4 x 6 u16: 2 to 4 sides, place, balance; 0x02167414)
+                ["0216A078"] = Hex(OvRaw(1, 0x0216A078u, 3 * 4 * 6 * 2)),
                 // ov12 StageView.cpp preview (Scenes/Ov01/StageViewPreview.cs): the camera speeds 0x021D0218 (3 × s32, FUN_021C4D68),
                 // the gimmick type table 0x021D0254 (12 × u8, ALNodeImp::Create 0x021C3BA8; the range covers both) and the item
                 // archive names 0x021D43AC (2 × char* + the strings at 0x021D43C0)
@@ -285,12 +310,28 @@ public static class JusTablesExport
             // battle moving-floor speeds by index (arm9 0x02092EA8, 4 × s16; BattleMapMoveFloorCreate)
             ["battleMoveFloorSpeeds"] = Enumerable.Range(0, 4).Select(i => (int)S16(0x02092EA8u + (uint)i * 2)).ToArray(),
             // J Quiz (ov04): question counts by top-menu item 0x021603E4 (3 × u32, FUN_0214F518 / FUN_0214F554),
-            // story-mode categories 0x02160520 (10 × s16, JQuizJGalaxyMode_Add 0x0215A128)
-            ["jquiz"] = new Dictionary<string, string>
+            // story-mode categories 0x02160520 (10 × s16, JQuizJGalaxyMode_Add 0x0215A128); the main screen's tables: time
+            // gauge 0x02160410 (60 × s8 {x, y, kind, colour}), time plate 0x02160500 (5 × s8 {x, y, motion}), answer marker
+            // colours 0x021603F4 (2 × 3 × u16); the battle's: rank bubble 0x02160510 (5 × s8 {x, y, prio}), J Power graph
+            // 0x02160534 (6 × s16 {x, y}), answer sign 0x021605A8 / 0x021605B0 (2 × s32), points by rank 0x021605B8 (4 × s8),
+            // the rules 0x021619D8 (char*[players][9]), CPU names 0x02160568 (4 × 7 UTF-16)
+            ["jquiz"] = new Dictionary<string, object>
             {
                 ["021603E4"] = Hex(OvRaw(4, 0x021603E4u, 12)),
                 ["02160520"] = Hex(OvRaw(4, 0x02160520u, 20)),
+                ["02160410"] = Hex(OvRaw(4, 0x02160410u, 240)),
+                ["02160500"] = Hex(OvRaw(4, 0x02160500u, 15)),
+                ["021603F4"] = Hex(OvRaw(4, 0x021603F4u, 12)),
+                ["02160510"] = Hex(OvRaw(4, 0x02160510u, 15)),
+                ["02160534"] = Hex(OvRaw(4, 0x02160534u, 24)),
+                ["021605A8"] = Hex(OvRaw(4, 0x021605A8u, 16)),
+                ["021605B8"] = Hex(OvRaw(4, 0x021605B8u, 4)),
+                ["02160568"] = Hex(OvRaw(4, 0x02160568u, 56)),
+                ["rules"] = Enumerable.Range(2, 3).Select(players => Enumerable.Range(0, 9).Select(i =>
+                    OvStr(4, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(4, 0x021619D8u + (uint)(players * 0x24 + i * 4), 4)))).ToArray()).ToArray(),
             },
+            // the names of CPU players in the result's rank table: ov01 0x0216A108 (4 × 7 UTF-16, FUN_021691C0)
+            ["resultCpuNames"] = Hex(OvRaw(1, 0x0216A108u, 56)),
             // J Galaxy (ov01/ov02): BGM per galaxy ov02 0x0215AFE0 (FUN_0214D394) and its ov01 copy 0x02169CE0
             // (JGalaxyStageInfo_Add); stage focus links ov02 0x0215B024 (5 × 4 × {left, up, right, down}, indexed by
             // stage count, FUN_0215202C); backgrounds ov02 0x0215C570 (5 × {char* BG2, char* BG3}, JGalaxyBack_Create)
@@ -335,8 +376,25 @@ public static class JusTablesExport
                     // KomaState page counts, shape-motion bases, page order, and affine map origins.
                     ["0216D5D8"] = Hex(OvRaw(5, 0x0216D5D8u, 0x34)),
                     ["0216D53F"] = Hex(OvRaw(5, 0x0216D53Fu, 0x18)),
-                    ["0216F7B8"] = Hex(OvRaw(5, 0x0216F7B8u, 7 * 0x24)),
+                    // KomaList (KomaList.cpp): bottom button records (7), panel cell and close button templates 0x0216F528 /
+                    // 0x0216F54C, sort records 0x0216F5E4 (6) and the sort ids per list mode 0x0216D52A (3 × {count, 6 ids}).
+                    // The records' boxes (+0x14) are written by the ARM static initializer 0x0216D828
+                    ["0216F7B8"] = Hex(Ov05StaticInit(rom, 0x0216F7B8u, 7 * 0x24, 0x0216D828u)),
+                    ["0216F528"] = Hex(Ov05StaticInit(rom, 0x0216F528u, 2 * 0x24, 0x0216D828u)),
+                    ["0216F5E4"] = Hex(Ov05StaticInit(rom, 0x0216F5E4u, 6 * 0x24, 0x0216D828u)),
+                    ["0216D52A"] = Hex(OvRaw(5, 0x0216D52Au, 21)),
                     ["0216F40C"] = Hex(OvRaw(5, 0x0216F40Cu, 0x0E)),
+                    // KomaList index / sort / filter panels: 0x0216D558 6 × 0x14 per filter tab (FUN_021520C8: +0 the panel
+                    // builder, +9 / +0xA the cursor-group x / y, +0xB / +0xC the window size, +0xE; FUN_021532C4), and the
+                    // tab records 0x0216F6BC 7 × 0x24 (FUN_02151CD8 / FUN_0215224C; boxes from the static initializers)
+                    ["0216D558"] = Hex(OvRaw(5, 0x0216D558u, 6 * 0x14)),
+                    // s8 first shape-filter motion per shape group (FUN_021533B0: 0x810000 + [group] + index)
+                    ["0216D5D0"] = Hex(OvRaw(5, 0x0216D5D0u, 8)),
+                    // KomaState: DAT_0216FA0C, the text pointer FUN_02156004 shows for a partner whose save bit is clear
+                    // (FUN_0215654C), and the string it points to (0x0216FA74)
+                    ["0216FA0C"] = Hex(OvRaw(5, 0x0216FA0Cu, 4)),
+                    ["0216FA74"] = Hex(OvRaw(5, 0x0216FA74u, 8)),
+                    ["0216F6BC"] = Hex(Ov05StaticInit(rom, 0x0216F6BCu, 7 * 0x24, 0x0216D828u)),
                     // J Power (JPower.cpp / JPowerInfo.cpp): 0x0216D738 4 × s8 predecessor-row offset by node link
                     // (FUN_0216458C), 0x0216D73C 3 × 3 × s32 row priority (FUN_02163784 / FUN_02163804), 0x0216D760
                     // s8 per series − 1: characters of the series title kept on the first line (FUN_02166934)
@@ -357,6 +415,35 @@ public static class JusTablesExport
                     ["02170BC8"] = Hex(Ov05InputStaticInit(rom, 0x02170BC8u, 13 * 0x24)),
                     // 0x0217112C: the full-width space a backspace before the end writes (FUN_02160D30)
                     ["0217112C"] = Hex(OvRaw(5, 0x0217112Cu, 4)),
+                    // Database (Database.cpp, Database_Add 0x02166CF0): 0x0216D78C the menu links (5 × {up, down,
+                    // right, left}, Database_MenuCreate), 0x0216D7A0 the two playing-icon tile bases (FUN_0216951C),
+                    // 0x0216D7A8 4 × s16 title text y (Database_PieceCreate), 0x0216D7B0 4 × {font, x, y, palette}
+                    // (Database_PersonalCreate), 0x0216D7C0 15 × 6-byte stat digit records (FUN_0216BAF4) and
+                    // 0x0216D81C 12 × s8 location tab groups (FUN_0216D108)
+                    ["0216D78C"] = Hex(OvRaw(5, 0x0216D78Cu, 0x9C)),
+                    // 0x021715EC 6 × u16 menu messages, then the menu button records 0x021715F8 (6 × 0x24); 0x021717B0
+                    // the list's (2), 0x021719F4 the "playing" prefix, 0x02171A04 the piece page's (2), 0x02171B98 12 ×
+                    // u16 personal messages and the personal records 0x02171BB0 (12), 0x02171EE8 the location
+                    // records (15). Their boxes (+0x14) are written by the ARM static initializers 0x0216EC7C,
+                    // 0x0216ED94, 0x0216EDF8, 0x0216EE60 and 0x0216F080
+                    ["021715EC"] = Hex(Ov05StaticInit(rom, 0x021715ECu, 0x0C + 6 * 0x24, DatabaseInits)),
+                    ["021717B0"] = Hex(Ov05StaticInit(rom, 0x021717B0u, 2 * 0x24, DatabaseInits)),
+                    ["021719F4"] = Hex(OvRaw(5, 0x021719F4u, 4)),
+                    ["02171A04"] = Hex(Ov05StaticInit(rom, 0x02171A04u, 2 * 0x24, DatabaseInits)),
+                    ["02171B98"] = Hex(Ov05StaticInit(rom, 0x02171B98u, 0x18 + 12 * 0x24, DatabaseInits)),
+                    ["02171EE8"] = Hex(Ov05StaticInit(rom, 0x02171EE8u, 15 * 0x24, DatabaseInits)),
+                    // KomaEdit (KomaEdit.cpp, KomaEdit_Create 0x02157C04): 0x0216D66C the small tables (0x0216D674 4 ×
+                    // {s16 x, s16 y}, 0x0216D67C seal motions 3 × {enabled, disabled, cursor}, 0x0216D688 shape-group
+                    // motion bases (FUN_0215B0B4), 0x0216D690 / 0x0216D698 KomaHelp link rows); 0x0216FC38 .. 0x0217002F
+                    // the data block (seal dim modes 0x0216FC38, row maps 0x0216FC3C / 0x0216FC4C, archive names 0x0216FC74, the
+                    // confirm texts 0x0216FC5C → 0x0217008C / 0x021700AC,
+                    // widget records 0x0216FC84 .. 0x0216FF0C) with boxes (+0x14) as the ARM static initializer 0x0216DCB8
+                    // writes them
+                    ["0216D66C"] = Hex(OvRaw(5, 0x0216D66Cu, 0x34)),
+                    ["0216FC38"] = Hex(Ov05StaticInit(rom, 0x0216FC38u, 0x4A0, 0x0216DCB8u)),
+                    // KomaHelp (KomaHelp.cpp, KomaHelp_Create 0x0215D144): 0x0217017C .. 0x0217068F, the help records
+                    // with boxes as the ARM static initializer 0x0216E0EC writes them
+                    ["0217017C"] = Hex(Ov05StaticInit(rom, 0x0217017Cu, 0x5A0, 0x0216E0ECu)),
                 },
                 // Input's char* tables, each entry read as the fixed number of bytes the code uses (empty = null):
                 // 0x02170A84 3 pages × 10 key rows (10 glyphs; rows 8/9 are null; FUN_02161028), 0x021709EC /
@@ -402,16 +489,24 @@ public static class JusTablesExport
     /// FUN_02154CB4 (*r0 = r1 &lt;&lt; 12), FUN_021595F4 (r0[0..2] = *r1, *r2, *r3) and FUN_021509F8 (four s16 r1, r2,
     /// r3, [sp]); anything else throws.
     /// </summary>
-    private static byte[] Ov05StaticInit(NdsRom rom, uint address, int n)
+    private static readonly uint[] DatabaseInits = [0x0216EC7Cu, 0x0216ED94u, 0x0216EDF8u, 0x0216EE60u, 0x0216F080u];
+
+    private static byte[] Ov05StaticInit(NdsRom rom, uint address, int n) =>
+        Ov05StaticInit(rom, address, n, 0x0216E864u, 0x0216E9D8u);
+
+    /// <summary>As above for the given ARM initializers of the init table 0x0216F2F4. FUN_021509F8 may also write
+    /// into a stack vector, and FUN_021546B4 copies 8 bytes from a stack vector to memory (the Database
+    /// initializers 0x0216EC7C, 0x0216ED94, 0x0216EDF8, 0x0216EE60, 0x0216F080).</summary>
+    private static byte[] Ov05StaticInit(NdsRom rom, uint address, int n, params uint[] entries)
     {
         var info = rom.Arm9Overlays[5];
         byte[] img = rom.ReadOverlay(info).ToArray();
         Array.Resize(ref img, Math.Max(img.Length, (int)info.RamSize + (int)info.BssSize));
         uint b = info.RamAddress;
-        foreach (uint entry in new[] { 0x0216E864u, 0x0216E9D8u })
+        foreach (uint entry in entries)
         {
             var reg = new (bool Sp, int V)[16];
-            var stack = new Dictionary<int, int>();
+            var stack = new byte[0x400];
             int Val((bool Sp, int V) r) => r.Sp ? throw new InvalidDataException("stack address used as a value") : r.V;
             for (uint pc = entry; ; pc += 4)
             {
@@ -440,16 +535,16 @@ public static class JusTablesExport
                     reg[rd] = (false, BinaryPrimitives.ReadInt32LittleEndian(img.AsSpan((int)(lit - b))));
                     continue;
                 }
-                if ((op & 0x0FFF0000) == 0x058D0000) { stack[(int)(op & 0xFFF)] = Val(reg[rd]); continue; }   // str rS,[sp,#imm]
+                if ((op & 0x0FFF0000) == 0x058D0000) { BinaryPrimitives.WriteInt32LittleEndian(stack.AsSpan((int)(op & 0xFFF)), Val(reg[rd])); continue; }   // str rS,[sp,#imm]
                 if ((op & 0x0F000000) == 0x0B000000)                                         // bl
                 {
                     uint target = (uint)(pc + 8 + ((int)(op << 8) >> 6));
                     Span<byte> Dst(int a, int size) => img.AsSpan((int)((uint)a - b), size);
-                    int Slot((bool Sp, int V) r) => r.Sp ? stack[r.V] : throw new InvalidDataException("expected a stack slot");
+                    int Slot((bool Sp, int V) r) => r.Sp ? BinaryPrimitives.ReadInt32LittleEndian(stack.AsSpan(r.V)) : throw new InvalidDataException("expected a stack slot");
                     if (target == 0x02154CB4u)
                     {
                         if (!reg[0].Sp) throw new InvalidDataException($"0x{pc:X8}: FUN_02154CB4 into memory");
-                        stack[reg[0].V] = Val(reg[1]) << 12;
+                        BinaryPrimitives.WriteInt32LittleEndian(stack.AsSpan(reg[0].V), Val(reg[1]) << 12);
                     }
                     else if (target == 0x021595F4u)
                     {
@@ -460,11 +555,16 @@ public static class JusTablesExport
                     }
                     else if (target == 0x021509F8u)
                     {
-                        var d = Dst(Val(reg[0]), 8);
+                        var d = reg[0].Sp ? stack.AsSpan(reg[0].V, 8) : Dst(Val(reg[0]), 8);
                         BinaryPrimitives.WriteInt16LittleEndian(d, (short)Val(reg[1]));
                         BinaryPrimitives.WriteInt16LittleEndian(d[2..], (short)Val(reg[2]));
                         BinaryPrimitives.WriteInt16LittleEndian(d[4..], (short)Val(reg[3]));
-                        BinaryPrimitives.WriteInt16LittleEndian(d[6..], (short)stack[0]);
+                        BinaryPrimitives.WriteInt16LittleEndian(d[6..], (short)BinaryPrimitives.ReadInt32LittleEndian(stack));
+                    }
+                    else if (target == 0x021546B4u)
+                    {
+                        if (!reg[1].Sp) throw new InvalidDataException($"0x{pc:X8}: FUN_021546B4 from memory");
+                        stack.AsSpan(reg[1].V, 8).CopyTo(Dst(Val(reg[0]), 8));
                     }
                     else throw new InvalidDataException($"0x{pc:X8}: call to 0x{target:X8}");
                     continue;

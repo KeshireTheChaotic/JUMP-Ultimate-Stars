@@ -43,15 +43,18 @@ public sealed class ResultTests
     }
 
     [Fact]
-    public void CommunicationModesAreNotTranslatedAndDoNotLeave()
+    public void Scene45GoesOnAsAHostWithoutASession()
     {
-        // jus_Scene45_Create 0x0207037C passes 4; work +0x94 != 0 takes the comm branches (not translated)
+        // jus_Scene45_Create 0x0207037C passes 4; FUN_020876F8 is 1 without a session, so 0x02167644 starts 0x02166558
         var p = new FakePlatform();
         var game = new JusGame(p, new TestExternals());
         var scene = new ResultScene(game, 4);
         Assert.Equal(4, scene.Mode);
         p.Clock += ResultScene.TweenDelay + TimeSpan.FromSeconds(1);
-        Assert.Equal(-1, Run(p, scene, n => n % 2 == 0 ? PadButtons.A | PadButtons.B : 0, limit: 300));
+        Assert.Equal(-1, Run(p, scene, limit: 230));
+        Assert.True(scene.NextEnabled);
+        Assert.InRange(Run(p, scene, n => n == 2 ? PadButtons.A : 0, limit: 60), 3, 60);
+        Assert.Equal(0, game.Globals.Director.ExitCode);
     }
 
     [Fact]

@@ -7,9 +7,13 @@ using PadRepeat = Jus.Game.Scenes.Ov07.PadRepeat;
 
 namespace Jus.Game.Scenes.Ov01;
 
-/// <summary>Original StageSelect (0x0215F740, 0x0215FC68), local mode 0.
+/// <summary>Original StageSelect (0x0215F740, 0x0215FC68), local mode 0 and mode 1, the host of a wireless group.
 /// The list is filtered by the stage unlock bitset, and its selection is committed by 0x02161CB0.
-/// Uses the existing StageView camera/layer implementation for the top screen.</summary>
+/// Uses the existing StageView camera/layer implementation for the top screen.
+/// <para>Mode 1: the stage under the cursor goes to the group (0x02161E18), <see cref="SelectStandbyBar"/> (+0x3C) and
+/// <see cref="CommWrapDisconnect"/> (+0x44) are there, and three of the buttons have no picture and no touch box; their
+/// keys still work. Exit code 2 = the group ended (0x02161EDC), 3 = the session is broken (0x02161E4C). Modes 2 and 3
+/// (Wi-Fi, with the time limit 0x02161E78) are not translated.</para></summary>
 public sealed class VsStageSelectScene : ISceneTask
 {
     private readonly JusGame _game;
@@ -26,6 +30,11 @@ public sealed class VsStageSelectScene : ISceneTask
     private readonly SpriteActor _stageHeader;
     private readonly PaletteAnimation _cursorPulse;
     private int _slide=256,_titleFrame;
+    private readonly bool _group, _wifi;                        // +0xAC = 1 / 2 or 3
+    private readonly Ov05.Ov05MessageWindow? _window;           // +0x40
+    private readonly SelectStandbyBar? _bar;                    // +0x3C
+    private readonly CommWrapDisconnect? _disconnect;           // +0x44
+    private bool _locked;                                       // +0xA8 of the root widget +0x48
     public int ScrollRow=>_scroll;
     public bool PreviewOnBottom=>_scrollPreview;
     public bool SmallMap=>_staticPreview;
@@ -33,10 +42,14 @@ public sealed class VsStageSelectScene : ISceneTask
     public IReadOnlyList<int> Unlocked => _unlocked;
     public int SelectedStage => _unlocked.Length == 0 ? -1 : _unlocked[_cursor];
     public bool InputEnabled => _phase == 1;
+    public SelectStandbyBar? Bar => _bar;
+    public int? Message => _window is { Open: true } w ? w.MessageId : null;
 
-    public VsStageSelectScene(JusGame game)
+    public VsStageSelectScene(JusGame game, int mode = 0)
     {
         _game = game;
+        _group = mode is 1 or 2 or 3;
+        _wifi = mode is 2 or 3;
         var p = game.Platform;
         var tables = game.Tables ?? throw new InvalidDataException("StageSelect requires the exported stage tables.");
         var res = new ResourceManager(p.Assets);
@@ -45,13 +58,13 @@ public sealed class VsStageSelectScene : ISceneTask
         res.Mount("stageselect/st_top_obj.aar");
         res.Mount("Common/title_icon_2d.aar");
         res.Mount("Common/button.aar");
-        _info = VsSceneArt.Background(res, "info/bg", "JArena/arena_bg.ncl");
-        _list = VsSceneArt.Background(res, "stageselect/st_sel00");
-        _frame = VsSceneArt.Background(res, "stageselect/st_sel01");
+        _info = VsSceneArt.Background(res, "info/bg", _group ? "commu/com_bg.ncl" : "JArena/arena_bg.ncl");
+        _list = VsSceneArt.Background(res, "stageselect/st_sel00", _group ? "stageselect/st_t_sel01.ncl" : null);
+        _frame = VsSceneArt.Background(res, "stageselect/st_sel01", _group ? "stageselect/st_t_sel00.ncl" : null);
         _icons = VsSceneArt.Bank(res, 0xA01000);
         _title = VsSceneArt.Bank(res, 0x810000);
         _objects = VsSceneArt.Bank(res, 0x800000);
-        _stageHeader=new SpriteActor(_objects.Bank,_objects.Motions,0x800000){X=128,Y=0};
+        _stageHeader=new SpriteActor(_objects.Bank,_objects.Motions,_group?0x800001:0x800000){X=128,Y=0};
         _cursorPulse=new PaletteAnimation(_objects.Bank.Texture,0x11,3,5){P16=0x8df,P18=0,P1A=30,Flags1C=1};
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
@@ -64,6 +77,16 @@ public sealed class VsStageSelectScene : ISceneTask
         _cursor = saved >= 0 ? saved : Math.Max(0, _unlocked.Length - 1);
         _scroll=Math.Clamp(_cursor,0,Math.Max(0,_unlocked.Length-6));
         SetPreview();
+        if (_group)
+        {
+            _bar = new SelectStandbyBar(game, 0x56, _wifi ? 1 : 0) { Error = () => GroupOver(3), TimeUp = () => Leave(0) };   // 0x02161E4C, 0x02161E78
+            _window = new(game, CommWinMessages.Load(p.Assets), _font);
+            _disconnect = new CommWrapDisconnect(game, _window, () => GroupOver(2), () => _locked = true, () => _locked = false);
+            _bar.Disconnect = _disconnect;
+            // the list calls 0x02161D94 for its first row, then for the start row
+            if (_unlocked.Length > 0) SendStage(_unlocked[0]);
+            if (_cursor > 0) SendStage(SelectedStage);
+        }
         game.PlayMusic(0x2F, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);
     }
@@ -83,18 +106,40 @@ public sealed class VsStageSelectScene : ISceneTask
         while(_cursor+1>=_scroll+6&&_scroll+6<_unlocked.Length)_scroll++;
         while(_cursor-1<_scroll&&_scroll>0)_scroll--;
         SetPreview();
+        SendStage(SelectedStage);
         _game.Platform.Sound.PlayEffect(0x78, 3);
     }
 
+    /// <summary>0x02161E18.</summary>
+    private void SendStage(int stage)
+    {
+        var comm = _game.Comm.Wrappers;
+        if (comm.IsActive && _game.Globals.Battle.I32(8) == 0) comm.SendStage(stage);
+    }
+
+    /// <summary>0x02161EDC, 0x02161E4C.</summary>
+    private void GroupOver(int code)
+    {
+        _exit = code;
+        _bar!.StopCountdown();
+        _game.Comm.Wrappers.StopVoice();
+        _phase = 2;
+        _game.Fade.Start(FadeKind.ToBlack, 1);                  // 0x02161D48
+    }
+
+    /// <summary>0x02161CB0 (code 0), 0x021619B4 (code 1).</summary>
     private void Leave(int code)
     {
+        if (code == 0 && SelectedStage < 0 || code == 1 && _wifi) return;                 // no way back on Wi-Fi (0x0215FC68)
+        if (_disconnect is not null && !_disconnect.TryFinish()) return;
         if (code == 0)
         {
-            if (SelectedStage < 0) return;
             BitConverter.TryWriteBytes(_game.Globals.Battle.Raw.AsSpan(0xC), SelectedStage);
+            SendStage(SelectedStage);
         }
         _exit = code;
         _phase = 2;
+        _bar?.StopCountdown();                                  // 0x02161D48
         _game.Platform.Sound.PlayEffect(0x78, code == 1 ? 1 : 0);
         _game.Fade.Start(FadeKind.ToBlack, 1);
     }
@@ -104,6 +149,9 @@ public sealed class VsStageSelectScene : ISceneTask
         if (Finished) return;
         var input = _game.Platform.Input;
         _repeat.Update(input);
+        _window?.Update();
+        _disconnect?.Update();
+        _bar?.Update();
         _frames++;_slide=Math.Max(0,_slide-32);_titleFrame++;_stageHeader.Update();_cursorPulse.Update();
         if (_phase == 0)
         {
@@ -111,8 +159,17 @@ public sealed class VsStageSelectScene : ISceneTask
         }
         else if (_phase == 2)
         {
-            if (_game.Fade.Step()) { _game.Globals.Director.ExitCode = _exit; Finished = true; return; }
+            if (_game.Fade.Step())
+            {
+                _bar?.End();                                    // 0x021615B0
+                _disconnect?.End();
+                _game.Globals.Director.ExitCode = _exit;
+                if (_group) AlWidgetState.InputLockAll = false;
+                Finished = true;
+                return;
+            }
         }
+        else if (_locked) { }
         else if (_scrollPreview)
         {
             if ((input.Trigger & (PadButtons.Start | PadButtons.B)) != 0)
@@ -150,6 +207,7 @@ public sealed class VsStageSelectScene : ISceneTask
             else if(input.TouchEdge()&&input.TouchY>=172)
             {
                 if(input.TouchX>=232)Leave(1);
+                else if(_group){}                               // FUN_02023820(button, 0)
                 else if(input.TouchX>=182)ToggleSmallMap();
                 else if(input.TouchX>=132&&_unlocked.Length>0)Move((int)(_game.BattleRandom.Next()%(uint)_unlocked.Length)-_cursor);
                 else if(input.TouchX>=82&&_preview is not null){_scrollPreview=true;_preview.EnterScroll();}
@@ -190,9 +248,9 @@ public sealed class VsStageSelectScene : ISceneTask
         if (SelectedStage >= 0 && !_scrollPreview)
         {
             int x=Math.Max(0,256-_titleFrame*32);
-            VsSceneArt.Draw(_title, 0x810000, 128+x, 0, previewScreen);
+            VsSceneArt.Draw(_title, _group ? 0x810002 : 0x810001, 128+x, 0, previewScreen);   // 0x021C2B58 with 2 / 1
             VsSceneArt.Draw(_icons, Icon(SelectedStage), 14+x, 17, previewScreen);
-            VsSceneArt.Text(_font, Name(SelectedStage), previewScreen, 24+x, 10, 2);
+            VsSceneArt.Text(_font, Name(SelectedStage), previewScreen, 24+x, 10, _group ? 10 : 4);
         }
         _info.ScrollX=-(_frames>>2);_info.ScrollY=_frames>>2;_info.Draw(listScreen);
         if(_scrollPreview)
@@ -224,24 +282,34 @@ public sealed class VsStageSelectScene : ISceneTask
             int y=52+(_unlocked.Length==6?0:_scroll*96/(_unlocked.Length-6));
             VsSceneArt.Draw(_objects,0x800005,247+gx,y,listScreen);
         }
-        if(gx==0)
+        _bar?.Draw(listScreen);
+        if(gx==0&&!_wifi)VsSceneArt.Draw(_buttons,0x510000,256,192,listScreen);
+        if(gx==0&&!_group)
         {
-            VsSceneArt.Draw(_buttons,0x510000,256,192,listScreen);
             VsSceneArt.Draw(_buttons,_staticPreview?0x510004:0x510002,206,192,listScreen);
             VsSceneArt.Draw(_buttons,0x510006,106,192,listScreen);
             VsSceneArt.Draw(_buttons,0x51000A,156,192,listScreen);
         }
+        if (_window is { Open: true }) _window.Draw(listScreen);
     }
 }
 
-/// <summary>RuleSelect local VS CPU mode 2 (0x02161F3C).
-/// Layout and focus links are the original 0x0216CEE8 widget records; state updates
-/// follow the Thumb handlers 0x02163DD4..0x021641A6.</summary>
+/// <summary>RuleSelect.cpp (overlay 1, create 0x02161F3C): the rules of a local VS battle (modes 2 and 4) and, in mode 0,
+/// those of a wireless group, which only its host sees. Modes 1, 3 and 5 are the same after the choice of a deck.
+/// Layout and focus links are the original 0x0216CEE8 widget records and the sprites 0x02169EE8; state updates
+/// follow the Thumb handlers 0x02163DD4..0x021641A6, what is shown and can be chosen 0x02163168, 0x0216359C and 0x02163630.
+/// <para>Mode 0: every change goes to the group. The slots of the players show their names and have no level and no deck to
+/// choose. <see cref="SelectStandbyBar"/> (+0xD8) shows who is ready, <see cref="CommWrapDisconnect"/> (+0xDC) watches the
+/// group; OK waits for all players and then starts the battle on every machine (0x02163A24, 0x021641F4). Exit codes: 0
+/// battle, 1 back to the stage select, 2 deck of a CPU player, 3 the group ended (0x02164344), 4 the session is broken
+/// (0x02164320).</para>
+/// <para>Modes 6 and 7 are the same on Wi-Fi, 8 their return: a time limit (0x021642A8) that presses OK, no way back, no CPU
+/// players, and in mode 6 no teams (0x02163168).</para></summary>
 public sealed class VsRuleSelectScene : ISceneTask
 {
     private readonly JusGame _game;
     private readonly byte[] _raw;
-    private readonly AlftFont _font;
+    private readonly AlftFont _font, _nameFont;
     private readonly CommonInfo _help;
     private readonly ResourceManager _deckRes;
     private readonly TileBackground _info, _rules;
@@ -252,15 +320,25 @@ public sealed class VsRuleSelectScene : ISceneTask
     private readonly Jus.Game.Scenes.Ov05.Ov05MessageWindow _window;
     private readonly PaletteAnimation _focusPulse;
     private readonly SpriteActor _ruleHeader,_confirm;
+    private readonly (int X, int Y, int Motion)[] _sprites;    // 0x02169EE8
+    private readonly SpriteActor[] _sparks;                    // +0x48..+0x68, its last nine
+    private readonly SelectStandbyBar? _bar;                   // +0xD8
+    private readonly CommWrapDisconnect? _disconnect;          // +0xDC
+    private readonly bool _sends;                              // +0xE0: this machine leads the group
+    private bool _locked;                                      // +0xA8 of the widgets +0x7C and +0x80
+    private IEnumerator<int>? _steps;                          // the OK button's handler and the start task
     public int? Message=>_window.Open?_window.MessageId:null;
     public int Mode{get;}
     public bool Training=>Mode is 4 or 5;
+    /// <summary>0x02162D88: a group chooses.</summary>
+    public bool Group=>Mode is 0 or 1 or 6 or 7 or 8;
+    private bool WiFi=>Mode is 6 or 7 or 8;
     private static readonly int[] Times = [0x116F, 0x224F, 0x332F];
     private static readonly byte[] Levels = [3, 6, 1];
     // table 0x0216CEE8: x, y, links left/up/right/down, focus motion, message.
     private static readonly (int X,int Y,int L,int U,int R,int D,int Motion,int Msg)[] Widgets =
     [
-        (0,0,0,0,0,0,0,0), (255,15,1,13,1,4,0x36,23),
+        (256,192,0,0,0,0,0,0), (255,15,1,13,1,4,0x36,23),
         (66,32,4,16,3,5,0x37,10), (149,32,2,16,4,6,0x38,13),
         (226,32,3,13,2,7,0x39,16), (78,54,7,2,6,14,0x3A,14),
         (155,54,5,3,7,11,0x3A,15), (233,54,6,4,5,8,0x3A,19),
@@ -271,38 +349,57 @@ public sealed class VsRuleSelectScene : ISceneTask
         (104,160,10,15,13,2,0x3B,18)
     ];
     public bool Finished { get; private set; }
-    public bool InputEnabled => _phase == 1;
+    public bool InputEnabled => _phase == 1 && !_locked && _steps is null;
     public int Focus => _focus;
     public int CpuCount => _raw[0x33];
+    public SelectStandbyBar? Bar => _bar;
+
+    private int Total => _game.Globals.Battle.I32(0);
+    /// <summary>The players before the CPU players: 0x020AFE94 in a group, else 1.</summary>
+    private int Humans => _game.Comm.Wrappers.IsActive ? _game.Globals.Battle.I32(4) : 1;
 
     public VsRuleSelectScene(JusGame game,int mode=2)
     {
         _game = game; _raw = game.Globals.Battle.Raw;
-        // Scene07_Create 0206EB10: return from deck selection remaps 2->3 and 4->5.
+        // Scene07_Create 0206EB10: return from deck selection remaps 0->1, 2->3 and 4->5.
         bool returning=game.Globals.Director.Unk14!=0;
-        Mode=returning?mode switch{2=>3,4=>5,_=>mode}:mode;
+        Mode=returning?mode switch{0=>1,2=>3,4=>5,7=>8,_=>mode}:mode;                 // 0x02092434
         var p = game.Platform;
+        var tables = game.Tables ?? throw new InvalidDataException("RuleSelect requires the exported tables.");
         var res = new ResourceManager(p.Assets);
         res.Mount("ruleselect/ruleselect.aar");
         res.Mount("ruleselect/rule_button.aar");
         res.Mount("Common/button.aar");
-        _info = VsSceneArt.Background(res, "info/bg", "JArena/arena_bg.ncl");
-        _rules = VsSceneArt.Background(res, "ruleselect/rule_sel00");
+        _info = VsSceneArt.Background(res, "info/bg", Group ? "commu/com_bg.ncl" : "JArena/arena_bg.ncl");
+        _rules = VsSceneArt.Background(res, "ruleselect/rule_sel00", Group ? "ruleselect/rule_t_sel00.ncl" : null);
         _bank = VsSceneArt.Bank(res, 0x850000);
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
-        _help = new CommonInfo(game, 6);
+        _nameFont = AlftFont.Load(p.Assets, "font/DSFont.aft");
+        _help = Group ? new CommonInfo(game, 0x11, title: 0) : new CommonInfo(game, 6, title: 1);
         _window=new(game,CommWinMessages.Load(p.Assets),_font);
         _focusPulse=new(_bank.Bank.Texture,0x32,4,5){P16=0x8df,P18=0,P1A=30,Flags1C=1};
-        _ruleHeader=new(_bank.Bank,_bank.Motions,0x850000){X=128,Y=0};
+        var rows = tables.ReadRange(0x02169EE8, 20 * 0x14);
+        _sprites = Enumerable.Range(0, 20).Select(i => (Word(i, 0), Word(i, 1), Word(i, 2))).ToArray();
+        int Word(int row, int field) => BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(row * 0x14 + field * 4));
+        _ruleHeader=new(_bank.Bank,_bank.Motions,Group?0x850001:_sprites[0].Motion){X=_sprites[0].X,Y=_sprites[0].Y};
         _confirm=new(_bank.Bank,_bank.Motions,0x850002){X=255,Y=15};
+        _sparks = _sprites[11..].Select(s => new SpriteActor(_bank.Bank, _bank.Motions, s.Motion)).ToArray();
         _deckRes = new ResourceManager(p.Assets);
         _deckRes.Mount("deck/Deck.aar");
+        ReplaceBadDecks();
+        if (Group)
+        {
+            _bar = new SelectStandbyBar(game, 0x20, WiFi ? 1 : 0) { Error = () => GroupOver(4), TimeUp = TimeUp };   // 0x02164320, 0x021642A8
+            _disconnect = new CommWrapDisconnect(game, _window, () => GroupOver(3), () => _locked = true, () => _locked = false);
+            _bar.Disconnect = _disconnect;
+        }
         // Initial offline count and level defaults at the tail of RuleSelect_Add.
-        SetCount(Math.Clamp(CpuCount, 1, 3));
+        if (!game.Comm.Wrappers.IsActive) SetCount(Math.Clamp(CpuCount, 1, 3));
         for (int i = 0; i < 4; i++) if (_raw[0x34 + i] == 0) _raw[0x34 + i] = 3;
+        _sends = game.Comm.Wrappers.IsActive && game.Globals.Battle.I32(8) == 0;
         _help.Show(game.Globals.Battle.I32(0x10) + 10);
-        if (Mode is 3 or 5)
+        if (Mode is 1 or 3 or 5 or 8)
         {
             _focus = Math.Clamp(13 + game.Globals.Stage.Raw[1], 14, 16);
             game.Globals.Director.Unk14 = 0;
@@ -313,83 +410,237 @@ public sealed class VsRuleSelectScene : ISceneTask
         game.Fade.Start(FadeKind.FromBlack, 1);
     }
 
+    /// <summary>0x02162864: a slot without a player whose user deck cannot fight gets the first built-in deck.</summary>
+    private void ReplaceBadDecks()
+    {
+        var p = _game.Platform;
+        var deck = new Ov05.ComicDeck(KomaTable.Load(p.Assets), KomaShapes.Load(p.Assets));
+        for (int i = _game.Comm.Wrappers.IsActive ? _game.Globals.Battle.I32(4) : 0; i < 4; i++)
+        {
+            if (_raw[0x20 + i] != 0) continue;
+            deck.Load(_game.Globals.Save.Image.Data.AsSpan(0xB04 + _raw[0x24 + i] * 0x5C, 0x5C).ToArray());
+            if (deck.Validity() == 0) continue;
+            _raw[0x20 + i] = 1;
+            _raw[0x24 + i] = 0;
+        }
+    }
+
+    /// <summary>0x02163EE4.</summary>
     private void SetCount(int cpu)
     {
         _raw[0x33] = (byte)cpu;
-        BitConverter.TryWriteBytes(_raw.AsSpan(0), cpu + 1);
-        if (cpu == 1) _raw[0x2D] = 0;
-        if (cpu == 2)
-            for (int i = 0; i < 4; i++) if (_raw[0x2E+i] == 2) _raw[0x2E+i] = 1;
+        BitConverter.TryWriteBytes(_raw.AsSpan(0), Humans + cpu);
+        CheckTeams();
+    }
+
+    /// <summary>0x021640BC: no teams for two players, no third team for three.</summary>
+    private void CheckTeams()
+    {
+        var comm = _game.Comm.Wrappers;
+        if (Total <= 2)
+        {
+            _raw[0x2D] = 0;
+            if (_sends) comm.SendTeamFlag(0);
+            return;
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            if (Total <= 3 && _raw[0x2E + i] == 2) _raw[0x2E + i] = 1;
+            if (_sends) comm.SendTeam(i, _raw[0x2E + i]);
+        }
     }
 
     private bool Enabled(int id) => id switch
     {
+        0 or 4 => !WiFi,
         2 or 3 => !Training,
-        7 => CpuCount > 1,
-        >=8 and <=10 => _raw[0x2D] != 0 && id - 7 <= CpuCount,
-        >=11 and <=13 => id - 10 <= CpuCount,
-        >=14 and <=16 => id - 13 <= CpuCount,
+        7 => Total > 2 && Mode != 6,
+        >=8 and <=10 => Total > 2 && Mode != 6 && _raw[0x2D] != 0 && id - 7 < Total,
+        >=11 and <=13 => id - 10 >= Humans && id - 10 < Total,
+        >=14 and <=16 => id - 13 >= Humans && id - 13 < Total,
         _ => true
     };
+
+    /// <summary>The links of the records, and those 0x02162BE8, 0x021633AC, 0x021633EE, 0x0216352C and 0x02163624 change.</summary>
+    private int Link(int id, int dir)
+    {
+        var w = Widgets[id];
+        return dir switch
+        {
+            0 => w.L,
+            1 => Training && id is 5 or 6 ? 4 : w.U,
+            2 => w.R,
+            _ when id == 10 && WiFi => 3,
+            _ => id == 4 ? Total <= 2 || Mode == 6 ? 6 : 7 : id == 7 ? _raw[0x2D] != 0 ? 8 : 11 : w.D
+        };
+    }
 
     private void Move(int dir)
     {
         int id = _focus;
         for (int i = 0; i < Widgets.Length; i++)
         {
-            var w = Widgets[id];
-            id = dir switch { 0 => w.L, 1 => w.U, 2 => w.R, _ => w.D };
-            if (id > 0 && Enabled(id))
-            {
-                if (id != _focus) _game.Platform.Sound.PlayEffect(0x78, 3);
-                _focus = id;
-                _help.Show(id == 2 ? _game.Globals.Battle.I32(0x10) + 10 : wFor(id));
-                return;
-            }
+            id = Link(id, dir);
+            if (id > 0 && Enabled(id)) { FocusOn(id); return; }
         }
-        static int wFor(int i) => Widgets[i].Msg;
+    }
+
+    private void FocusOn(int id)
+    {
+        if (id != _focus) _game.Platform.Sound.PlayEffect(0x78, 3);
+        _focus = id;
+        _help.Show(id == 2 ? _game.Globals.Battle.I32(0x10) + 10 : Widgets[id].Msg);
     }
 
     private void Decide()
     {
         if (!Enabled(_focus)) return;
+        var comm = _game.Comm.Wrappers;
         switch (_focus)
         {
-            case 1: Leave(0); return;
-            case 2: BitConverter.TryWriteBytes(_raw.AsSpan(0x10), (_game.Globals.Battle.I32(0x10)+1)%3); break;
+            case 1: Ok(); return;
+            case 2:
+                BitConverter.TryWriteBytes(_raw.AsSpan(0x10), (_game.Globals.Battle.I32(0x10)+1)%3);
+                if (_sends) comm.SendRule(_game.Globals.Battle.I32(0x10));
+                break;
             case 3:
                 int t = Array.IndexOf(Times, _game.Globals.Battle.I32(0x1C));
-                BitConverter.TryWriteBytes(_raw.AsSpan(0x1C), Times[(t+1)%3]); break;
-            case 4: SetCount(CpuCount == 3 ? 1 : CpuCount + 1); break;
-            case 5: _raw[0x2B] ^= 1; break;
-            case 6: _raw[0x2C] ^= 1; break;
-            case 7: _raw[0x2D] ^= 1; break;
+                BitConverter.TryWriteBytes(_raw.AsSpan(0x1C), Times[(t+1)%3]);
+                if (_sends) comm.SendSetting1C(_game.Globals.Battle.I32(0x1C));
+                break;
+            case 4:
+                SetCount(4 - Humans < CpuCount + 1 ? Humans == 1 ? 1 : 0 : CpuCount + 1);
+                if (_sends) comm.SendCpuCount(CpuCount);
+                break;
+            case 5: _raw[0x2B] ^= 1; if (_sends) comm.SendSetting2B(_raw[0x2B]); break;
+            case 6: _raw[0x2C] ^= 1; if (_sends) comm.SendSetting2C(_raw[0x2C]); break;
+            case 7: _raw[0x2D] ^= 1; if (_sends) comm.SendTeamFlag(_raw[0x2D]); break;
             case >=8 and <=10:
                 int team = 0x2E + _focus - 7;
-                _raw[team] = (byte)((_raw[team]+1)%(CpuCount == 3 ? 3 : 2)); break;
+                _raw[team] = (byte)((_raw[team]+1)%(Total > 3 ? 3 : 2));
+                CheckTeams();
+                break;
             case >=11 and <=13:
-                int slot = 0x34 + _focus - 10;
-                _raw[slot] = Levels[(Array.IndexOf(Levels,_raw[slot])+1)%3]; break;
+                int slot = _focus - 10;
+                _raw[0x34 + slot] = Levels[(Array.IndexOf(Levels,_raw[0x34 + slot])+1)%3];
+                if (_sends) comm.SendCpuLevel(slot, _raw[0x34 + slot]);
+                break;
             case >=14 and <=16:
+                if (_disconnect is not null && !_disconnect.TryFinish()) return;
                 _game.Globals.Stage.Set8(1, _focus - 13); // 0x020AFEDD, 0x021641B8
+                _game.Platform.Sound.PlayEffect(0x78, 0);
                 Leave(2); return;
         }
+        int spark = _focus switch { 2 => 11, 3 => 12, 4 => 13, >=8 and <=10 => _focus + 6, >=11 and <=13 => _focus + 6, _ => -1 };   // record +0x2C
+        if (spark >= 0) _sparks[spark - 11].SetMotion(0x850006);
         _help.Show(_focus == 2 ? _game.Globals.Battle.I32(0x10) + 10 : Widgets[_focus].Msg);
         _game.Platform.Sound.PlayEffect(0x78, 0);
     }
 
+    /// <summary>0x021639F4.</summary>
+    private void Back()
+    {
+        if (!Enabled(0) || _disconnect is not null && !_disconnect.TryFinish()) return;
+        _game.Platform.Sound.PlayEffect(0x78, 1);
+        Leave(1);
+    }
+
+    private void Ok() => _steps ??= Confirm().GetEnumerator();
+
+    /// <summary>0x021642A8, the bar's callback +0x38.</summary>
+    private void TimeUp()
+    {
+        if (_disconnect!.Triggered) return;
+        _steps = Press().GetEnumerator();
+
+        IEnumerable<int> Press()
+        {
+            if (_window.Open)
+            {
+                _window.RequestClose();
+                while (_window.Open) yield return 0;
+            }
+            _locked = true;
+            foreach (int f in Confirm()) yield return f;
+        }
+    }
+
+    /// <summary>0x02163A24. <c>yield return</c> is a frame the handler waits.</summary>
+    private IEnumerable<int> Confirm()
+    {
+        var comm = _game.Comm.Wrappers;
+        if (_sends && _disconnect!.Triggered) yield break;
+        // Team mode needs opponents on different teams.
+        if (_raw[0x2D] != 0 && Total > 2 && !_raw.AsSpan(0x2E, Total).ContainsAnyExcept((byte)0))
+        {
+            _locked = true;
+            _window.Show(0x7C);
+            _game.Platform.Sound.PlayEffect(0x78, 2);
+            while (!_window.Closed) yield return 0;
+            _locked = false;
+            yield break;
+        }
+        _bar?.StopCountdown();                                         // 0x02163B60
+        _exit = 0;
+        _game.Globals.Save.Image.Data.AsSpan(0xAB8, 0x4C).CopyTo(_game.Globals.PlayerRecords.Of(_game.Globals.Battle.I32(8)));   // FUN_02070CF0
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+        // teams 0 and 2 only: 2 becomes 1. (The branch 0x02163C1C for everybody on team 0 cannot be reached.)
+        if (Total > 2 && _raw[0x2D] != 0 && !_raw.AsSpan(0x2E, Total).Contains((byte)1))
+        {
+            for (int i = 0; i < Total; i++)
+            {
+                if (_raw[0x2E + i] != 2) continue;
+                _raw[0x2E + i] = 1;
+                if (_sends) comm.SendTeam(i, 1);
+            }
+            for (int i = 0; i < 0x1E; i++) yield return 0;             // 0x02163DA4
+        }
+        if (!_sends) { Leave(0); yield break; }
+        comm.SendReady(comm.LocalSlot);
+        if (!AllReady) _window.Show(0x4B);
+        _locked = true;
+        // the task 0x021641F4
+        do yield return 0; while (!AllReady);
+        comm.SendWiFiMessage105();
+        comm.StopVoice();
+        comm.BeginExchange(_game.Globals.Save.Image.Data.AsSpan(0xAB8, 0x4C));                             // FUN_020883F4
+        while (!comm.ExchangeDone) yield return 0;
+        comm.BeginDeckExchange(_game.Globals.Save.Image.Data.AsSpan(0xB04 + _raw[0x24] * 0x5C, 0x5C));      // 0x0208846C
+        while (!comm.ExchangeDone) yield return 0;
+        comm.SendCpuPlayers();
+        comm.SendSeed((uint)(_game.Platform.Clock.Ticks * 33513982L / 64 / TimeSpan.TicksPerSecond));       // OS_GetTick
+        yield return 0;
+        comm.StartSync();
+        yield return 0;
+        comm.SendProceed();
+        comm.BeginBarrier();
+        while (!comm.StepBarrier()) yield return 0;
+        _game.Comm.ClearReady();
+        _game.Comm.ClearProceed();
+        Leave(_exit);
+    }
+
+    private bool AllReady
+    {
+        get
+        {
+            for (int i = 1; i < _game.Globals.Battle.I32(4); i++) if (!_game.Comm.IsReady(i)) return false;
+            return true;
+        }
+    }
+
+    /// <summary>0x02164344 (code 3), 0x02164320 (code 4).</summary>
+    private void GroupOver(int code)
+    {
+        _game.Comm.Wrappers.StopVoice();
+        Leave(code);
+    }
+
+    /// <summary>0x02163968.</summary>
     private void Leave(int code)
     {
-        // Team mode needs opponents on different teams.
-        if (code == 0 && _raw[0x2D] != 0 && _raw.AsSpan(0x2E, CpuCount+1).ToArray().Distinct().Count() < 2)
-        { _game.Platform.Sound.PlayEffect(0x78, 2);_window.Show(0x7C);_phase=3;return; }
-        if(code==0&&_raw[0x2D]!=0)
-        {
-            var teams=_raw.AsSpan(0x2E,CpuCount+1);
-            if(!teams.Contains((byte)1))for(int i=0;i<teams.Length;i++)if(teams[i]==2)teams[i]=1;
-        }
         _exit = code; _phase = 2;
-        _game.Platform.Sound.PlayEffect(0x78, code == 1 ? 1 : 0);
+        _steps = null;
         _game.Fade.Start(FadeKind.ToBlack, 1);
     }
 
@@ -398,79 +649,150 @@ public sealed class VsRuleSelectScene : ISceneTask
         if (Finished) return;
         var input = _game.Platform.Input;
         _repeat.Update(input); _frames++;_ruleHeader.Update();_confirm.Update();_focusPulse.Update();
+        foreach (var s in _sparks) s.Update();
+        _window.Update();
+        _disconnect?.Update();
+        _bar?.Update();
         if (_phase == 0)
         {
             if (_game.Fade.Step()) _phase = 1;
         }
         else if (_phase == 2)
         {
-            if (_game.Fade.Step()) { _game.Globals.Director.ExitCode = _exit; Finished = true; return; }
+            if (_game.Fade.Step())
+            {
+                _bar?.End();                                           // 0x02163820
+                _disconnect?.End();
+                _game.Globals.Director.ExitCode = _exit;
+                if (Group) AlWidgetState.InputLockAll = false;
+                Finished = true;
+                return;
+            }
         }
-        else if(_phase==3)
+        else if (_steps is { } steps)
         {
-            _window.Update();if(_window.Closed)_phase=1;
+            if (!steps.MoveNext() && _steps == steps) _steps = null;
         }
-        else
-        {
-            var keys = (PadButtons)((uint)input.Trigger | _repeat.Repeat);
-            if ((keys & PadButtons.Left) != 0) Move(0);
-            else if ((keys & PadButtons.Up) != 0) Move(1);
-            else if ((keys & PadButtons.Right) != 0) Move(2);
-            else if ((keys & PadButtons.Down) != 0) Move(3);
-            if ((input.Trigger & PadButtons.B) != 0) Leave(1);
-            else if ((input.Trigger & PadButtons.Start) != 0) Leave(0);
-            else if ((input.Trigger & PadButtons.A) != 0) Decide();
-        }
+        else if (!_locked) HandleInput(input);
         _help.Update();
         Draw();
     }
 
-    private byte[] DeckName(int player)
+    private void HandleInput(InputState input)
     {
-        int source = _raw[0x20 + player], index = _raw[0x24 + player];
+        var keys = (PadButtons)((uint)input.Trigger | _repeat.Repeat);
+        if ((keys & PadButtons.Left) != 0) Move(0);
+        else if ((keys & PadButtons.Up) != 0) Move(1);
+        else if ((keys & PadButtons.Right) != 0) Move(2);
+        else if ((keys & PadButtons.Down) != 0) Move(3);
+        if ((input.Trigger & PadButtons.B) != 0) Back();
+        else if ((input.Trigger & PadButtons.Start) != 0) Ok();
+        else if ((input.Trigger & PadButtons.A) != 0) Decide();
+        else if (input.TouchEdge())
+        {
+            for (int i = 0; i < Widgets.Length; i++)
+            {
+                if (!Enabled(i) || !Hit(i, input.TouchX, input.TouchY)) continue;
+                switch (NativeTouch.Dispatch(input, true, i == _focus, i < 2))
+                {
+                    case TouchDispatch.Focus: FocusOn(i); break;
+                    case TouchDispatch.Activate when i == 0: Back(); break;
+                    case TouchDispatch.Activate when i == 1: Ok(); break;
+                    case TouchDispatch.Activate: Decide(); break;
+                }
+                return;
+            }
+        }
+    }
+
+    /// <summary>The touch boxes the static initializer 0x0216A7A4 writes into the records.</summary>
+    private static bool Hit(int id, int x, int y)
+    {
+        var (l, t, r, b) = id switch
+        {
+            0 => (-48, -16, 0, 0), 1 => (-128, -12, 0, 12), 2 => (-24, -8, 24, 8), <= 13 => (-16, -8, 16, 8), _ => (-72, -8, 72, 8)
+        };
+        x -= Widgets[id].X; y -= Widgets[id].Y;
+        return x >= l && x < r && y >= t && y < b;
+    }
+
+    /// <summary>0x02162806: the text of a slot, UTF-16 for a player's name and for the owner of a received deck.</summary>
+    private TextCanvas SlotText(int slot)
+    {
+        int source = _raw[0x20 + slot], index = _raw[0x24 + slot];
         var save = _game.Globals.Save.Image.Data;
+        if (slot < (_game.Comm.Wrappers.IsActive ? _game.Globals.Battle.I32(4) : 0))
+        {
+            var name = new TextCanvas(_nameFont, 224, 16);
+            name.PrintWide(_game.Globals.PlayerRecords.Of(slot)[..0x14]);
+            return name;
+        }
+        if (source == 2)
+        {
+            var owner = new TextCanvas(_nameFont, 224, 16);
+            owner.PrintWide(save.AsSpan(0x1CFC + index * 0x4C, 0x14));                                     // FUN_02072050
+            owner.PrintWide(System.Text.Encoding.Unicode.GetBytes("\u30C7\u30C3\u30AD"));                   // 0x02162942
+            return owner;
+        }
         byte[] record = source switch
         {
             0 => save.AsSpan(0xB04 + index * 0x5C, 0x5C).ToArray(),
-            2 => save.AsSpan(0x2BD4 + index * 0x5C, 0x5C).ToArray(),
             1 or 7 or 8 => _deckRes.Read($"deck/{_game.Tables!.DeckFolders[source]}/{index:D3}.bin"),
             _ => []
         };
-        return record.Length >= 0x5A ? VsSceneArt.CString(record.AsSpan(0x40, 0x1A).ToArray(), 0) : [];
+        var text = new TextCanvas(_font, 224, 16);
+        if (record.Length >= 0x5A) text.Print(VsSceneArt.CString(record.AsSpan(0x40, 0x1A).ToArray(), 0));
+        return text;
     }
 
     private void Draw()
     {
         var p = _game.Platform;
+        var screen = p.BottomScreen;
         _help.Draw(p.TopScreen);
         _info.ScrollX = -(_frames >> 2); _info.ScrollY = _frames >> 2;
-        _info.Draw(p.BottomScreen);
-        _rules.DrawOver(p.BottomScreen);
-        void S(int id,int x,int y) => VsSceneArt.Draw(_bank, 0x850000+id, x, y, p.BottomScreen);
-        _ruleHeader.Draw(p.BottomScreen);
-        _confirm.Draw(p.BottomScreen);
-        S(8,32,31); S(0xA,117,32); S(0xB,192,32);
-        S(Training?9:0x13 + 2*Math.Clamp(_game.Globals.Battle.I32(0x10),0,2),66,32);
-        S(Training?0xE:0x19 + 2*Math.Max(0,Array.IndexOf(Times,_game.Globals.Battle.I32(0x1C))),149,32);
-        S(0x1F + 2*CpuCount,226,32);
-        S(_raw[0x2B] != 0 ? 0x2D : 0x2F,78,54);
-        S(_raw[0x2C] != 0 ? 0x2D : 0x2F,155,54);
-        S(CpuCount == 1 ? 0x26 : _raw[0x2D] != 0 ? 0x2D : 0x2F,233,54);
-        S(0xF,32,121); S(0xC,32,145); S(0xD,32,169);
-        VsSceneArt.Text(_font, DeckName(0), p.BottomScreen, 32,81,0);
-        for (int i = 0; i < CpuCount; i++)
+        _info.Draw(screen);
+        int gx = Math.Min(0, -256 + 32 * _frames);                     // the widget +0x7C comes in, 8 frames
+        _rules.DrawAt(screen, gx, 0);
+        void S(int motion,int x,int y) => VsSceneArt.Draw(_bank, motion, x + gx, y, screen);
+        void Sprite(int i, int motion = 0) => S(motion != 0 ? motion : _sprites[i].Motion, _sprites[i].X, _sprites[i].Y);
+        void W(int id, int motion, int disabled) => S(Enabled(id) ? motion : disabled, Widgets[id].X, Widgets[id].Y);
+        int total = Total, humans = Humans;
+        bool teams = total > 2 && _raw[0x2D] != 0;
+        _ruleHeader.X = _sprites[0].X + gx;
+        _ruleHeader.Draw(screen);
+        if (total <= 2 || Mode == 6) Sprite(1);
+        if (Training) { Sprite(2); Sprite(3); }
+        if (WiFi) Sprite(4);                                           // 0x02162C08
+        if (teams && Mode != 6) Sprite(5);
+        for (int i = humans; i < 4; i++) Sprite(5 + i, i < total ? 0x85000E + i : 0x85000A + i);            // 0x02163630
+        for (int i = Math.Max(total, 2); i < 4; i++) Sprite(7 + i);
+        for (int i = 0; i < total && i < 4; i++) SlotText(i).Draw(screen, 0x20 + gx, 0x51 + i * 0x18);
+        W(2, 0x850013 + 2*Math.Clamp(_game.Globals.Battle.I32(0x10),0,2), 0x850009);
+        W(3, 0x850019 + 2*Math.Max(0,Array.IndexOf(Times,_game.Globals.Battle.I32(0x1C))), 0x85000E);
+        W(4, 0x85001F + 2*CpuCount, 0x85003F);
+        W(5, _raw[0x2B] != 0 ? 0x85002D : 0x85002E, 0x85003E);
+        W(6, _raw[0x2C] != 0 ? 0x85002D : 0x85002E, 0x85003E);
+        W(7, _raw[0x2D] != 0 ? 0x85002D : 0x85002E, 0x85002F);
+        for (int i = 1; i < 4; i++)
         {
-            int y = 112 + i*24;
-            int level = Math.Max(0,Array.IndexOf(Levels,_raw[0x35+i]));
-            S(0x27+2*level,207,y);
-            if (_raw[0x2D] != 0) S(0x30+2*_raw[0x2F+i],236,y);
-            // Deck name from the selected save or built-in record (0x02161F3C).
-            VsSceneArt.Text(_font, DeckName(i+1), p.BottomScreen, 43,y-6,0);
+            W(7 + i, 0x850030 + 2*_raw[0x2E + i], 0x85003E);
+            W(10 + i, 0x850027 + 2*Math.Max(0,Array.IndexOf(Levels,_raw[0x34 + i])), 0x85003E);
         }
+        for (int i = 0; i < _sparks.Length; i++)
+        {
+            if (i < 3 && Training && i != 2 || i == 2 && WiFi) continue;   // 0x02162BC0
+            var (x, y, _) = _sprites[11 + i];
+            if (i >= 3) (x, y) = (x + Widgets[5 + i].X, y + Widgets[5 + i].Y);                             // children of the widgets 8 to 13
+            (_sparks[i].X, _sparks[i].Y) = (x + gx, y);
+            _sparks[i].Draw(screen);
+        }
+        if (gx == 0) _confirm.Draw(screen);
         var w = Widgets[_focus];
-        S(w.Motion,w.X,w.Y);
-        VsSceneArt.Draw(_buttons,0x510000,256,192,p.BottomScreen);
-        if(_phase==3)_window.Draw(p.BottomScreen);
+        S(0x850000 + w.Motion,w.X,w.Y);
+        _bar?.Draw(screen);
+        if (gx == 0 && !WiFi) VsSceneArt.Draw(_buttons,0x510000,256,192,screen);
+        if (_window.Open) _window.Draw(screen);
     }
 }
 

@@ -393,7 +393,7 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
     pad, FUN_020875B0/D8 wireless, or ov11 0x02173004/14 CPU), `Battle_CharaCreate` 0x02156A38
     (+0xDC+4i), marker link, camera target FUN_02151FF4(i, &phys.pos), ov11 AI object 0x02173024
     (+0x12C+4i; level 0x020AFEC4+i, 0x020AFEC8+i, 0x020AFECC+4i).
-13. `Battle_PauseWiFiCreate` (+0xD8), `Battle_PauseCreate(pause kind)` (+0xD4), `Battle_DemoKoCreate`
+13. `Battle_PauseWiFiCreate` (+0xD8; the port's rollback session replaces it, `Net/NetBattle.cs`), `Battle_PauseCreate(pause kind)` (+0xD4), `Battle_DemoKoCreate`
     (+0xD0), `Battle_WindowCreate(window kind, local, count, deck)` (+0xEC), `Battle_ObjCtrlManCreate`
     (+0x10C), `Battle_ObjShotManCreate` (+0x110), rule setup FUN_0214F804(work, rule, count), camera on the
     local player FUN_02152078, `Battle_TutorialCreate` for rule 0xC, fade in FUN_02073EBC(2, 1).
@@ -431,7 +431,7 @@ FUN_0214F950 (result): `0x02170EB4[rule * 0xC]()` and, per player, FUN_020789C0(
 | Physics / collision | main: Battle_MoveManCreate 0x02082A38, Battle_ColManCreate 0x0207AD3C, Battle_ColObjCreate 0x0207AEDC, Battle_ColJointManCreate 0x0207BD40, Battle_ColPrmManCreate 0x0207C4C0, Battle_ObjManCreate 0x02083204 |
 | Hit / damage / shots | Battle_ObjShotManCreate 0x0216A7BC, Battle_ObjCtrlManCreate 0x02168B88, Battle_CharaPropInit main 0x0207AA7C |
 | Map | BattleMapInit 0x02161CB4, BattleMapBG_Create main 0x02083FCC, BattleMapMoveFloorCreate main 0x02085704, BattleMapLoadItem 0x021644C4, BattleMapGripLoad 0x02166B48, BattleMapInitWall 0x021671E8, BattleMapGimmick_Create 0x02163188 |
-| HUD | Battle_WindowCreate 0x02153F68, Battle_MarkerCreate 0x02167F20, Battle_ComicDeckCreate 0x02152110, Battle_CharaInfoCreate 0x0215FFE0, Battle_DemoKoCreate 0x021537E0, Battle_PauseCreate 0x0214E388 (menu FUN_0214EC78), Battle_PauseWiFiCreate 0x0214F524, Battle_TutorialCreate 0x02150FA0 |
+| HUD | Battle_WindowCreate 0x02153F68, Battle_MarkerCreate 0x02167F20, Battle_ComicDeckCreate 0x02152110, Battle_CharaInfoCreate 0x0215FFE0, Battle_DemoKoCreate 0x021537E0, Battle_PauseCreate 0x0214E388 (menu FUN_0214EC78), Battle_PauseWiFiCreate 0x0214F524 (replaced by the rollback session), Battle_TutorialCreate 0x02150FA0 |
 
 ## Battle logic (in progress, 2026-11-10)
 

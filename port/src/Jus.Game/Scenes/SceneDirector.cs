@@ -17,12 +17,13 @@ public sealed class SceneDirector
     private readonly Func<SceneDirector, SceneId, ISceneTask> _createScene;
     private readonly Func<SceneDirector, int, ISceneTask> _createAutoSave;
 
-    public SceneDirector(GameGlobals globals, ISceneExternals externals,
+    public SceneDirector(GameGlobals globals, ISceneExternals externals, Net.Comm.CommSession comm,
         Func<SceneDirector, SceneId, ISceneTask> createScene,
         Func<SceneDirector, int, ISceneTask> createAutoSave)
     {
         G = globals;
         X = externals;
+        Comm = comm;
         _createScene = createScene;
         _createAutoSave = createAutoSave;
         Exits = new SceneExits(this);
@@ -30,6 +31,11 @@ public sealed class SceneDirector
 
     public GameGlobals G { get; }
     public ISceneExternals X { get; }
+    /// <summary>The communication session (closed unless the communication menus opened one).</summary>
+    public Net.Comm.CommSession Comm { get; }
+    /// <summary>0x02092440 from the JUS tables, for FUN_0207003C.</summary>
+    public int[]? CommuBattleArgs { get; init; }
+    public Action<string> Log { get; init; } = _ => { };
     public DirectorWork D => G.Director;
     public SceneExits Exits { get; }
     /// <summary>+0x04 (0x020AFCB4): the running scene task.</summary>
@@ -44,11 +50,13 @@ public sealed class SceneDirector
 
     /// <summary>FUN_0206e134 (scene part). The original also clears the director block and all
     /// scene params first (FUN_0206df9c memsets 0x1C + 0x174 bytes) — a fresh <see cref="GameGlobals"/>.</summary>
-    public void Init()
+    /// <param name="communication">0x0206DD30: the reset parameter is not 0.</param>
+    public void Init(bool communication)
     {
+        D.AutoSavePending = false;
         D.MenuCursor = 0;
         Current = null;
-        if (!X.BootedForCommunication)
+        if (!communication)
         {
             D.SceneId = 0;
         }
@@ -57,14 +65,6 @@ public sealed class SceneDirector
             D.MenuCursor = 2;
             RequestScene(true, 0x23, -1, -1, 0xD);
         }
-    }
-
-    /// <summary>Drop the running scene and start again at scene 0 (soft reset in the port).</summary>
-    public void Restart()
-    {
-        Current = null;
-        D.AutoSavePending = false;
-        D.SceneId = 0;
     }
 
     /// <summary>0x0206E1DC jus_Scene_Update, run once per frame.</summary>
@@ -78,7 +78,7 @@ public sealed class SceneDirector
             if (!D.AutoSavePending)
             {
                 SceneExiting?.Invoke();
-                if (X.IsWirelessActive() && X.HasWirelessError())
+                if (Comm.Wrappers.IsActive && Comm.Wrappers.HasError)   // FUN_02086BD4, FUN_02086C4C
                 {
                     D.SceneId = 0x2A;
                     return;
@@ -93,7 +93,7 @@ public sealed class SceneDirector
         }
         if (Current is null)
         {
-            X.BeforeSceneCreate();                                 // only when slot 2 = ov10, which is always
+            if (Net.Comm.WiFiGame.TakeAccountChanged(G)) G.Save.AutoSaveRequested = true;   // 0x0219AD18, FUN_02070FE8 (slot 2 = ov10, always)
             if (G.Save.AutoSaveRequested && D.AutoSavePending)
             {
                 CurrentOverlay = 1;                                // jus_Overlay_SelectScene(1): AutoSaveLoad is in ov01

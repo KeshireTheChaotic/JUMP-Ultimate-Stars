@@ -93,7 +93,7 @@ public sealed class Ov05MessageWindow
     /// <summary>FUN_021bac28 (+0xA8 = 0).</summary>
     public void Show(int id)
     {
-        _alreadyOwned=false;_closeRequested=false;_number=0;
+        _alreadyOwned=false;_closeRequested=false;_number=0;WaitIndicator=false;   // +0xA9 = 0
         _id = id;
         _rewardLines = null;
         _param = null;
@@ -106,7 +106,7 @@ public sealed class Ov05MessageWindow
     /// TopMenu's galaxy announcement 0x0215505C.)</summary>
     public void Show(int id, byte[] param)
     {
-        _alreadyOwned=false;_closeRequested=false;_number=0;
+        _alreadyOwned=false;_closeRequested=false;_number=0;WaitIndicator=false;   // +0xA9 = 0
         _id = id;
         _rewardLines = null;
         _param = param.ToArray();

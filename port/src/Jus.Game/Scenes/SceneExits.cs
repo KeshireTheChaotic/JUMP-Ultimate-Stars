@@ -1,3 +1,5 @@
+using Jus.Game.Net.Comm;
+
 namespace Jus.Game.Scenes;
 
 /// <summary>Translations of the 46 scene exit functions (scene table column 2). Each is called
@@ -10,6 +12,7 @@ public sealed class SceneExits(SceneDirector d)
     private StageWork Stage => d.G.Stage;
     private BattleSetupWork Battle => d.G.Battle;
     private ISceneExternals X => d.X;
+    private CommWrappers Comm => d.Comm.Wrappers;
     private ref SceneParams P(int id) => ref D.Params[id];
 
     /// <summary>Scene 16's lookup table at 0x02092430.</summary>
@@ -109,7 +112,7 @@ public sealed class SceneExits(SceneDirector d)
         switch (code)
         {
             case 1:
-                if (D.Unk18 == 0 && !X.IsWirelessActive()) d.GoBackWithAutoSave(4, 0);
+                if (D.Unk18 == 0 && !Comm.IsActive) d.GoBackWithAutoSave(4, 0);
                 else D.SceneId = P(4).Back;
                 break;
             case 2:
@@ -130,7 +133,7 @@ public sealed class SceneExits(SceneDirector d)
                 D.SceneId = P(4).Back;
                 break;
             default:                                               // 0 and anything else
-                if (D.Unk18 == 0 && !X.IsWirelessActive()) d.GoNextWithAutoSave(4, 0);
+                if (D.Unk18 == 0 && !Comm.IsActive) d.GoNextWithAutoSave(4, 0);
                 else D.SceneId = P(4).Next;
                 break;
         }
@@ -234,17 +237,17 @@ public sealed class SceneExits(SceneDirector d)
                 if (code == 0) Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
                 break;
             case 6:
-                if (CommState.Fun02087724(Battle) != 2 && code == 0)
+                if (Comm.Role != CommRole.Watcher && code == 0)
                 {
                     Scenes.Ov06.BattleMission.CountBattle(d.G.Save);              // FUN_020727C8
-                    if (X.IsWirelessActive())
+                    if (Comm.IsActive)
                     {
                         int i = Battle.I32(8);
                         X.BattleBookkeeping(0x020726D8);
                         // 0x020AFEE6 = Stage+0xA, 0x020AFEEA = Stage+0xE, indexed by player
                         if (Battle.Raw[0x2D] == 0) { if (Stage.Raw[0xA + i] == 0) X.BattleBookkeeping(0x02072750); }
                         else if (Stage.Raw[0xE + i] == 0) X.BattleBookkeeping(0x02072750);
-                        X.Fun0208779c();
+                        Comm.CountFriendBattles();                             // FUN_0208779C
                     }
                 }
                 break;
@@ -252,7 +255,7 @@ public sealed class SceneExits(SceneDirector d)
         switch (D.BattleKind)
         {
             case 0: case 2: case 3: case 4: break;
-            case 6: if (CommState.Fun02087724(Battle) == 2) return; break;
+            case 6: if (Comm.Role == CommRole.Watcher) return; break;
             default: return;                                       // 1, 5 and others
         }
         X.BattleBookkeeping(0x02071324, Battle.I32(0xC));
@@ -543,11 +546,44 @@ public sealed class SceneExits(SceneDirector d)
             case 11: d.RequestScene(true, 8, 0x23, 0x23, 3); break;
             case 13: d.RequestScene(true, 0x29, 0x23, 0x23, 0xB); break;
             case 2: case 3: case 9: case 14: case 15:
-                int state = X.Fun02087770();
-                if (state is >= 0 and <= 2) X.LeaveCommunication(state);
+                StartCommunicationBattle(Comm.WiFiMode);           // FUN_02087770
                 break;
         }
         P(35).Arg = code;
+    }
+
+    /// <summary>FUN_0207003C(kind): the scenes of a communication battle: deck select 4 (for a watcher 0x24), for the host
+    /// also stage 6 and rule 7, then VS call 0xF, battle 0xC (kind 6) and result 0xD. The arguments of 4, 6, 7 and 0xD come
+    /// from the table 0x02092440[kind].</summary>
+    private void StartCommunicationBattle(int kind)
+    {
+        if (d.CommuBattleArgs is not { } args)
+        {
+            d.Log("FUN_0207003C: the JUS tables have no communication battle arguments (re-run jus extract)");
+            return;
+        }
+        int Arg(int i) => args[kind * 4 + i];
+        D.Unk15 = 0;
+        d.RequestScene(false, 0x25, 0x23, 4, 0);
+        int first = 4;
+        switch (Comm.Role)
+        {
+            case CommRole.None:
+                d.RequestScene(true, 4, 6, 0x25, Arg(0));
+                d.RequestScene(false, 6, 7, 4, Arg(1));
+                d.RequestScene(false, 7, 0xF, 6, Arg(2));
+                break;
+            case CommRole.Player:
+                d.RequestScene(true, 4, 0xF, 0x25, Arg(0));
+                break;
+            case CommRole.Watcher:
+                d.RequestScene(true, 0x24, 0xF, 0x23, 0);
+                first = 0x24;
+                break;
+        }
+        d.RequestScene(false, 0xF, 0xC, -1, 2);
+        d.RequestScene(false, 0xC, 0xD, -1, 6);
+        d.RequestScene(false, 0xD, first, -1, Arg(3));
     }
 
     // Scene 36.
@@ -568,8 +604,8 @@ public sealed class SceneExits(SceneDirector d)
             case 1: D.CommuCode = 0xC; break;
             case 2: D.CommuCode = 0xE; break;
             case 3: D.CommuCode = 0xF; break;
-            case 4: X.LeaveCommunication(1); return;
-            case 5: X.LeaveCommunication(2); return;
+            case 4: StartCommunicationBattle(1); return;
+            case 5: StartCommunicationBattle(2); return;
             default: D.CommuCode = 0; break;
         }
         d.AutoSaveThen(0x23, 0);

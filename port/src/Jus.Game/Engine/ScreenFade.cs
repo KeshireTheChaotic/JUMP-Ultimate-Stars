@@ -25,6 +25,9 @@ public sealed class ScreenFade(IPlatform platform)
     private ushort _counter;
     private bool _done = true;
 
+    /// <summary>FUN_02073FE4: no fade is running (+8).</summary>
+    public bool Done => _done;
+
     /// <summary>FUN_02073ebc(kind, speed): 0x3F is passed as the unused fourth field.</summary>
     public void Start(FadeKind kind, int speed)
     {

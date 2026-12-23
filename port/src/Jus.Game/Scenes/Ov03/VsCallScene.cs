@@ -131,8 +131,8 @@ public sealed class VsCallScene : ISceneTask
                 if(_speed>160){_phase=4;}
                 break;
             case 4:
-                // FUN_0215D1FC post-increments +0xB8; A or previous count >=0x85.
-                if(_hold++>=0x85||(_game.Platform.Input.Trigger&PadButtons.A)!=0)
+                // FUN_0215D1FC post-increments +0xB8; A or previous count >=0x85. No key in a communication session.
+                if(_hold++>=0x85||!_game.Comm.Wrappers.IsActive&&(_game.Platform.Input.Trigger&PadButtons.A)!=0)
                 {_game.Fade.Start(FadeKind.ToBlack,1);_phase=5;}
                 break;
             case 5:
@@ -188,12 +188,17 @@ public sealed class VsCallScene : ISceneTask
                 }
                 if(_shown[i])
                 {
-                    Text(_nameFont,_names[i],screen,j*136,s==0?10:152);
+                    Name(_names[i],screen,j*136,s==0?10:152);
                     Text(_titleFont,_titles[i],screen,j*136,s==0?26:168);
                 }
             }
             actors[0].Draw(screen);actors[1].Draw(screen);actors[8].Draw(screen);
         }
+    }
+    // vfunc 0x6C: UTF-16, not aligned
+    private void Name(byte[] text,IScreen screen,int x,int y)
+    {
+        var canvas=new TextCanvas(_nameFont,120,16);canvas.PrintWide(text);canvas.Draw(screen,x,y);
     }
     private static void Text(AlftFont f,byte[] text,IScreen screen,int x,int y)
     {

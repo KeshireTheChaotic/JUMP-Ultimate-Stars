@@ -110,5 +110,6 @@ internal sealed class FakePlatformWithSave(ISaveStorage save) : IPlatform
     public ISaveStorage Save => save;
     public IAssetSource Assets => RomAssetsForTests.Instance;
     public ISound Sound { get; } = new RecordingSound();
-    public void Log(string message) { }
+    public List<string> Logs { get; } = [];
+    public void Log(string message) => Logs.Add(message);
 }

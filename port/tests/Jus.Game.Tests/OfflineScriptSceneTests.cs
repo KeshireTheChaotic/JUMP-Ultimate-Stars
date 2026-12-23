@@ -35,23 +35,35 @@ public sealed class OfflineScriptSceneTests
     [Fact]
     public void TutorialPlaysAuthoredScriptAndFinishes()
     {
-        var(p,g)=Setup();var s=new DeckMakeTutorialScene(g);
+        // DeckMakeTutorial_Add 0x02161184: empty temporary deck, ComicDeck mode 2 with eight koma (FUN_0214E598),
+        // script deckmake/tutorial.bin; FUN_021619B0 at the end.
+        var(p,g)=Setup();
+        var temp=DeckSaveData.TempDeck(g.Globals);temp.AsSpan().Fill(0x11);
         byte[] decks=g.Globals.Save.Image.Data.AsSpan(DeckSaveData.DecksOffset,DeckSaveData.DirtySize).ToArray();
-        bool sealsVerified=false;
+        g.Globals.Session.ResetSlots();                          // scene 17's exit 0x0206F148 (code 1) before scene 10
+        var s=new DeckMakeTutorialScene(g);
+        var expected=new[]{0x334,0x337,0x1F1,0x1F4,0x1C2,0x1C3,0x5F,0x2E2};
+        Assert.Empty(s.Deck.Placed);
+        Assert.Equal(expected.Order(),s.List!.Entries.Select(k=>k.Id).Order());
+        Assert.All(expected,id=>Assert.True(s.KomaBits.IsNew(id)));
+        bool arrowSeen=false,edited=false;
         var prev=default(InputState);
         for(int i=0;i<40000&&!s.Finished;i++)
         {
             prev=InputState.Next(prev,s.WaitingForAdvance&&i%4==0?PadButtons.A:0,false,0,0);
             p.Input=prev;s.Step(i%30==0);
-            if(s.Script.Pc==0x1024){sealsVerified=true;Assert.Equal(0x10,s.Deck.Placed.Single(n=>n.Koma.Id==0x337).Flags);Assert.Equal(0x20,s.Deck.Placed.Single(n=>n.Koma.Id==0x1f4).Flags);Assert.Equal(0x40,s.Deck.Placed.Single(n=>n.Koma.Id==0x1c3).Flags);Assert.Equal(2,s.Deck.Placed.Single(n=>n.Koma.Id==0x5f).Flags);Assert.Equal(5,s.Deck.Weight);}
+            if(s.ArrowVisible){arrowSeen=true;Assert.Equal(248,s.ArrowPosition.X);}
+            edited|=s.Editor!=null;
         }
+        Console.WriteLine($"Tutorial deck={string.Join(",",s.Deck.Placed.Select(n=>$"{n.Koma.Id:X}@{n.X},{n.Y}:{n.Flags:X}"))}");
         Assert.True(s.Finished);
-        Assert.Equal(119,s.MessageCount);Assert.True(sealsVerified);
-        Assert.Equal(6,s.PlacementCount);
-        Assert.Equal(2,s.HelpAssignments);Assert.Equal(1,s.ReturnedKoma);Assert.Equal(1,s.FilteredCount);Assert.Equal(1,s.SortChanges);Assert.Contains(0x5f,s.Stock);Assert.DoesNotContain(s.Deck.Placed,n=>n.Koma.Id==0x1c3);
-        Console.WriteLine($"Tutorial final placements={s.PlacementCount}; deck={string.Join(",",s.Deck.Placed.Select(n=>$"{n.Koma.Id:X}@{n.X},{n.Y}:{n.Flags:X}"))}; stocks={string.Join(",",s.Stock)}");
+        Assert.Equal(119,s.MessageCount);
+        Assert.True(arrowSeen);Assert.True(edited);
         Assert.Equal(1,g.Globals.Stage.Raw[8]);
         Assert.Equal(0xc,g.Globals.Stage.Raw[0x12]);
+        Assert.Equal(0x14u,g.Globals.Save.ProgressFlags&0x14u);
+        var cleared=new byte[ComicDeck.RecordSize];ComicDeck.ClearRecord(cleared);
+        Assert.Equal(cleared,temp);
         Assert.Equal(decks,g.Globals.Save.Image.Data.AsSpan(DeckSaveData.DecksOffset,DeckSaveData.DirtySize).ToArray());
     }
     [Fact]

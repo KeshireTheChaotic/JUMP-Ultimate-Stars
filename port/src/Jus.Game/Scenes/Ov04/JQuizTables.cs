@@ -10,11 +10,30 @@ namespace Jus.Game.Scenes.Ov04;
 /// - 0x021603E4: 3 × u32, the question count of each top-menu item (FUN_0214F518 stores
 ///   <c>table[item]</c> as the round length through FUN_0214F568; FUN_0214F554 reads its low byte).
 /// - 0x02160520: 10 × s16, the categories JQuizJGalaxyMode_Add 0x0215A128 draws the story round from.
+/// - The main screen: time gauge 0x02160410, time plate 0x02160500, marker colours 0x021603F4. The battle: rank bubble
+///   0x02160510, J Power graph 0x02160534, answer sign 0x021605A8 / 0x021605B0, points by rank 0x021605B8, rules 0x021619D8.
 /// </summary>
+[Net.SharedInSnapshots]
 public sealed class JQuizTables
 {
     public required int[] QuestionCounts { get; init; }
     public required short[] StoryCategories { get; init; }
+    /// <summary>0x02160410: the 60 pieces of the time gauge {x, y, kind, 1}.</summary>
+    public required (int X, int Y, int Kind)[] Gauge { get; init; }
+    /// <summary>0x02160500: plate, point and three digits {x, y, motion}.</summary>
+    public required (int X, int Y, int Motion)[] TimePlate { get; init; }
+    /// <summary>0x021603F4: the marker's three colours, for set 0 and 1.</summary>
+    public required ushort[] MarkerColours { get; init; }
+    /// <summary>0x02160510 {x, y, prio}.</summary>
+    public required (int X, int Y, int Prio)[] Bubble { get; init; }
+    /// <summary>0x02160534.</summary>
+    public required (int X, int Y)[] JPowerGraph { get; init; }
+    /// <summary>0x021605A8 / 0x021605B0: x of the two signs at the start and in place.</summary>
+    public required int[] AnswerSign { get; init; }
+    /// <summary>0x021605B8: the points of each rank.</summary>
+    public required sbyte[] Points { get; init; }
+    /// <summary>0x021619D8: a title and eight lines for 2, 3 and 4 players.</summary>
+    public required string[][] Rules { get; init; }
 
     public static JQuizTables Parse(byte[] json)
     {
@@ -22,8 +41,24 @@ public sealed class JQuizTables
         var q = doc.RootElement.GetProperty("jquiz");
         byte[] counts = Convert.FromHexString(q.GetProperty("021603E4").GetString() ?? "");
         byte[] cats = Convert.FromHexString(q.GetProperty("02160520").GetString() ?? "");
+        byte[] Raw(string name) => Convert.FromHexString(q.GetProperty(name).GetString() ?? "");
+        (int, int, int)[] Triples(string name, int stride)
+        {
+            var b = Raw(name);
+            return [.. Enumerable.Range(0, b.Length / stride).Select(i => ((int)(sbyte)b[i * stride], (int)(sbyte)b[i * stride + 1], (int)(sbyte)b[i * stride + 2]))];
+        }
+        short S16(byte[] b, int i) => BinaryPrimitives.ReadInt16LittleEndian(b.AsSpan(i * 2));
+        byte[] colours = Raw("021603F4"), graph = Raw("02160534"), sign = Raw("021605A8");
         return new JQuizTables
         {
+            Gauge = Triples("02160410", 4),
+            TimePlate = Triples("02160500", 3),
+            Bubble = Triples("02160510", 3),
+            MarkerColours = [.. Enumerable.Range(0, colours.Length / 2).Select(i => (ushort)S16(colours, i))],
+            JPowerGraph = [.. Enumerable.Range(0, graph.Length / 4).Select(i => ((int)S16(graph, i * 2), (int)S16(graph, i * 2 + 1)))],
+            AnswerSign = [.. Enumerable.Range(0, sign.Length / 4).Select(i => BinaryPrimitives.ReadInt32LittleEndian(sign.AsSpan(i * 4)))],
+            Points = [.. Raw("021605B8").Select(b => (sbyte)b)],
+            Rules = [.. q.GetProperty("rules").EnumerateArray().Select(r => r.EnumerateArray().Select(l => l.GetString() ?? "").ToArray())],
             QuestionCounts = [.. Enumerable.Range(0, counts.Length / 4).Select(i => (int)BinaryPrimitives.ReadUInt32LittleEndian(counts.AsSpan(i * 4)))],
             StoryCategories = [.. Enumerable.Range(0, cats.Length / 2).Select(i => BinaryPrimitives.ReadInt16LittleEndian(cats.AsSpan(i * 2)))],
         };
@@ -35,7 +70,7 @@ public sealed class JQuizTables
         try { return Parse(assets.Read(JusTables.FileName)); }
         catch (Exception e) when (e is KeyNotFoundException or IOException or JsonException or FormatException or InvalidOperationException)
         {
-            throw new InvalidDataException("J Quiz tables (ov04 0x021603E4 / 0x02160520) missing from jus/arm9tables.json; re-run jus extract", e);
+            throw new InvalidDataException("J Quiz tables (ov04 0x021603E4 … 0x021619D8) missing from jus/arm9tables.json; re-run jus extract", e);
         }
     }
 }

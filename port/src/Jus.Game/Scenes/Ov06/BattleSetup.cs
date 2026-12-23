@@ -17,6 +17,16 @@ namespace Jus.Game.Scenes.Ov06;
 /// </list></summary>
 public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int Stage, int Rule, IReadOnlyList<byte[]?> Decks)
 {
+    /// <summary>FUN_02086BD4 ≠ 0: a battle between several machines. Battle_Add then gives every player that is not a CPU
+    /// the communication pad and pointer (FUN_020875B0 / FUN_020875D8) instead of the console's own.</summary>
+    public bool Net { get; init; }
+
+    /// <summary>FUN_0208C51C ≠ 0: over Wi-Fi. The CPU flag +0x16E is 0 then (Battle_Add 0x0214CD20).</summary>
+    public bool WiFi { get; init; }
+
+    /// <summary>FUN_02087724() == 2: this machine only watches.</summary>
+    public bool Watching { get; init; }
+
     /// <summary>jus_Scene12_Create (0x0206ECE0): a retry (director +0x16 set by exit code 4) clears the flag
     /// and passes 9 (kind 1), 7 (kind 6) or 8 (others); otherwise director +0x80. The deck fills of the wrapper are
     /// in <see cref="Scene12"/>.</summary>
@@ -71,7 +81,13 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
             decks[i] = kind == 5 ? null : copies[i];
             if (decks[i] is null) game.Platform.Log($"Battle: player {i} has no deck copy (filled by code not translated)");
         }
-        return new BattleSetup(kind, count, local, stage, b.I32(0x10), decks);
+        var comm = game.Comm.Wrappers;
+        return new BattleSetup(kind, count, local, stage, b.I32(0x10), decks)
+        {
+            Net = comm.IsActive,                                    // FUN_02086BD4
+            WiFi = comm.IsWiFi,                                     // FUN_0208C51C
+            Watching = CommState.Fun02087724(game.Comm) == 2,
+        };
     }
 
     /// <summary>0x0207069C (not a function in the export; read from the arm9 bytes): 0x020AFEBA (+0x2A) = 0; the local

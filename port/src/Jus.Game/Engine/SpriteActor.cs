@@ -17,6 +17,11 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public bool Visible { get; set; } = true;
     /// <summary>Uniform scale (the node scale set by FUN_020235dc), 1 = original size.</summary>
     public double Scale { get; set; } = 1.0;
+    /// <summary>The node's own y scale (FUN_02023700); null = <see cref="Scale"/>.</summary>
+    public double? ScaleY { get; set; }
+    /// <summary>The node's "2DRot" (FUN_02023738), 0x10000 = one turn; null while the node has none. Drawn for tile textures
+    /// (<see cref="DrawAffine"/>).</summary>
+    public int? Rotation { get; set; }
     /// <summary>Opacity 0..1 (widget vfunc 0xF8); below 1 the sprite is blended over what is drawn.</summary>
     public double Alpha { get; set; } = 1.0;
     public int MotionId => _motion.Id;
@@ -69,13 +74,18 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     /// <summary>Render OBJ pixels only inside the native list window (exclusive right/bottom).</summary>
     public void DrawClipped(IScreen screen,int left,int top,int right,int bottom)
     {
-        if (!Visible || Scale <= 0 || Alpha <= 0) return;
+        if (!Visible || Scale <= 0 || ScaleY <= 0 || Alpha <= 0) return;
         int cell = Cell;
         if (cell < 0 || cell >= bank.Cells.Count) return;
         var parts = bank.Cells[cell];
         var tex = bank.Texture;
         var px = screen.Pixels;
-        double s = Scale;
+        if (Rotation is { } angle && (angle & 0xFFFF) != 0 && !tex.IsLinear && !tex.IsFrames)
+        {
+            DrawAffine(px, parts, tex, angle);
+            return;
+        }
+        double s = Scale, sv = ScaleY ?? s;
         int a = (int)Math.Round(Math.Clamp(Alpha, 0, 1) * 256);
         // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
         // in that frame (FUN_0203F5C8 / FUN_0203F440)
@@ -102,11 +112,11 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             int tilesPerRow = w / 8;
             int u0 = (part.Tile & 31) * 8, v0 = (part.Tile >> 5) * 8;
             // destination rectangle of this part
-            int x0 = (int)Math.Floor(X + part.X * s), y0 = (int)Math.Floor(Y + part.Y * s);
-            int x1 = (int)Math.Ceiling(X + (part.X + w) * s), y1 = (int)Math.Ceiling(Y + (part.Y + h) * s);
+            int x0 = (int)Math.Floor(X + part.X * s), y0 = (int)Math.Floor(Y + part.Y * sv);
+            int x1 = (int)Math.Ceiling(X + (part.X + w) * s), y1 = (int)Math.Ceiling(Y + (part.Y + h) * sv);
             for (int dy = Math.Max(Math.Max(0,top), y0); dy < Math.Min(Math.Min(IScreen.Height,bottom), y1); dy++)
             {
-                int y = (int)Math.Floor((dy + 0.5 - Y) / s) - part.Y;
+                int y = (int)Math.Floor((dy + 0.5 - Y) / sv) - part.Y;
                 if (y < 0 || y >= h) continue;
                 for (int dx = Math.Max(Math.Max(0,left), x0); dx < Math.Min(Math.Min(IScreen.Width,right), x1); dx++)
                 {
@@ -126,6 +136,32 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
                     dst = a >= 256 ? tex.Palette[index] : Blend(tex.Palette[index], dst, a);
                 }
             }
+        }
+    }
+
+    /// <summary>The affine path of jus_TagSPD2::vfunc_07 0x0203F5C8: the node matrix {cos, sin, -sin, cos} goes to an OAM
+    /// parameter group as PA..PD in 8.8 (FUN_0204121C), each part's centre is turned about the node (20.12, rounded down) and
+    /// the part is shown at double size (attribute 0 bits 8 and 9). The scale is not combined with it here.</summary>
+    private void DrawAffine(Span<uint> px, SpritePart[] parts, DsigImage tex, int angle)
+    {
+        int m0 = LinearInterpolator.CosAngle(angle), m1 = LinearInterpolator.SinAngle(angle), m2 = -m1, m3 = m0;
+        foreach (var part in parts)
+        {
+            int code = part.Size & 0xF;
+            if (code >= DstxBank.Sizes.Length) continue;
+            var (w, h) = DstxBank.Sizes[code];
+            int cx = part.X + w / 2, cy = part.Y + h / 2;
+            int left = X + (cx * m0 >> 12) + (cy * m2 >> 12) - w, top = Y + (cy * m3 >> 12) + (cx * m1 >> 12) - h;
+            for (int dy = Math.Max(0, top); dy < Math.Min(IScreen.Height, top + 2 * h); dy++)
+                for (int dx = Math.Max(0, left); dx < Math.Min(IScreen.Width, left + 2 * w); dx++)
+                {
+                    int rx = dx - left - w, ry = dy - top - h;
+                    int x = ((m0 >> 4) * rx + (m1 >> 4) * ry >> 8) + w / 2, y = ((m2 >> 4) * rx + (m3 >> 4) * ry >> 8) + h / 2;
+                    if ((uint)x >= w || (uint)y >= h) continue;
+                    int c = tex.Pixel(part.Tile + (y >> 3) * (w / 8) + (x >> 3), x & 7, y & 7);
+                    int index = tex.Is8Bpp ? c : part.Palette * 16 + c;
+                    if (c != 0 && index < tex.Palette.Length) px[dy * IScreen.Width + dx] = tex.Palette[index];
+                }
         }
     }
 

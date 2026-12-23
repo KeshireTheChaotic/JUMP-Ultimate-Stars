@@ -246,7 +246,7 @@ public sealed partial class BattleScene : ISceneTask
         _fighters = new Fighter?[setup.PlayerCount];
         _decks = new BattleDeck?[setup.PlayerCount];
         var sel = tables?.BattleRules is { } rt
-            ? BattleRules.Select(setup.Kind, game.Globals, setup.PlayerCount, setup.LocalPlayer, watching: false, rt)
+            ? BattleRules.Select(setup.Kind, game.Globals, setup.PlayerCount, setup.LocalPlayer, setup.Watching, rt)
             : ((int Rule, int PauseKind, int WindowKind, int Count, int Local)?)null;
         // BattleMapLoadItem runs during BattleMapInit, before Battle_CharaCreate:
         // initial box placement must not reject future fighter spawn positions,
@@ -260,10 +260,9 @@ public sealed partial class BattleScene : ISceneTask
             _hits = new BattleHitResolver(hitTables, new BattleMtRandom(game.BattleRandom), new BattleHitEventCallbacks((a, n) => p.Sound.PlayEffect(a, n), effects: _effects))
             { Joints = NewJoints() };                                               // Battle_ColJointManCreate 0x0207BD40 (BattleScene.Joints.cs)
         var attackTable = tables is null ? null : BattleAttackTable.Parse(tables.ReadRange(0x021712B8, 18 * 12));
-        // Battle_Add: +0x16E (thunk_FUN_0208C51C, the wireless check, is 0 in the port: no wireless play); kinds 6/7
-        // need 0x020AFEC3 > 0. The CPU flag per player: kind 5 {0, 1}, else bit i of 0x020AFEC2.
+        // Battle_Add: +0x16E is 0 over Wi-Fi (thunk_FUN_0208C51C); kinds 6/7 need 0x020AFEC3 > 0. The CPU flag per player: kind 5 {0, 1}, else bit i of 0x020AFEC2.
         var raw = game.Globals.Battle.Raw;
-        _aiOn = setup.Kind is 6 or 7 ? (sbyte)raw[0x33] > 0 : true;
+        _aiOn = !setup.WiFi && (setup.Kind is not (6 or 7) || (sbyte)raw[0x33] > 0);
         _cpu = new bool[setup.PlayerCount];
         for (int i = 0; i < setup.PlayerCount; i++)
             _cpu[i] = setup.Kind == 5 ? i == 1 : (raw[0x32] & (1 << i)) != 0;
@@ -334,9 +333,10 @@ public sealed partial class BattleScene : ISceneTask
                     f.ColWorks = new BattleColWorks(tables, charaCol);
                     AttachCollision(f, i);
                 }
-                // the pad pair FUN_02028920 / FUN_020208EC, or the CPU's 0x02173004 / 0x02173014 (acStack_98[i] && +0x16E)
+                // the pad pair FUN_02028920 / FUN_020208EC, or the CPU's 0x02173004 / 0x02173014 (acStack_98[i] && +0x16E);
+                // in a communication battle every other player has FUN_020875B0 / FUN_020875D8
                 bool cpuPad = _cpu[i] && _aiOn;
-                f.Chara = new BattleCharacter(f, prm, new BattleInputController(connected: i == setup.LocalPlayer || cpuPad), link);
+                f.Chara = new BattleCharacter(f, prm, new BattleInputController(connected: i == setup.LocalPlayer || cpuPad || setup.Net), link);
                 // Battle_CharaCreate 0x02156A38: argument +0x1E (player == battle +0x15C, Battle_Add 0x0214CD20) →
                 // Battle_CharaInfoCreate 0x0215FFE0 into chara +0x1A4
                 if (i == setup.LocalPlayer) f.Chara.Info = new BattleCharaInfo();
@@ -368,7 +368,7 @@ public sealed partial class BattleScene : ISceneTask
         if (tables?.BattleHud is { } hud)
         {
             _marker = new BattleHudMarker(p.Assets, hud, setup.PlayerCount, team: game.Globals.Battle.Raw[0x2D] != 0, symbolMode: false, symbol: 0);
-            if (_decks.ElementAtOrDefault(setup.LocalPlayer) is { } me)
+            if (!setup.Watching && _decks.ElementAtOrDefault(setup.LocalPlayer) is { } me)   // FUN_02087724() ≠ 2
             {
                 var deckUi = _deckUi = new BattleDeckUiDisplay(p.Assets, me, setup.PlayerCount, setup.LocalPlayer, (a, b) => p.Sound.PlayEffect(a, b));
                 // the koma panels: ComicDeck_DispCreate main 0x02078CD4 (bottom BG0), tinted by BattleComicDeck's
@@ -601,8 +601,11 @@ public sealed partial class BattleScene : ISceneTask
 
     public void Update()
     {
-        if (Finished) return;
-        var input = _game.Platform.Input;
+        if (!Finished) RunFrame(_game.Platform.Input, draw: true);
+    }
+
+    private void RunFrame(in InputState input, bool draw)
+    {
         _ai?.LatchDevices();                                                        // pads latch before the task list (FUN_02034690)
         _tutorial?.LatchDevices();
         _tutorial?.UpdateScript(input, _flow is { Pause.Paused: true });           // script + sprite node tasks (0x80000); the sprites stop with the world as before
@@ -636,7 +639,7 @@ public sealed partial class BattleScene : ISceneTask
             _marker.CameraPlayer = _setup.LocalPlayer;
             _marker.Update();
         }
-        Draw();
+        if (draw) Draw();
     }
 
     /// <summary>
@@ -678,7 +681,7 @@ public sealed partial class BattleScene : ISceneTask
                 }
                 else
                 {
-                    var pin = i == _setup.LocalPlayer && _running ? input : default;
+                    var pin = !_running ? default : _net is { } net ? net[i] : i == _setup.LocalPlayer ? input : default;
                     c.Update(pin);
                     SetPadWord(i, (uint)pin.Held);                                  // the shots' pad (shot +0x14, BattleScene.Objects.cs)
                 }
@@ -945,7 +948,7 @@ public sealed partial class BattleScene : ISceneTask
             foreach (var d in s._decks) if (d is not null) d.BattleRunning = false;
         }
         public void WindowOff() => s._window?.Show(false);
-        public bool CommError() => false;
+        public bool CommError() => s.CommunicationError;                           // FUN_02086BD4() && FUN_02086C4C()
         public void Cleanup()
         {
             s.CharaInfoPopularSet();                                                 // 0x0214DFFC → FUN_02156DC4 → 0x0216002C
@@ -955,7 +958,7 @@ public sealed partial class BattleScene : ISceneTask
             s._effects.Clear();                                                      // FUN_0206C5B4
             s._items?.DestroyAll();                                                  // FUN_021620C0 → FUN_02164CA8 → FUN_02165490
         }
-        public bool Watching => CommState.Fun02087724(s._game.Globals.Battle, s._game.Platform.Log) == 2;   // FUN_02087724() == 2
+        public bool Watching => s._setup.Watching;                                  // FUN_02087724() == 2
         public void CameraTarget(int player) => s._camera.Follow(player);
         /// <summary>The demo's motion length: FUN_02153354 → FUN_02023894 plays motion resource + cell of the row's
         /// archive, and its motion-end event fires the callbacks.</summary>
@@ -989,7 +992,8 @@ public sealed partial class BattleScene : ISceneTask
         public int CharaState(int player) => s._fighters.ElementAtOrDefault(player)?.Chara?.Slot.Id ?? 0;
         public int CharaStateArg(int player) => 0;
         public int CurrentKomaByte41(int player) => s._fighters.ElementAtOrDefault(player)?.Koma.Character ?? 0;
-        public int DeckResult(int player) => 0;
+        public int DeckResult(int player) => s._decks.ElementAtOrDefault(player)?.Nodes   // FUN_020789C0: the leader's character
+            .FirstOrDefault(k => k.Kind == 0 && (k.Node.Flags & 0x10) != 0)?.Character ?? 0;
         public uint MapFlags { get; set; }
         public bool TutorialFinished => s._tutorial?.Finished ?? false;
         public int TrainingDamage(int which) => s._hits?.TrainingDamage(which) ?? 0;   // FUN_02150E74 (BattleHitStats.cs)

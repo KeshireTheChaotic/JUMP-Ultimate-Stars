@@ -53,8 +53,12 @@ public sealed class DsigImage
     public ushort[] Palette555 { get; }
     /// <summary>The palette as BGRA, 16 entries per 4bpp palette (refreshed by <see cref="Refresh"/>).</summary>
     public uint[] Palette { get; }
-    public byte[] Tiles { get; }
+    [Net.SharedInSnapshots] public byte[] Tiles { get; }
     public int PaletteCount => Palette.Length / 16;
+
+    /// <summary>The palette with the first colour that is not 0 (FUN_02029DC4 → +0xA). The engine uploads a texture's palettes from
+    /// there on (FUN_02044EE4), and the palettes of block cells count from it (texture +0x54, vfunc_07 0x02040250).</summary>
+    public int FirstPalette { get; }
 
     public DsigImage(byte[] data)
     {
@@ -70,6 +74,7 @@ public sealed class DsigImage
             Palette555[i] = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(12 + 2 * i));
         Palette = new uint[Palette555.Length];
         Refresh();
+        FirstPalette = Math.Max(0, Array.FindIndex(Palette555, c => c != 0)) / 16;
         if (Format == 0x40)
         {
             // jus_TagFFL4: [version 2: u32] then a frame table {u16 count, u16} + count × {u16 offset/4,
@@ -85,9 +90,9 @@ public sealed class DsigImage
             : data.AsSpan(12 + pals * 32).ToArray();
     }
 
-    private readonly byte[]? _raw;
+    [Net.SharedInSnapshots] private readonly byte[]? _raw;
     private readonly int _frameTable;
-    private readonly Dictionary<int, byte[]> _frames = [];
+    [Net.SharedInSnapshots] private readonly Dictionary<int, byte[]> _frames = [];
 
     /// <summary>Format 0x40: frames of 4bpp OBJ tiles, chosen per cell by its first part's u16.</summary>
     public bool IsFrames => Format == 0x40;

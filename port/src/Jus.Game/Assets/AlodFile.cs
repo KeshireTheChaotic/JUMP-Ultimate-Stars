@@ -14,6 +14,7 @@ public sealed record AlodNode(string Id, string Type, string? Parent);
 /// record = 4-character id, 4-character type, u32 property count, then per property a u32 tag and a
 /// 4-byte value. The only property seen is ParentNodeID, whose value is the parent's id.
 /// </summary>
+[Net.SharedInSnapshots]
 public sealed class AlodFile
 {
     public IReadOnlyList<AlodNode> Nodes { get; }

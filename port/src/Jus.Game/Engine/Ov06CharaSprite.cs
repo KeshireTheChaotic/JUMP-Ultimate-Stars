@@ -26,7 +26,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     public bool Visible { get; set; } = true;
     /// <summary>The node transform's angle (0x10000 = one turn) once FUN_02023738 gave the node the rotating transform
     /// (<see cref="Scenes.Ov06.BattleShotRotation"/>); null while it has none. Only the 3D writer (ITCM 0x01FF804C, linear
-    /// textures) has the rotated path; the OBJ writer has none.</summary>
+    /// textures) is translated here; the OBJ writer's affine path (0x0203F5C8) is in <see cref="SpriteActor.Rotation"/>.</summary>
     public int? Rotation { get; set; }
     /// <summary>0x020A0C4D: set by Battle_Add 0x0214CD20, cleared by FUN_0214DFFC. With it the rotated path of
     /// 0x01FF804C insets every part's texture coordinates by one texel and shifts them by half the matrix's row sums.</summary>

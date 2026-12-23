@@ -12,8 +12,11 @@ public sealed class JusGame
     {
         Platform = platform;
         Engine.AlWidgetState.InputLockAll = false;        // a fresh boot: .bss DAT_021D5160 = 0 (the port keeps it per thread)
-        Director = new SceneDirector(Globals, externals ?? new UntranslatedExternals(platform.Log),
-            CreateScene, (d, arg) => new AutoSaveTask(this, arg));
+        // the JUS game tables exported from the player's ROM (jus extract → Data/jus/arm9tables.json)
+        Tables = Assets.JusTables.TryLoad(platform.Assets);
+        Comm = new Net.Comm.CommSession(this);
+        Director = new SceneDirector(Globals, externals ?? new UntranslatedExternals(platform.Log), Comm,
+            CreateScene, (d, arg) => new AutoSaveTask(this, arg)) { CommuBattleArgs = Tables?.CommuBattleArgs, Log = platform.Log };
         Director.SceneCreated += id => platform.Log(id is { } s
             ? $"scene {(int)s:D2} {s} (overlay {SceneTable.All[(int)s].Overlay})"
             : $"autosave (arg {Globals.Director.AutoSaveArg})");
@@ -27,8 +30,6 @@ public sealed class JusGame
             }
         };
         Fade = new Engine.ScreenFade(platform);
-        // the JUS game tables exported from the player's ROM (jus extract â†’ Data/jus/arm9tables.json)
-        Tables = Assets.JusTables.TryLoad(platform.Assets);
         if (Tables is null) platform.Log("JUS tables (jus/arm9tables.json) not found: re-run `jus extract`; scenes that need them use stand-ins");
         else
         {
@@ -50,10 +51,10 @@ public sealed class JusGame
         Register(SceneId.JGalaxyStageInfo, d => new Scenes.Ov01.JGalaxyStageInfoScene(this));                // 0x0214CD20
         Register(SceneId.DeckCheck, d => new Scenes.Ov02.DeckCheckScene(this, d.D.Params[5].Arg));           // jus_Scene05_Create 0x0206EA6C
         Register(SceneId.DeckSelect, d => new Scenes.Ov01.DeckSelectScene(this, d.D.Params[4].Arg & 0xFF));   // jus_Scene04_Create 0x0206E884
-        Register(SceneId.StageSelect, d => (d.D.Params[6].Arg & 0xFF) == 0
-            ? new Scenes.Ov01.VsStageSelectScene(this)
+        Register(SceneId.StageSelect, d => (d.D.Params[6].Arg & 0xFF) is <= 3                              // jus_Scene06_Create
+            ? new Scenes.Ov01.VsStageSelectScene(this, d.D.Params[6].Arg & 0xFF)
             : new PlaceholderScene(this, SceneId.StageSelect));
-        Register(SceneId.RuleSelect, d => (d.D.Params[7].Arg & 0xFF) is 2 or 3 or 4 or 5
+        Register(SceneId.RuleSelect, d => (d.D.Params[7].Arg & 0xFF) is <= 8                         // jus_Scene07_Create 0x0206EB10
             ? new Scenes.Ov01.VsRuleSelectScene(this, d.D.Params[7].Arg & 0xFF)
             : new PlaceholderScene(this, SceneId.RuleSelect));
         Register(SceneId.JAMisnResult, d =>
@@ -94,9 +95,7 @@ public sealed class JusGame
             Register(SceneId.JArena24, d => new Scenes.Ov03.JArenaScene(this, jt.JArenaJob(1, d.D.Params[24].Arg)));
             Register(SceneId.JArena27, d => new Scenes.Ov03.JArenaScene(this, jt.JArenaJob(2, d.D.Params[27].Arg)));
         }
-        // overlay 7, communication menus (subagent translation, merged 2026-11-10; the top menu is translated, the
-        // communication pages are stand-ins behind ICommLink/NoCommLink, which finds no partner)
-        var comm = new Scenes.Ov07.NoCommLink();
+        // overlay 7, communication menus
         Register(SceneId.CommuMenu35, d =>                                                                  // jus_Scene35_Create 0x0206FD54
         {
             if (Globals.Director.SceneChangeRequested)                                                     // FUN_0206E5F4
@@ -105,26 +104,50 @@ public sealed class JusGame
                 d.X.ReseedRandom();                                                                        // OS_GetTick + FUN_02030F24
                 Globals.Battle.Reset();                                                                    // FUN_020703D8
             }
-            return Scenes.Ov07.CommuMenuScene.Create35(this, comm);
+            return Scenes.Ov07.CommuMenuScene.Create35(this);
         });
-        Register(SceneId.CommuMenu38, d => Scenes.Ov07.CommuMenuScene.Create38(this, comm));              // 0x0214DCA8
-        Register(SceneId.CommuMenu39, d => Scenes.Ov07.CommuMenuScene.Create39(this, comm));              // 0x0214DCC4
-        Register(SceneId.CommuMenuWiFiError, d => new Scenes.Ov07.WirelessErrorScene(this));      // 0x02165158, NoCommLink
+        Register(SceneId.CommuMenu38, d => Scenes.Ov07.CommuMenuScene.Create38(this));              // 0x0214DCA8
+        Register(SceneId.CommuMenu39, d => Scenes.Ov07.CommuMenuScene.Create39(this));              // 0x0214DCC4
+        Register(SceneId.CommuMenuWrlsWatchWait, d => new Scenes.Ov07.CommuWatchWait(this));              // jus_Scene36_Create, 0x02164344
+        Register(SceneId.CommuMenuEntryDataEnt, d => new Scenes.Ov07.EntryDataScene(this, d.D.Params[37].Arg));   // jus_Scene37_Create, 0x021653CC
+        Register(SceneId.CommuMenuWiFiError, d => Comm.WiFi is null ? new Scenes.Ov07.WirelessErrorScene(this) : new Scenes.Ov07.WiFiErrorScene(this));   // 0x02165158
+        Register(SceneId.WiFiConnection, d => new Scenes.Ov08.WiFiConnectionScene(this));                  // WiFi_ConnectionAdd 0x02167960
         // overlay 0, Option and Ending (subagent translation, merged 2026-11-10; Option nearly complete, Ending's first two parts stand-ins)
         Register(SceneId.Option, d => new Scenes.Ov00.OptionScene(this));                                  // Option_Add 0x02157138 (direct)
         Register(SceneId.Ending, d => new Scenes.Ov00.EndingScene(this));                                  // Ending_Add 0x0214E860 (direct)
         // overlay 6, battle (subagent translation, merged 2026-11-10; a shell: stage, characters idle, camera, exit codes on
         // stand-in keys). Stage table 0x02092D08 from the exported JUS tables.
         Register(SceneId.Battle11, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, 5), StageTable));
-        Register(SceneId.Battle12, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.Scene12(this, d.D), StageTable));
-        Register(SceneId.Battle44, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, 6), StageTable));
+        Register(SceneId.Battle12, d => Battle(Scenes.Ov06.BattleSetup.Scene12(this, d.D)));
+        Register(SceneId.Battle44, d => Battle(Scenes.Ov06.BattleSetup.FromGlobals(this, 6)));
         // overlay 4, J Quiz (subagent translation, merged 2026-11-10; partial, see TODO.md)
         Register(SceneId.JQuiz31, d => new Scenes.Ov04.JQuizScene(this, SceneId.JQuiz31));
         Register(SceneId.JQuiz40, d => new Scenes.Ov04.JQuizScene(this, SceneId.JQuiz40));
         Register(SceneId.JQuiz18, d => new Scenes.Ov04.JQuizScene(this, SceneId.JQuiz18));
     }
 
-    public IPlatform Platform { get; }
+    /// <summary>Battle_Add on this machine alone, or with the machines of the communication session.</summary>
+    private ISceneTask Battle(Scenes.Ov06.BattleSetup setup) =>
+        setup.Net ? new Net.NetBattle(this, setup, StageTable) : new Scenes.Ov06.BattleScene(this, setup, StageTable);
+
+    public IPlatform Platform { get; private set; }
+
+    /// <summary>Run with another platform object until the result is disposed (a network battle's
+    /// <see cref="Net.RollbackPlatform"/>).</summary>
+    internal IDisposable UsePlatform(IPlatform platform)
+    {
+        var restore = new PlatformRestore(this, Platform);
+        Platform = platform;
+        return restore;
+    }
+
+    private sealed class PlatformRestore(JusGame game, IPlatform old) : IDisposable
+    {
+        public void Dispose() => game.Platform = old;
+    }
+
+    /// <summary>DAT_0214BC1C, for the rollback state.</summary>
+    internal int LoadedMusic { get => _music; set => _music = value; }
 
     // jus_Scene21_Exit 0x0206F3E4, next job 3: local J Arena VS CPU chain.
     private static bool IsArenaVs(SceneDirector d) => d.D.BattleKind == 3 && d.D.Params[12].Back == (int)SceneId.JArena21;
@@ -138,6 +161,12 @@ public sealed class JusGame
     public Engine.ScreenFade Fade { get; private set; }
     public GameGlobals Globals { get; } = new();
     public SceneDirector Director { get; }
+    /// <summary>The communication session (CommGame.cpp). The host sets its <see cref="Net.Comm.CommSession.Network"/>;
+    /// without one no session can be opened.</summary>
+    public Net.Comm.CommSession Comm { get; }
+
+    /// <summary>Makes a connection to the Wi-Fi service (the game's DWC library); set by the host program. Null = no Wi-Fi.</summary>
+    public Func<Net.Wfc.IWfcService>? WfcService { get; set; }
     public long FrameCount { get; private set; }
 
     /// <summary>Register a translated scene. Unregistered scenes run as <see cref="PlaceholderScene"/>.</summary>
@@ -145,12 +174,15 @@ public sealed class JusGame
 
     /// <summary>Boot: load the save (RecordLoad, via the boot autosave/load task in FUN_0206df9c), then
     /// start the scene director.</summary>
-    public void Start()
+    public void Start() => Boot(Director.X.BootedForCommunication);
+
+    /// <param name="communication">0x0206DD30: the parameter of the last reset is not 0.</param>
+    private void Boot(bool communication)
     {
         var result = Globals.Save.Load(Platform.Save);
         Platform.Log($"save: {result} (progress flags 0x{Globals.Save.ProgressFlags:X}, play {Globals.Save.PlayFrames / 60} s)");
         ApplySoundSettings();
-        Director.Init();
+        Director.Init(communication);
     }
 
     /// <summary>The sound part of FUN_02071DAC (boot, after the load in FUN_0206DF9C): FUN_02071E24(save +0x8D8
@@ -172,6 +204,14 @@ public sealed class JusGame
     /// the BGM table and marked as heard in the save (FUN_02071514); the sequence then starts.</summary>
     public void PlayMusic(int id, int arg)
     {
+        LoadMusic(id);
+        Platform.Sound.PlayMusic(id, arg);
+    }
+
+    /// <summary>The bookkeeping half of <see cref="PlayMusic"/> (FUN_020734E0: the heard flag); the sequence is
+    /// started separately by FUN_0207361C (<c>Platform.Sound.PlayMusic</c>).</summary>
+    public void LoadMusic(int id)
+    {
         if (_music != id)
         {
             _music = id;
@@ -183,7 +223,6 @@ public sealed class JusGame
             }
             catch (IOException) { }          // no table: only the heard flag is skipped
         }
-        Platform.Sound.PlayMusic(id, arg);
     }
 
     private bool _resetRequested;
@@ -206,23 +245,26 @@ public sealed class JusGame
 
     /// <summary>L+R+Select+Start while soft reset is allowed: FUN_0206dcec(0), run at the start of the
     /// next frame.</summary>
-    public void RequestSoftReset() => _resetRequested = true;
+    /// <param name="parameter">OS_ResetSystem's parameter: 1 starts in the communication menu (0x0206DD30).</param>
+    public void RequestSoftReset(int parameter = 0) => (_resetRequested, _resetParameter) = (true, parameter);
+    private int _resetParameter;
 
-    /// <summary>FUN_0206dcec(param): shut down communication (FUN_0208b784(1); not ported), stop all sound
+    /// <summary>FUN_0206dcec(param): shut down communication (FUN_0208b784(1)), stop all sound
     /// (FUN_02073410), switch off every BG layer on both engines (DISPCNT &amp;= ~0x1F00), then
     /// OS_ResetSystem(param) (FUN_020552d0: stops DMA, masks IRQs, reboots). The reboot clears .bss and
     /// runs the boot path again, which reloads the save from backup memory and starts at scene 0.</summary>
     private void SoftReset()
     {
         Platform.Log("soft reset (OS_ResetSystem)");
+        (Director.Current as IDisposable)?.Dispose();                                 // a network battle runs on its own platform object
+        Comm.Reboot();
         Platform.Sound.StopAll();
         foreach (var s in new[] { Platform.TopScreen, Platform.BottomScreen }) s.Clear(0xFF000000);
         Globals.Reboot();
         Engine.AlWidgetState.InputLockAll = false;        // .bss cleared by the reboot (DAT_021D5160)
         _music = -1;
         Fade = new Engine.ScreenFade(Platform);
-        Director.Restart();
-        Start();
+        Boot(_resetParameter != 0);
     }
 
     /// <summary>One frame: the director runs first (it is the first task the original registers),
@@ -239,6 +281,8 @@ public sealed class JusGame
         // FUN_0206DF9C → FUN_02073134, then FUN_0206E134); its run order relative to the director and the
         // scene tasks (task priorities) is not traced. It runs first here.
         Platform.Sound.FrameTick();
+        // the objects CommInit creates with priority 0x2000; their order among the tasks is not traced either
+        Comm.Update();
         Director.Update();
         Director.Current?.Update();
         FrameCount++;

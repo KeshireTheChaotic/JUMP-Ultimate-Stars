@@ -126,6 +126,23 @@ public sealed class CommonInfo
         _messageShown = -1;
     }
 
+    /// <summary>FUN_021BD7C0(info, line, text): clears line <paramref name="line"/> (FUN_021BD794), prints
+    /// <paramref name="text"/> into it and hides it; +0x58 / +0x48 / +0x4C = −1 and +0xA1 = 1, so the message task
+    /// 0x021BD8B8 waits one frame (+0x58 = 0), then shows one line per frame (all three lines, +0xA1 = 0 after the
+    /// third). A later <see cref="Show"/> with any message prints that message again.</summary>
+    public void SetLine(int line, ReadOnlySpan<byte> text)
+    {
+        ClearLine(line);
+        _lines[line].Print(text);
+        _lineTexts[line] = ShiftJis.Decode(text.ToArray());
+        _line = -1;
+        _message = -1;
+        _messageShown = -1;
+        _revealLines = true;
+    }
+
+    private bool _revealLines;                     // +0xA1
+
     /// <summary>FUN_021BD72C: the icon id.</summary>
     public void SetIcon(int icon) => _iconId = icon;
 
@@ -261,6 +278,15 @@ public sealed class CommonInfo
                     _lineTexts[_line] = ShiftJis.Decode(t);
                     _lineVisible[_line] = true;
                     if (++_line > 2){_messageShown = _message;_parameter=null;}
+                }
+            }
+            if (_revealLines)                                              // 0x021BD8B8, +0xA1
+            {
+                if (_line == -1) _line = 0;
+                else
+                {
+                    _lineVisible[_line] = true;
+                    if (++_line > 2) _revealLines = false;
                 }
             }
         }

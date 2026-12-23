@@ -44,6 +44,7 @@ public sealed partial class BattleScene
         public void StartHitStop(int frames, int player) => s._flow?.StartHitStop(frames, player);   // FUN_0214E22C
         public int Rank(int player) => s._flow?.Rules.Rank[player] ?? 0;             // rules +0x4C + 4·player
         public BattleCharacter? LocalChara => s._fighters.ElementAtOrDefault(s._setup.LocalPlayer)?.Chara;
+        public bool Watching => s._setup.Watching;                                   // FUN_02087724() == 2
         public uint Random() => s._game.BattleRandom.Next();                         // FUN_02031070
         public void Effect(uint id, int x, int y) => s._effects.Spawn(id, x, y);    // FUN_0206C7FC(id, x, y, 0)
         public int PlayerCount => s._setup.PlayerCount;                              // battle +0x158

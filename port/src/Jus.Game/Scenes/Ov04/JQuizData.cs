@@ -10,8 +10,10 @@ namespace Jus.Game.Scenes.Ov04;
 /// string pointer as the address of its own field plus the signed displacement.
 /// No quiz questions, categories or image names are embedded in this assembly.
 /// </summary>
+[Net.SharedInSnapshots]
 public sealed class JQuizData
 {
+    [Net.SharedInSnapshots]
     public sealed record Question(
         int Index, byte Category, byte Difficulty, short Number,
         string? Image, IReadOnlyList<string> Lines, IReadOnlyList<string> Answers)

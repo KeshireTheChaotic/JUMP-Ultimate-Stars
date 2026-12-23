@@ -84,6 +84,7 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
     private readonly Func<BattleDeckKoma, (int Hsv4C, int Hsv50)>? _tint;
     private readonly Func<BattleDeckKoma, ushort>? _colour1;
     private readonly uint[] _scratch = new uint[256];
+    private readonly int _originX;
 
     public BattleDeck Deck { get; }
     public IReadOnlyList<Art> Arts => _arts;
@@ -96,11 +97,14 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
     /// <param name="tint">The CommonHSV values (+0x4C, +0x50) of a koma (BattleComicDeck's entry), per frame.</param>
     /// <param name="colour1">Palette colour 1 of a koma's art as BattleComicDeck writes it each normal frame; null
     /// leaves the 0x8000 from the build.</param>
+    /// <param name="deckMake">ComicDeckCreate's first argument (manager +0x18E4).</param>
+    /// <param name="originX">With it: x of the parent node +0xC8 (FUN_0207903C).</param>
     public ComicDeckDisp(IAssetSource assets, BattleDeck deck, Func<int, string?> seriesCode,
         Func<BattleDeckKoma, (int Hsv4C, int Hsv50)>? tint = null, Func<BattleDeckKoma, ushort>? colour1 = null,
-        bool deckMake = false)
+        bool deckMake = false, int originX = 0)
     {
         Deck = deck;
+        _originX = originX;
         _tint = tint;
         _colour1 = colour1;
         var res = new ResourceManager(assets);
@@ -146,7 +150,7 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
                     // FUN_020790F0 branches on manager +0x18E4 (ComicDeckCreate's first arg).
                     // DeckMake passes 1 and positions its parent at (0, 0), leaving the palette intact.
                     if (!deckMake) FixPalette(art.Bank.Texture);
-                    int x = col * CellSize + (deckMake ? 0 : OffsetX);
+                    int x = col * CellSize + (deckMake ? _originX : OffsetX);
                     _cells[p] = new Cell(art, part, x, row * CellSize);
                 }
                 part++;

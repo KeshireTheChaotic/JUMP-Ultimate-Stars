@@ -100,6 +100,8 @@ public interface IPlatform
     ISound Sound { get; }
     /// <summary>Monotonic real time (the original's OS_GetTick, FUN_02054b44).</summary>
     TimeSpan Clock => TimeSpan.FromMilliseconds(Environment.TickCount64);
+    /// <summary>The console's clock (RTC, FUN_02056048).</summary>
+    DateTime Now => DateTime.Now;
     void Log(string message);
 }
 

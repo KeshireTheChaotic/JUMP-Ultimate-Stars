@@ -31,16 +31,18 @@ namespace Jus.Game.Scenes.Ov01;
 ///   (0x021B6760); +0xAA = 1; shortcut key 0x10 = A (0x021B77A8); disabled (vfunc 0x148(8))); 0x02167644: SE 0x78/0;
 ///   with work +0x94 == 0 it calls 0x021665B4 (fade 3, speed 1) and the cleanup 0x02166414 (BGM 0x30/0x31 faded out
 ///   with FUN_0207367C(8), FUN_020735E4) leaves with +0x95 = 0.
-/// - FUN_02087724 is 0 when battle setup +0x28 (0x020AFEB8) is clear and FUN_0208C51C (communication) is 0.
+/// - after a battle of a group (+0x94 ≠ 0): Result_Add stops the synchronised input (FUN_0208730C) and adds the points of
+///   the place (<see cref="AddPoints"/>), which the top screen shows; <see cref="SelectStandbyBar"/> without a picture (type
+///   2, +0x7C) gets the session's messages. The next button of the host starts the task 0x02166558
+///   (<see cref="GoOn"/>), that of a guest asks the host for it (0x02165C6C); a watcher has none. Everybody leaves when the
+///   host goes on (0x021676E8, code 0), or with code 1 when somebody is gone (0x021676A0, over wireless also a
+///   communication error) or the session is broken (0x02167688). Scene 45 (+0x94 = 4) keeps the rule header and sends no
+///   records.
 ///
 /// Port notes: the A key puts the button into state 4 (the ov12 key dispatch is replaced by the trigger check, as in
 /// <see cref="JGalaxyResultScene"/>); jus_TagDLST sleeps are counted per frame before the widgets update.
 ///
-/// Not translated: everything that depends on communication — work +0x94 ≠ 0 except the presentation shared with
-/// scene 45 (+0x94 = 4): FUN_02167414 and the comm header/digits branch (+0x94 ∉ {0, 4}: 0x81200B + rule, sprite
-/// 0x811000, the six +0x88 numbers), the SelectStandbyBar (0x021651CC) and its callbacks 0x02167688 / 0x021676A0 /
-/// 0x021676E8 / 0x021676FC, the next button's comm branch (0x020876F8 / 0x02165C6C), the battle bookkeeping
-/// 0x02166558, and FUN_02087724 when battle setup +0x28 is set (the button stays off); BG1's result/result_dir.dtx
+/// Not translated: BG1's result/result_dir.dtx
 /// blocks (FUN_021675E8 → FUN_02032A4C: DSTX block cells by index 0–3 on BG1 at 0x0216D804 / 0x0216D864; the block
 /// placement is not ported) and their palette animation result/result_dir.bin (+0x78); CommonEffect_Init(+0x34);
 /// the empty nodes +0x50 / +0x54 (their delayed slides move nothing visible); node DrawPrio values (+0x58 0xA0000,
@@ -80,6 +82,10 @@ public sealed class ResultScene : ISceneTask
     private readonly SpriteWidget _button;
     private Phase _phase = Phase.FadeIn;
     private int _counter, _frames, _dispDelay = -1;
+    private readonly int[] _points = new int[6];                                           // +0x88
+    private readonly SelectStandbyBar? _bar;                                               // +0x7C
+    private IEnumerator<int>? _goOn;                                                       // the task +8
+    private int _code;                                                                     // +0x95
 
     public ResultScene(JusGame game, int mode)
     {
@@ -91,13 +97,20 @@ public sealed class ResultScene : ISceneTask
         _res.Mount("Common/button.aar");                            // +0x10 ("common/button.aar")
         _res.Mount("result/result_vs_obj.aar");                     // +0x14 (bank 0x811000)
         _res.Mount("result/result_dir_obj.aar");                    // +0x18 (bank 0x812000)
-        if (_mode != 0)
-            p.Log("Result: communication result mode (+0x94 != 0) is not translated; the scene cannot be left");
+        var comm = game.Comm.Wrappers;
+        if (comm.IsActive)
+        {
+            comm.StopSync();
+            comm.StartVoice();
+            AddPoints();
+        }
 
         _vs = Background("result/result_vs", _mode == 0 ? null : "result/t_result_vs.ncl");
         _info = Background("info/bg", _mode == 0 ? "JArena/arena_bg.ncl" : "Commu/com_bg.ncl");
         BuildTop();
         Rank = new ResultRankPanel(game, _mode == 0 ? 0 : 1, _ => CommState());
+        if (_mode != 0)
+            _bar = new SelectStandbyBar(game, 0x20, 2) { Error = () => Broken(false), Left = MemberLeft, Proceed = GroupProceeds, Custom = GuestAsks };
 
         var bank = new DstxBank(_res.Read(0x510000, (byte)'@'));
         var motions = new AlmtMotionSet(_res.Read(0x510000, (byte)'A'));
@@ -126,7 +139,31 @@ public sealed class ResultScene : ISceneTask
         return (sbyte)(_game.Globals.Battle.Raw[0x2D] != 0 ? stage[0x0E + i] : stage[0x0A + i]);
     }
 
+    /// <summary>FUN_02167414: the points for the place (0x0216A078 [players or teams − 2][place][6]), added to the six
+    /// J Power balances of the save (FUN_02072870). A watcher gets none.</summary>
+    private void AddPoints()
+    {
+        if (CommState() == 2) return;
+        var battle = _game.Globals.Battle.Raw;
+        int sides = _game.Globals.Battle.I32(0);
+        if (battle[0x2D] != 0) sides = battle.AsSpan(0x2E, Math.Min(sides, 4)).ToArray().Where(t => t < 3).Distinct().Count();
+        var table = _game.Tables?.ReadRange(0x0216A078, 3 * 4 * 6 * 2);
+        int row = (sides - 2) * 24 + PlayerFlag(_game.Globals.Battle.I32(8)) * 6;
+        if (table is null || row < 0 || row + 6 > table.Length / 2)
+        {
+            _game.Platform.Log($"Result: no points for {sides} sides (0x0216A078)");
+            return;
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            _points[i] = BitConverter.ToUInt16(table, (row + i) * 2);
+            JGalaxyResultScene.AddScore(_game, i, _points[i]);
+        }
+    }
+
     public int Mode => _mode;
+    /// <summary>The six numbers of the top screen.</summary>
+    public IReadOnlyList<int> Points => _points;
     public int Music { get; }
     public bool Finished { get; private set; }
     public int DisplayFrames => _frames;
@@ -164,7 +201,7 @@ public sealed class ResultScene : ISceneTask
     }
 
     /// <summary>
-    /// ALNodeImp::Create 0x02166778 (non-communication parts). Nodes: root +0x34 (shown); +0x58 at (−256, 0) and +0x5C at
+    /// ALNodeImp::Create 0x02166778. Nodes: root +0x34 (shown); +0x58 at (−256, 0) and +0x5C at
     /// (256, 0) linked to it (FUN_0214E688 = vfunc 0xB4); five nodes +0x38 + 4i (shown) at 0x0216D780 + 12·(i + 1),
     /// linked to +0x5C and parented to it (FUN_0214F7C0 = vfunc 0xD4), then nodes 0 and 2 parented to +0x58; +0x4C
     /// linked to the root and hidden (vfunc 0xD8(0)).
@@ -175,6 +212,8 @@ public sealed class ResultScene : ISceneTask
     /// <item>+0x94 ∈ {0, 4}: the rule header DAT_020AFEA0 + 0x812008 (bank 0x812000, display 0x0203B3E4) at 0x0216D780,
     /// DrawPrio 0x61000, under the root (0x02167570(motion, bank, display, parent, position, prio): DrawPrio prio·0x1000,
     /// 'SP01', shown, motion played, linked + parented).</item>
+    /// <item>Other +0x94: DAT_020AFEA0 + 0x81200B there, 0x811000 at 0x0216D7BC (0x22000, +0x5C) and the six numbers +0x88 at
+    /// 0x0216D81C + 12·k (0x811001 + digit, 0x21000, +0x5C): 8 px per digit, 4 px for a hidden zero in front.</item>
     /// <item>Per player i &lt; DAT_020AFE90 (node +0x38 + 4i; flag = stage work +0x0E[i] when battle setup +0x2D is set,
     /// else +0x0A[i]): CharaData_Create(3, stage work +0x12[i], 0x0203B3E4, 0, 0) (+0x60 + 4i) with DrawPrio 0x60000,
     /// motion base + 0 (FUN_0216638C), at 0x0216D7C8 + the node's position (not parented), moved 256 px out (even i to the
@@ -212,7 +251,27 @@ public sealed class ResultScene : ISceneTask
 
         int rule = BitConverter.ToInt32(battle, 0x10);                         // DAT_020AFEA0
         if (_mode is 0 or 4) Sprite(rule + 0x812008, Positions[0], 0x61, _root, LayerObj);
-        else _game.Platform.Log("Result: the communication header (+0x94 not 0/4) is not translated");
+        else
+        {
+            Sprite(rule + 0x81200B, Positions[0], 0x61, _root, LayerObj);
+            Sprite(0x811000, Positions[5], 0x22, _right, LayerG3);
+            for (int k = 0; k < 6; k++)
+            {
+                var (x, y) = Positions[13 + k];
+                var digits = new SpriteWidget[3];
+                for (int j = 0; j < 3; j++) digits[j] = Sprite(0x811001, (x + 8 * j, y), 0x21, _right, LayerG3);
+                bool any = false;
+                for (int j = 0, value = _points[k], unit = 100; j < 3; j++, value %= unit, unit /= 10)
+                {
+                    int d = value / unit;
+                    any |= d != 0;
+                    digits[j].SetMotion(0x811001 + d);
+                    digits[j].SetPixelPosition(x, y);
+                    digits[j].Visible = any || j == 2;
+                    x += any ? 8 : 4;
+                }
+            }
+        }
 
         int count = BitConverter.ToInt32(battle, 0);                           // DAT_020AFE90
         int local = BitConverter.ToInt32(battle, 8);                           // DAT_020AFE98
@@ -263,6 +322,7 @@ public sealed class ResultScene : ISceneTask
     {
         if (Finished) return;
         var elapsed = _game.Platform.Clock - _start;
+        if (_goOn is { } go && !go.MoveNext() && _goOn == go) _goOn = null;
         switch (_phase)
         {
             case Phase.FadeIn:
@@ -314,7 +374,8 @@ public sealed class ResultScene : ISceneTask
                 {
                     if (Music is 0x30 or 0x31) _game.Platform.Sound.FadeOutMusic(8);   // FUN_0207367C(8)
                     _game.Platform.Sound.ReleaseSceneSoundData();           // FUN_020735E4
-                    _game.Globals.Director.ExitCode = 0;            // +0x95
+                    _bar?.End();
+                    _game.Globals.Director.ExitCode = _code;
                     AlWidgetState.InputLockAll = false;
                     Finished = true;
                     return;
@@ -338,15 +399,78 @@ public sealed class ResultScene : ISceneTask
     }
 
     /// <summary>FUN_02087724 (<see cref="Scenes.CommState"/>).</summary>
-    private int CommState() => Scenes.CommState.Fun02087724(_game.Globals.Battle, _game.Platform.Log);
+    private int CommState() => Scenes.CommState.Fun02087724(_game.Comm);
 
     /// <summary>0x02167644.</summary>
     private void Next()
     {
+        AlWidgetState.InputLockAll = true;
         _game.Platform.Sound.PlayEffect(0x78, 0);
-        if (_mode != 0) return;                                     // comm branch: not translated
-        _game.Fade.Start(FadeKind.ToBlack, 1);                      // 0x021665B4
+        if (_mode == 0) Leave();
+        else if (_game.Comm.Wrappers.IsHost) _goOn ??= GoOn().GetEnumerator();
+        else SelectStandbyBar.SendCustom(_game);
+    }
+
+    /// <summary>0x021665B4.</summary>
+    private void Leave()
+    {
+        AlWidgetState.InputLockAll = true;
+        if (_mode != 0) _game.Comm.Wrappers.StopVoiceIfDone();
+        _game.Fade.Start(FadeKind.ToBlack, 1);
         _phase = Phase.FadeOut;
+        _goOn = null;
+    }
+
+    /// <summary>0x02166558: the host takes the group to the next deck select. <c>yield return</c> is a frame of
+    /// FUN_020883F4's wait.</summary>
+    private IEnumerable<int> GoOn()
+    {
+        var comm = _game.Comm.Wrappers;
+        comm.SendWiFiMessage102();
+        bool missing = comm.CheckMembers();
+        if (missing)
+        {
+            comm.SendWiFiMessage105();
+            comm.StopVoice();
+        }
+        if (_mode != 4)
+        {
+            comm.BeginExchange(_game.Globals.Save.Image.Data.AsSpan(0xAB8, 0x4C));
+            while (!comm.ExchangeDone) yield return 0;
+        }
+        if (!missing) comm.SetMatchingFlag();
+        comm.SendProceed();
+        GroupProceeds();
+    }
+
+    /// <summary>0x021676E8.</summary>
+    private void GroupProceeds()
+    {
+        _game.Comm.ClearReady();
+        _game.Comm.ClearProceed();
+        Leave();
+    }
+
+    /// <summary>0x02167688; <paramref name="raise"/>: 0x021676A0.</summary>
+    private void Broken(bool raise)
+    {
+        _code = 1;
+        _game.Comm.Wrappers.StopVoice();
+        if (raise) _game.Comm.Wrappers.RaiseError();
+        Leave();
+    }
+
+    /// <summary>0x021676A0.</summary>
+    private void MemberLeft()
+    {
+        if (!_game.Comm.Wrappers.IsWiFi) Broken(true);
+        else if (_game.Comm.Wrappers.IsHost && _bar!.CustomSeen) _goOn ??= GoOn().GetEnumerator();
+    }
+
+    /// <summary>0x021676FC: a guest wants to go on.</summary>
+    private void GuestAsks()
+    {
+        if (_game.Comm.Wrappers.IsHost && !_bar!.CustomSeen) _goOn ??= GoOn().GetEnumerator();
     }
 
     private void Draw()

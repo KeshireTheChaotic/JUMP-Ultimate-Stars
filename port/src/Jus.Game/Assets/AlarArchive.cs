@@ -4,6 +4,7 @@ using System.Text;
 namespace Jus.Game.Assets;
 
 /// <summary>One file inside an "ALAR" archive.</summary>
+[Net.SharedInSnapshots]
 public sealed record AlarEntry(int Id, byte Kind, string Name, int Offset, int Size)
 {
     /// <summary>Version 2: how many ids from <see cref="Id"/> on the resource serves (entry +0xC &amp; 0xFFFFFF, the
@@ -21,6 +22,7 @@ public sealed record AlarEntry(int Id, byte Kind, string Name, int Offset, int S
 /// 16-byte entries at +0x10 = {u16 index, u8 group, u8 kind ('@' DSTX texture, 'A' animation set),
 /// u32 offset, u32 size, u32 flags}; resource id = group &lt;&lt; 16 | index (e.g. 0x710000).
 /// Entry data is raw or DSCP-compressed.</summary>
+[Net.SharedInSnapshots]
 public sealed class AlarArchive
 {
     private readonly byte[] _data;
@@ -77,6 +79,7 @@ public sealed class AlarArchive
 /// <summary>Name/id lookup over mounted archives, falling back to the asset source — the native stand-in
 /// for the engine's resource registry (archives are mounted by FUN_020101f4, files found by
 /// FUN_02035c90(name)).</summary>
+[Net.SharedInSnapshots]
 public sealed class ResourceManager(IAssetSource files)
 {
     private readonly List<AlarArchive> _mounted = [];

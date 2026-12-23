@@ -59,10 +59,21 @@ public sealed class BattleCamera
     public void ClearTarget(int player) => _targets[player] = null;
 
     /// <summary>FUN_02152078(player): follow a player and jump straight to it. Returns 1 while held
-    /// (+0x2E bit 0, nothing changes), 0 when the player has no target.</summary>
+    /// (+0x2E bit 0, nothing changes), 0 when the player has no target.
+    /// <para>A watcher's number is its slot 4..7 (0x020AFE98 = FUN_0208C11C, set by ov07 0x0215A168). The original then reads
+    /// past the four targets at +0xC: 4 gives +0x1C, the target followed now; 5..7 give the position +0x20 / +0x24 / +0x28 as
+    /// a pointer, which is 0 when Battle_Add asks. Later (sudden death) it is not, and what the DS would read there is not
+    /// reproduced: the camera stays.</para></summary>
     public bool Follow(int player)
     {
         if ((Flags & 1) != 0) return true;
+        if (player >= _targets.Length)
+        {
+            if (player != _targets.Length || _target is null) return false;
+            Player = player;
+            (X, Y) = _target();
+            return true;
+        }
         var t = _targets[player];
         if (t is null) return false;
         _target = t;

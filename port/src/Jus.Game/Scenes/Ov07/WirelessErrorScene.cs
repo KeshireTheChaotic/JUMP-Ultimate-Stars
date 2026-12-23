@@ -3,8 +3,8 @@ using Jus.Game.Engine;
 
 namespace Jus.Game.Scenes.Ov07;
 
-/// <summary>Scene 42, native wireless-error branch: ov07 0x02165158 / 0x0216535C,
-/// arm9 FUN_0208C310. The WFC-connected branch requires the untranslated ov10 link.</summary>
+/// <summary>Scene 42 without a Wi-Fi session: ov07 0x02165158 / 0x0216535C, arm9 FUN_0208C310. With one it is
+/// <see cref="WiFiErrorScene"/>.</summary>
 public sealed class WirelessErrorScene : ISceneTask
 {
     private readonly JusGame _game;
@@ -15,6 +15,8 @@ public sealed class WirelessErrorScene : ISceneTask
     public WirelessErrorScene(JusGame game)
     {
         _game = game;
+        game.Comm.Close();                                        // FUN_0208B784(1)
+        game.Comm.Wrappers.SleepAllowed = true;                   // FUN_02086C24
         var res = new ResourceManager(game.Platform.Assets);
         res.Mount("Commu/error_2d.aar");
         var bank = new DstxBank(res.Read(0x8FF000, (byte)'@'));

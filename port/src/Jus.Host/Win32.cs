@@ -10,7 +10,14 @@ internal static partial class Win32
     public const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_PAINT = 0x000F, WM_CLOSE = 0x0010,
         WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105,
         WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_KILLFOCUS = 0x0008,
-        WM_QUIT = 0x0012;
+        WM_QUIT = 0x0012, WM_TIMER = 0x0113, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+
+    [LibraryImport("user32.dll")]
+    public static partial nint SetTimer(nint hwnd, nint id, uint milliseconds, nint callback);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool KillTimer(nint hwnd, nint id);
     public const uint PM_REMOVE = 1;
     public const uint DIB_RGB_COLORS = 0, SRCCOPY = 0x00CC0020;
     public const int COLORONCOLOR = 3, TRANSPARENT = 1;

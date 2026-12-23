@@ -24,13 +24,13 @@ namespace Jus.Game.Scenes.Ov05;
 public sealed class KomaBookScene : ISceneTask
 {
     private readonly JusGame _game;
-    private JPowerListPanels? _panels;
+    private KomaListPanels? _panels;
     private KomaList? _list;
     private readonly TileBackground? _listBg;
     private Action? _step;
     private readonly KomaStateView _state;
     public int StatePage=>_state.Page;
-    public JPowerListPanels? Panels=>_panels;
+    public KomaListPanels? Panels=>_panels;
     public (int Base,int Effective,int SP,int FaceMotion)? Status=>_state.Status;
 
     public KomaBookScene(JusGame game)

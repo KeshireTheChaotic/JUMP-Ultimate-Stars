@@ -83,6 +83,8 @@ public interface IBattleStatusWorld
     int Rank(int player);
     /// <summary>The local player's character (battle work +0xDC + 4·(+0x15C)).</summary>
     BattleCharacter? LocalChara { get; }
+    /// <summary>FUN_02087724() == 2: this machine only watches a group's battle.</summary>
+    bool Watching => false;
     /// <summary>FUN_02031070 on the battle generator.</summary>
     uint Random();
     /// <summary>FUN_0206C7FC(id, x, y, 0).</summary>

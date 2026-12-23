@@ -177,13 +177,60 @@ public sealed class ComicDeck
         return PlaceOk;
     }
 
-    /// <summary>FUN_02076dd8: place while editing, then recompute (+0x10 / +0x100 from the power passes are
-    /// not produced: FUN_020772e4 / FUN_02077768 are not translated).</summary>
+    /// <summary>FUN_02076dd8: place while editing, then recompute. +0x10 = FUN_020772e4 found a partner pair
+    /// (<see cref="AnyPartners"/>, only when <see cref="PartnerPersons"/> is set); +0x100 from FUN_02077768 is
+    /// not produced (not translated).</summary>
     public uint PlaceAndUpdate(int id, int x, int y, int flags)
     {
         uint r = Place(id, x, y, flags);
-        if ((r & 0xF0000000) == 0) Recompute();
+        if ((r & 0xF0000000) == 0)
+        {
+            Recompute();
+            if (AnyPartners()) r |= 0x10;
+        }
         return r;
+    }
+
+    /// <summary>The chr_b record's partner person ids (+8, +0xA, +0xC) of a battle character (FUN_02077178 reads
+    /// them from DAT_0214BD80 +0x40); null = the partner pass is not available.</summary>
+    public Func<int, (short, short, short)>? PartnerPersons { get; set; }
+    /// <summary>arm9 0x02092E34: 4 × {s8 dx, s8 dy}, the neighbour offsets FUN_02077178 tries.</summary>
+    public sbyte[]? NeighbourOffsets { get; set; }
+
+    /// <summary>FUN_02077178(deck, node, out[3]): for a battle node (kind 0), the first neighbour of any of its
+    /// cells (offsets <see cref="NeighbourOffsets"/>, in cell then offset order) whose koma person (+2) is the
+    /// chr_b partner of slot i; returns the number found. Other kinds: 0 and the slots are left as they are.</summary>
+    public int Partners(DeckNode node, DeckNode?[] slots)
+    {
+        if (node.Kind != 0 || PartnerPersons is null || NeighbourOffsets is null) return 0;
+        int found = 0;
+        slots[0] = slots[1] = slots[2] = null;
+        var (p0, p1, p2) = PartnerPersons(node.Koma.Character);
+        short[] persons = [p0, p1, p2];
+        for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 5; col++)
+            {
+                if (node.Shape.Cell(col, row) == 0) continue;
+                for (int d = 0; d < 4; d++)
+                {
+                    int x = col + node.X + NeighbourOffsets[d * 2], y = row + node.Y + NeighbourOffsets[d * 2 + 1];
+                    if (x < 0 || x >= 5 || y < 0 || y >= 4) continue;
+                    var n = _grid[y * Columns + x];
+                    if (n is null || n == node) continue;
+                    for (int i = 0; i < 3; i++)
+                        if (slots[i] is null && (short)n.Koma.Person == persons[i]) { found++; slots[i] = n; }
+                }
+            }
+        return found;
+    }
+
+    /// <summary>FUN_020772e4's result: some placed node has a partner (its HP pass is not translated).</summary>
+    public bool AnyPartners()
+    {
+        var slots = new DeckNode?[3];
+        bool any = false;
+        foreach (var n in _placed) if (Partners(n, slots) != 0) any = true;
+        return any;
     }
 
     /// <summary>FUN_020770a8(deck, x, y): take the koma covering a cell off the page; returns its record.</summary>
@@ -213,9 +260,12 @@ public sealed class ComicDeck
     /// <summary>FUN_020773ac(deck, seal, x, y): put seal 0 (leader, battle koma only), 1 (0x20) or 2 (0x40) on
     /// the koma at a cell. Help koma take no seal. Seals 1 and 2 exclude each other on one koma; each seal is
     /// unique in the deck (FUN_020774c4 clears it everywhere first).</summary>
-    public bool Seal(int seal, int x, int y)
+    public bool Seal(int seal, int x, int y) => Seal(seal, x, y, out _);
+
+    /// <summary>As above; <paramref name="node"/> = the sealed node (FUN_020773ac's out parameter).</summary>
+    public bool Seal(int seal, int x, int y, out DeckNode? node)
     {
-        var node = At(x, y);
+        node = At(x, y);
         if (node is null || node.Kind == 2) return false;
         if (seal == 0 && node.Kind != 0) return false;
         if (seal == 1 && (node.Flags & 0x40) != 0) ClearSeal(2);
@@ -224,6 +274,13 @@ public sealed class ComicDeck
         node.Flags |= SealBits[seal];
         Recompute();
         return true;
+    }
+
+    /// <summary>FUN_02077494(deck, seal): take a seal off every koma (FUN_020774c4), then the passes.</summary>
+    public void RemoveSeal(int seal)
+    {
+        ClearSeal(seal);
+        Recompute();
     }
 
     /// <summary>FUN_020774c4.</summary>

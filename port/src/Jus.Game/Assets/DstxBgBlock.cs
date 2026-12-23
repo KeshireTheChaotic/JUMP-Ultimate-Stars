@@ -10,9 +10,11 @@ namespace Jus.Game.Assets;
 /// tile and palette offsets (+0x50 &gt;&gt; 5, +0x54 &gt;&gt; 5 · 0x1000), plus one per column.</item>
 /// <item>Tile order inside the block is row-major with a stride of the block width. This is the order in which
 /// FUN_02043C7C converts the same block to OBJ parts: its tile counter keeps running across rows.</item>
+/// <item>A bank of type 5 or 6 has a map per cell (FUN_02045220): its value takes the place of the running counter
+/// (FUN_02040B3C / FUN_02040E94).</item>
 /// </list>
-/// Natively the VRAM offsets are not needed: the tile indexes the texture and the palette field selects a
-/// 16-colour palette of it. Colour 0 is transparent (BG layer).
+/// Natively the tile offset is not needed (the tile indexes the texture); the palette offset is
+/// <see cref="DsigImage.FirstPalette"/>. Colour 0 is transparent (BG layer).
 /// </summary>
 public static class DstxBgBlock
 {
@@ -25,12 +27,13 @@ public static class DstxBgBlock
         var blk = bank.Blocks[cell];
         var tex = bank.Texture;
         var px = screen.Pixels;
-        int pal = entryBase >> 12;
-        bool hf = (entryBase & 0x400) != 0, vf = (entryBase & 0x800) != 0;
+        var data = bank.BlockData(cell);
         for (int ty = 0; ty < blk.Height; ty++)
             for (int tx = 0; tx < blk.Width; tx++)
             {
-                int tile = (entryBase & 0x3FF) + ty * blk.Width + tx;
+                int i = ty * blk.Width + tx, entry = entryBase + (data is not null ? data[i] : i);
+                int tile = entry & 0x3FF, pal = (entry >> 12) + tex.FirstPalette & 0xF;
+                bool hf = (entry & 0x400) != 0, vf = (entry & 0x800) != 0;
                 for (int py = 0; py < 8; py++)
                 {
                     int sy = y + ty * 8 + py;
@@ -41,8 +44,8 @@ public static class DstxBgBlock
                         if ((uint)sx >= IScreen.Width) continue;
                         int c = tex.Pixel(tile, hf ? 7 - pxl : pxl, vf ? 7 - py : py);
                         if (c == 0) continue;
-                        int i = tex.Is8Bpp ? c : pal * 16 + c;
-                        if ((uint)i < (uint)paletteBgra.Length) px[sy * IScreen.Width + sx] = paletteBgra[i];
+                        int ink = tex.Is8Bpp ? c : pal * 16 + c;
+                        if ((uint)ink < (uint)paletteBgra.Length) px[sy * IScreen.Width + sx] = paletteBgra[ink];
                     }
                 }
             }

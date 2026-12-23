@@ -868,7 +868,7 @@ public sealed class JPowerScene : ISceneTask
         foreach (var o in _bottomObjs) o.Actor.Update();
         foreach (var o in _topObjs) o.Actor.Update();
         foreach (var g in _cursorGlow) g.Update();
-        // FUN_02163900: SE 0x78/3 when the focus changed and input is not locked
+        // FUN_02163900: SE 0x78/3 when the skin had another widget (+0x9C) before and input is not locked
         if (_focus != _skinFocus)
         {
             if (_skinFocus is not null && _focus is not null && !Locked) _game.Platform.Sound.PlayEffect(0x78, 3);
