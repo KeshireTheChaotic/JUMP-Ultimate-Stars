@@ -30,8 +30,9 @@ namespace Jus.Game.Scenes.Ov05;
 ///   (8, (kinds 3/4/6..9 ? 0x10 : 8) + 0x10·i); buttons 0x40×0x18 at x = 0x38 + 0x50·i (kind 1) or
 ///   0x18 + 0x48·i (kind 2), y = height − 0x20 (FUN_021bbe54).
 ///
-/// Original tile art, button palette gradients and touch focus are translated. Remaining: screen effect
-/// FUN_02073f24 (+0xA5) and hardware composition; touch on the buttons (+0xAA = 0: focus
+/// Original tile art, button palette gradients and touch focus are translated, and the screen effect +0xA5
+/// (<see cref="DimBackground"/>): FUN_02073F24(0x12 / 0x11, 0, 0x3E) (pairs 0x021D0114, masks 0x021D0128) darkens everything
+/// but BG0 to half in four steps when the window is built and back in FUN_021BBCCC. Remaining: touch on the buttons (+0xAA = 0: focus
 /// first, then decide, FUN_021b6fe4); which touch phase (press 0x10000 or release 0x20000) decides the message
 /// widget — the port uses the touch-down frame. Whether keys reach the buttons during the slide-in is not
 /// resolved; the port takes input only once the window waits. The order of the window task and the scene

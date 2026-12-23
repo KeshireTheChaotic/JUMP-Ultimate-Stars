@@ -1,5 +1,6 @@
 ﻿using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov00;
 using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov03;
@@ -13,7 +14,7 @@ public sealed class JArenaRankBeforeJob : IJArenaJob
     private readonly TileBackground _bg,_direction;
     private readonly (DstxBank Bank,AlmtMotionSet Motions) _art,_emblem,_buttons;
     private readonly SpriteActor _emblemActor,_roundLabel,_groupLabel,_numberPlate,_button;
-    private readonly JArenaInfoPanel _info;
+    private readonly CommonInfo _info;
     private int _phase,_frame,_slide,_delay;
     public int Group{get;}
     public int Round{get;}
@@ -31,19 +32,24 @@ public sealed class JArenaRankBeforeJob : IJArenaJob
         _roundLabel=new(_art.Bank,_art.Motions,0x820000){X=172,Y=96};
         _groupLabel=new(_art.Bank,_art.Motions,0x820003+Group){X=172,Y=96};
         _numberPlate=new(_art.Bank,_art.Motions,0x820000+(Round>=10?2:1)){X=172,Y=96};
-        _button=new(_buttons.Bank,_buttons.Motions,0x510014){X=192,Y=192};
-        _info=new(_game,4,1,-1);
-        _info.SetMessage(0x32+Group);
+        _button=new(_buttons.Bank,_buttons.Motions,0x510014){X=256,Y=192};
+        _info=new(_game,4,-1,title: 1);
+        _info.Show(0x32+Group,RoundText(Round));
         Participants=ArenaTournamentSetup.Prepare(_game,Group);
         _game.Platform.Sound.PlayAuxiliarySequence(0x3B);
         _game.Fade.Start(FadeKind.FromBlack,1);
     }
+    /// <summary>0x02151330..0x02151434: the round number for the message's "%", in full-width Shift-JIS digits (table 0x0215DE84:
+    /// 0x824F + digit); the tens digit only from round 10 on.</summary>
+    public static byte[] RoundText(int round)=>round>=10
+        ?[0x82,(byte)(0x4F+round/10),0x82,(byte)(0x4F+round%10)]
+        :[0x82,(byte)(0x4F+round%10)];
     public void Update()
     {
         ++_frame;
         if(_slide<8)_slide++;
         if(_phase==0){if(_game.Fade.Step())_phase=1;}
-        else if(Ready&&(_game.Platform.Input.Trigger&PadButtons.A)!=0)
+        else if(Ready&&((_game.Platform.Input.Trigger&PadButtons.A)!=0||JArenaScene.TouchesButton(_game.Platform.Input)))   // box 0x0215DE50
         {
             _button.SetMotion(0x510015);_game.Platform.Sound.PlayEffect(0x78,0);_phase=2;_delay=4;
         }

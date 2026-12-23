@@ -30,11 +30,15 @@ public abstract class OptionSubScreen
     private readonly PadRepeat _repeat = new();
     /// <summary>This frame's message-0x80000002 keys: trigger | repeat (FUN_02029234, <see cref="PadRepeat"/>).</summary>
     protected uint PadTR { get; private set; }
+    /// <summary>The panel's scroll bar, and what this frame's touch asked of it.</summary>
+    public virtual ScrollBarWidget? ListBar => null;
+    protected (bool Hit, ScrollCommand Command, int Value) BarTouch { get; private set; }
 
     /// <summary>One frame of the panel's input (only while it is unlocked); the pad repeat is sampled every frame.</summary>
     public void Update(InputState input)
     {
         PadTR = (uint)input.Trigger | _repeat.Update((uint)input.Held);
+        BarTouch = ListBar?.Touch(input, Locked || _closing) ?? default;
         if (!Locked && !_closing) HandleInput(input);
     }
 
@@ -88,9 +92,9 @@ public abstract class OptionSubScreen
 /// - Right/Left (+0x141, vfunc 0x1A4 = FUN_021AEDA4(±1)): a page of 7 (see <see cref="Page"/>).
 /// - Set index (vfunc 0x198 = FUN_021AE228) scrolls by whole rows to keep a margin of one row
 ///   (see <see cref="Scroll"/>); set top (vfunc 0x1A0 = 0x021AEBD4) clamps to 0..count − page.
-/// Not translated (unknown): the scroll bar (0x021AF358 / FUN_02159AA4 / FUN_02159D0C: sprites
-/// 0xB10000/2/4) is not drawn. The names of the random and close entries come from the exported JUS
-/// tables (ov12 0x021D4084, ov00 0x02161674).
+/// - Scroll bar (<see cref="ScrollBar"/>, FUN_02159AA4) at (0x88, -6): arrows 0xB10000 / 0xB10004 at y 0xD / 0x7A, thumb
+///   0xB10002 (FUN_02159D0C), length 0x87, end margin 0xD; hidden while all rows fit.
+/// The names of the random and close entries come from the exported JUS tables (ov12 0x021D4084, ov00 0x02161674).
 /// </summary>
 public sealed class InfoCharaScreen : OptionSubScreen
 {
@@ -99,13 +103,16 @@ public sealed class InfoCharaScreen : OptionSubScreen
     private readonly List<int> _entries = [];           // +0x20
     private readonly List<Widget> _rows = [];
     private readonly SpriteWidget _cursor;
+    private readonly ScrollBarWidget _bar;
     private int _focus, _top;
     private int _chosen, _windowChara;                  // +0x1D, +0x1E
     private int _pending, _shown, _countdown, _message; // +0x1C, +0x1F, +0x14, +0x10
 
     public IReadOnlyList<int> Entries => _entries;
     public int Selected => _focus;
+    public int Top => _top;
     public int Chosen => _chosen;
+    public override ScrollBarWidget? ListBar => _bar;
 
     public InfoCharaScreen(OptionScene option, JusGame game) : base(option, game)
     {
@@ -129,6 +136,15 @@ public sealed class InfoCharaScreen : OptionSubScreen
             _rows.Add(row);
         }
         _cursor = Group.Add(new SpriteWidget(option.DelBank, option.DelMotions, 0xB10006) { DrawPrio = 0x82000 });
+        SpriteWidget Bar(int motion, int y, int prio)
+        {
+            var w = new SpriteWidget(option.DelBank, option.DelMotions, motion) { DrawPrio = prio << 12 };
+            w.SetPixelPosition(0, y);
+            return w;
+        }
+        _bar = Group.Add(new ScrollBarWidget(new ScrollBar(0x87, 0xD, 0x25) { Box = (-9, 0, 9, 0x87), ThumbBox = (-9, 0, 9, 0x25) },
+            Bar(0xB10002, 0x12, 0x81), Bar(0xB10000, 0xD, 0x81), Bar(0xB10004, 0x7A, 0x81)));
+        _bar.SetPixelPosition(ListX + 0x88, ListY - 6);
         // FUN_021595A8
         _chosen = option.Helper;
         _windowChara = option.Info.Character;
@@ -203,11 +219,27 @@ public sealed class InfoCharaScreen : OptionSubScreen
             _rows[i].Visible = i >= _top && i < _top + Rows;
         }
         _cursor.SetPixelPosition(ListX + 0x46, ListY + (_focus - _top) * 0x10 + 8);
+        _bar.Place(_top, _rows.Count, Rows);                          // vfunc 0x178 = 0x021AEAE8
+    }
+
+    /// <summary>The list's message handler vfunc_31 0x021AC85C: every message sounds (FUN_021B7714 with 0x10000).</summary>
+    private void Scrolled(ScrollCommand command, int value)
+    {
+        if (command == ScrollCommand.None || command == ScrollCommand.To && value == _top) return;
+        Game.Platform.Sound.PlayEffect(0x78, 3);
+        if (command == ScrollCommand.Page) { Page(value); return; }
+        int top = ScrollBar.Target(command == ScrollCommand.Row ? _top + value : value, _rows.Count, Rows, wrap: command == ScrollCommand.Row);
+        if (top == _top) return;
+        _top = top;
+        if (_focus < top + Margin) Focus(top + Margin);
+        else if (top - Margin + Rows - 1 < _focus) Focus(top - Margin + Rows - 1);
+        Layout();
     }
 
     protected override void HandleInput(InputState input)
     {
         uint trg = (uint)input.Trigger;
+        if (BarTouch.Hit) { Scrolled(BarTouch.Command, BarTouch.Value); return; }
         if (input.TouchTrigger)
         {
             for (int i = 0; i < _rows.Count; i++)
@@ -463,8 +495,7 @@ public sealed class SaveDeleteScreen : OptionSubScreen
 ///   focused button is pressed, another one is focused (FUN_021B7714(0x10000): SE 0x78/3 through the hook).
 /// - 0x021BBB48 waits for +0xA6, then 0x021BBCCC (one frame) and the close slide 0x021BBD28 (8 frames), which
 ///   sets +0xA7 (FUN_021BAD2C = ended) and unlocks input. Yes = +0xA0 == 0 (FUN_021BACFC).
-/// Not translated: the window's drawing (frame tiles, text, cursor sprites); the port draws a plain box
-/// with the message number and the button indices.
+/// The window itself is the shared <see cref="Jus.Game.Scenes.Ov05.Ov05MessageWindow"/>.
 /// </summary>
 public sealed class CommonWindowYesNo(JusGame game)
 {

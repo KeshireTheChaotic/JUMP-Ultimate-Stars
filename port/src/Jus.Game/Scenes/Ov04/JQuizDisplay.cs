@@ -429,7 +429,8 @@ public sealed class JQuizResultSign : Widget
 
     public bool Done => _motion < 0;
     public int Shown => _motion;
-    public void Show(int motion) => (_motion, _left) = (motion, 0x3C);
+    /// <param name="frames">0x3C; the pause (0x021574B8) shows the wrong sign for 0x28.</param>
+    public void Show(int motion, int frames = 0x3C) => (_motion, _left) = (motion, frames);
     protected override void Step() { if (_motion >= 0 && _left-- == 0) _motion = -1; }
 
     public override void Draw(IScreen screen)
@@ -625,6 +626,13 @@ public sealed class JQuizAnswerPlate
         StopBlink();
         _marker.SetPixelPosition(0x80, row * RowStep + 0x19);
         _marker.Visible = true;
+    }
+
+    /// <summary>0x02154448: this machine's answer was wrong.</summary>
+    public void MarkWrong()
+    {
+        StopBlink();
+        MarkerColour(1);
     }
 
     /// <summary>0x02154750: marker colours, set 0 or 1.</summary>
@@ -889,5 +897,170 @@ public sealed class JQuizRankBubble : Widget
         var (wx, wy) = WorldPosition;
         ReadOnlySpan<int> motion = [_rank + 0x12, 0x20, _time / 100 + 0x16, _time / 10 % 10 + 0x16, _time % 10 + 0x16];
         for (int i = 0; i < _parts.Length; i++) _bank.Draw(screen, motion[i], (wx >> 12) + _parts[i].X, (wy >> 12) + _parts[i].Y);
+    }
+}
+
+/// <summary>JQuizCommonTime 0x02150B94: minutes, seconds and hundredths in eight parts that end at the widget's x (layout
+/// 0x02150D9C); parts 2 and 5 are separators. Without a time every digit shows the motion <paramref name="empty"/>, if there is
+/// one (0x02150E8C).</summary>
+public sealed class JQuizTime(JQuizBank bank, int digits, int empty, int separator, int width, int height, int separatorWidth) : Widget
+{
+    private int _frames;
+    /// <param name="frames">Sixtieths of a second.</param>
+    public void Set(int frames) => _frames = frames;
+    public int Frames => _frames;
+
+    public override void Draw(IScreen screen)
+    {
+        var (wx, wy) = WorldPosition;
+        int x = (wx >> 12) - 6 * width - 2 * separatorWidth, y = (wy >> 12) - height / 2;
+        ReadOnlySpan<int> value = [_frames / 3600, _frames % 3600 / 60, _frames % 60 * 100 / 60];
+        for (int i = 0; i < 8; i++)
+        {
+            bool point = i is 2 or 5;
+            int half = (point ? separatorWidth : width) / 2, v = Math.Min(value[i / 3], 99);
+            x += half;
+            bank.Draw(screen, point ? separator : _frames == 0 && empty >= 0 ? empty : digits + (i % 3 == 0 ? v / 10 : v % 10), x, y);
+            x += half;
+        }
+    }
+}
+
+/// <summary>JQuizMainSingleScore 0x021577A0: the player's name and the number of right answers at the bottom of the top
+/// screen. Its plate shines while an answer waits for its judgement and blinks when it was right.</summary>
+public sealed class JQuizSingleScore
+{
+    private readonly JQuizScoreDisplay _score;
+    private readonly PaletteAnimation _solid, _blink;                                 // +0x10, +0x0C
+    private PaletteAnimation? _effect;
+
+    public JQuizSingleScore(JQuizBank bank, AlftFont font, ReadOnlySpan<byte> name, Widget parent)
+    {
+        _score = parent.Add(new JQuizScoreDisplay(bank, 4, 0x1C, 0xE, 0x12) { DrawPrio = 0x6E << 12, Speed = 0x19, Mode = 3 });
+        _score.SetPixelPosition(0xDA, 0xB5);
+        _score.SetNow(0);
+        var text = parent.Add(new Ov07.NameWidget(font, 0) { DrawPrio = 0x6E << 12 });
+        text.SetPixelPosition(0x46, 0xA4);
+        text.Set(name);
+        bank.Sprite(parent, 0x3A, 0xA0, 0xAC, 0x80);
+        _solid = new PaletteAnimation(bank.Bank.Texture, 0x21, 1, 7);
+        _blink = new PaletteAnimation(bank.Bank.Texture, 0x21, 1, 6);
+    }
+
+    public int Shown => _score.Target;
+    public void SetNow(int value) => _score.SetNow(value);                            // 0x02157A5C
+    public void SetTarget(int value) => _score.SetTarget(value);                      // 0x02157A44
+
+    private void Run(PaletteAnimation? effect)
+    {
+        _effect?.Reset();
+        _effect = effect;
+    }
+
+    /// <summary>0x02157B10.</summary>
+    public void Answered()
+    {
+        Run(_solid);
+        _solid.P16 = 0x7FFF;
+    }
+
+    /// <summary>0x02157A74.</summary>
+    public void Right(int times)
+    {
+        Run(_blink);
+        (_blink.P16, _blink.P18, _blink.Dir19, _blink.P1B, _blink.P1A) = (0x7FFF, 6, 1, (byte)times, 0);
+    }
+
+    /// <summary>0x02157B48.</summary>
+    public void EffectsOff() => Run(null);
+
+    public void Update() => _effect?.Update();
+}
+
+/// <summary>
+/// JQuizMainSinglePause 0x021588C4: the pause menu on the touch screen (jquiz/quiz_pose_obj.aar). The panel holds the text of
+/// the three items; they are widgets without a picture at (0x80, 0x4E + 0x16·i) with the box 0x02161214, which the overlay's
+/// static initializer 0x021605E4 fills in. The first touch moves the focus, a touch on the focused item takes it. B (the
+/// panel's key, 0x0215921C) and Start (a hidden widget, index 0) both go on with the quiz.
+/// The focus skin 0x8F0001 (0x02158FF0) lies on the focused item; 0x02159050 plays SE 0x78/3 when it moves while it is shown.
+/// </summary>
+public sealed class JQuizPauseMenu
+{
+    private readonly Widget _group;
+    private readonly Widget[] _items = new Widget[3];
+    private readonly SpriteWidget _cursor;
+    private readonly FocusFollow<Widget> _follow = new();
+    private readonly PaletteAnimation _glow;
+    private readonly JusGame _game;
+    private (int Selection, int Effect)? _pressed;                                    // message 0x80011001 comes a frame later
+
+    public JQuizPauseMenu(JusGame game, ResourceManager resources, Widget parent, int layer)
+    {
+        _game = game;
+        var bank = new JQuizBank(resources, "jquiz/quiz_pose_obj.aar", 0x8F0000);
+        _group = parent.Add(new Widget { Visible = false });
+        bank.Sprite(_group, 0, 0x80, 0x60, 0x80, layer);
+        for (int i = 0; i < 3; i++)
+        {
+            _items[i] = _group.Add(new Widget { TouchBox = (-0x43, -9, 0x41, 8) });
+            _items[i].SetPixelPosition(0x80, 0x4E + 0x16 * i);
+        }
+        _cursor = bank.Sprite(_group, 1, 0x80, 0x4E, 0x10, layer, false);
+        _glow = new PaletteAnimation(bank.Bank.Texture, 0x11, 3, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
+    }
+
+    public bool IsOpen => _group.Visible;
+    public int Focus { get; private set; }
+    /// <summary>+0x1C: 0 the question is given up, 1 a new round, 2 back to the top; −1 = nothing yet.</summary>
+    public int Selection { get; private set; } = -1;
+
+    /// <summary>0x02158F6C after its frame.</summary>
+    public void Open()
+    {
+        (Selection, _group.Visible, _pressed) = (-1, true, null);
+        SetFocus(0);
+    }
+
+    private void SetFocus(int item)
+    {
+        Focus = item;
+        _follow.Request(_items[item]);
+    }
+
+    public void Input(InputState input, uint repeated)
+    {
+        if (_pressed is { } p)
+        {
+            _game.Platform.Sound.PlayEffect(0x78, p.Effect);
+            (Selection, _pressed, _group.Visible, _cursor.Visible) = (p.Selection, null, false, false);
+        }
+        if (!IsOpen) return;
+        if (input.TouchTrigger)
+        {
+            int hit = Array.FindIndex(_items, w => w.Contains(input.TouchX, input.TouchY));
+            if (hit >= 0)
+            {
+                if (hit == Focus) _pressed = (hit, 0);
+                else SetFocus(hit);
+                return;
+            }
+        }
+        if ((repeated & (uint)PadButtons.B) != 0) _pressed = (0, 1);
+        else if ((repeated & (uint)PadButtons.Start) != 0) _pressed = (0, 0);
+        else if ((repeated & (uint)PadButtons.Down) != 0) SetFocus(Focus < 2 ? Focus + 1 : 0);     // 0x0215912C
+        else if ((repeated & (uint)PadButtons.Up) != 0) SetFocus(Focus < 1 ? 2 : Focus - 1);
+        else if ((input.Trigger & PadButtons.A) != 0) _pressed = (Focus, 0);
+    }
+
+    public void Update()
+    {
+        _glow.Update();
+        if (!IsOpen) return;
+        _follow.Update((item, _) =>
+        {
+            if (_cursor.Visible) _game.Platform.Sound.PlayEffect(0x78, 3);
+            (_cursor.X, _cursor.Y) = (item.X, item.Y);
+        });
+        _cursor.Visible = true;                                                       // 0x021590CC
     }
 }

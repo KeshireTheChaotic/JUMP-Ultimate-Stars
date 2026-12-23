@@ -42,11 +42,8 @@ namespace Jus.Game.Scenes.Ov01;
 /// Port notes: the A key puts the button into state 4 (the ov12 key dispatch is replaced by the trigger check, as in
 /// <see cref="JGalaxyResultScene"/>); jus_TagDLST sleeps are counted per frame before the widgets update.
 ///
-/// Not translated: BG1's result/result_dir.dtx
-/// blocks (FUN_021675E8 → FUN_02032A4C: DSTX block cells by index 0–3 on BG1 at 0x0216D804 / 0x0216D864; the block
-/// placement is not ported) and their palette animation result/result_dir.bin (+0x78); CommonEffect_Init(+0x34);
-/// the empty nodes +0x50 / +0x54 (their delayed slides move nothing visible); node DrawPrio values (+0x58 0xA0000,
-/// +0x4C 0xE0000); touch.
+/// Not translated: CommonEffect_Init(+0x34) (no visible effect found); the empty nodes +0x50 / +0x54 (their delayed slides
+/// move nothing visible); node DrawPrio values (+0x58 0xA0000, +0x4C 0xE0000).
 /// </summary>
 public sealed class ResultScene : ISceneTask
 {
@@ -78,6 +75,9 @@ public sealed class ResultScene : ISceneTask
     private readonly List<(Ov06CharaSprite Sprite, int Base)> _charas = [];
     private readonly List<(int Sleep, Widget Target, Tween Tween)> _sleeping = [];        // jus_TagDLST
     private readonly List<PaletteAnimation> _paletteAnims = [];
+    private readonly byte[] _dirRaw;                                                       // +0x1C, result/result_dir.dtx
+    private readonly DstxBank _dir;
+    private readonly List<(Widget Node, int Cell, (int X, int Y) At)> _dirs = [];
     private readonly Dictionary<int, (DstxBank Bank, AlmtMotionSet Motions)> _banks = [];
     private readonly SpriteWidget _button;
     private Phase _phase = Phase.FadeIn;
@@ -107,6 +107,10 @@ public sealed class ResultScene : ISceneTask
 
         _vs = Background("result/result_vs", _mode == 0 ? null : "result/t_result_vs.ncl");
         _info = Background("info/bg", _mode == 0 ? "JArena/arena_bg.ncl" : "Commu/com_bg.ncl");
+        _dirRaw = _res.Read("result/result_dir.dtx");
+        _dir = new DstxBank(_dirRaw);
+        if (_mode != 0) ApplyNcl(_dir.Texture, _res.Read("result/t_result_dir.ncl"));
+        _paletteAnims.AddRange(PaletteAnimation.Load(_dir.Texture, _res.Read("result/result_dir.bin")));   // +0x78
         BuildTop();
         Rank = new ResultRankPanel(game, _mode == 0 ? 0 : 1, _ => CommState());
         if (_mode != 0)
@@ -295,6 +299,8 @@ public sealed class ResultScene : ISceneTask
                 var tween = new Tween(LinearInterpolator.Linear, [w.X, w.Y], [tx, ty], 8, 0xB, false, v => { w.X = v[0]; w.Y = v[1]; });
                 _sleeping.Add((8, w, tween));                                   // jus_TagDLST(…, 8, 1)
             }
+            // 0x021675E8: block cell (0 / 1, flag set 2 / 3; odd players the second) under the node
+            _dirs.Add((node, (i & 1) + (flag == 0 ? 0 : 2), Positions[(i & 1) == 0 ? 11 : 19]));
             Sprite(flag == 0 ? 0x81100B : 0x81100C, Positions[i + 7], 0xE0, _disp, LayerG3);
             Sprite(flag + 0x812000, (0, 0), 0xA0, node, LayerObj);
             Sprite(flag + 0x812004, (0, 0), 0x62, node, LayerObj);
@@ -366,7 +372,8 @@ public sealed class ResultScene : ISceneTask
                 }
                 break;
             case Phase.Ready:
-                if (!AlWidgetState.InputLockAll && NextEnabled && _game.Platform.Input.Trigger.HasFlag(PadButtons.A))
+                if (!AlWidgetState.InputLockAll && NextEnabled && (_game.Platform.Input.Trigger.HasFlag(PadButtons.A)
+                    || _game.Platform.Input.TouchTrigger && _button.Contains(_game.Platform.Input.TouchX, _game.Platform.Input.TouchY)))   // +0xAA = 1
                     _button.State.SetState(_button, 4);              // shortcut key 0x10
                 break;
             case Phase.FadeOut:
@@ -481,9 +488,20 @@ public sealed class ResultScene : ISceneTask
         _info.ScrollY = -(_infoNode.Y >> 12);
         _compositor.Compose(p.TopScreen, 0,
         [
+            new(1, 1, DrawDirs),
             new(2, 2, s => _vs.DrawOver(s)),
             new(3, 3, s => _info.Draw(s)),
         ], _top, LayerObj, LayerG3, new(0, 0, 0, 0, 0));
         Rank.Draw(p.BottomScreen);
+    }
+
+    /// <summary>The blocks on BG1: whole tiles (jus_TagSPDB::vfunc_07 takes the position >> 15).</summary>
+    private void DrawDirs(IScreen screen)
+    {
+        foreach (var (node, cell, at) in _dirs)
+        {
+            var (x, y) = node.WorldPosition;
+            DstxBgBlock.Draw(screen, _dir, cell, DstxBgBlock.ReadEntry(_dirRaw, cell), x + (at.X << 12) >> 15 << 3, y + (at.Y << 12) >> 15 << 3, _dir.Texture.Palette);
+        }
     }
 }

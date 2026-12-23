@@ -18,6 +18,7 @@ internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage
     public ISaveStorage Save => save;
     public IAssetSource Assets => assets;
     public ISound Sound => sound;
+    public string? OwnerName { get; init; }
     public void Log(string message) => log(message);
 
     public void Key(int vk, bool down)

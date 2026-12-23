@@ -353,13 +353,15 @@ public sealed class JQuizBackPlate : Widget
         var image = DsigImage.Load(resources, "JArena/direction.dig");
         CommuMenuTopPage.ApplyNcl(image, resources.Read("jquiz/q_direction00.ncl"));
         _map = new TileBackground(image, AltmMap.Load(resources, "JArena/direction.atm"));
-        var bank = new JQuizBank(resources, "jquiz/dir_obj_2d.aar", 0x820000);
-        bank.Sprite(this, picture + 6, 0xA8, 0x88, 0xA0);
-        _turning = bank.Sprite(this, 0, 0x3B, 0x60, 0xA0);
+        Bank = new JQuizBank(resources, "jquiz/dir_obj_2d.aar", 0x820000);
+        Bank.Sprite(this, picture + 6, 0xA8, 0x88, 0xA0);
+        _turning = Bank.Sprite(this, 0, 0x3B, 0x60, 0xA0);
         X = _slide.Value;
         Visible = false;
     }
 
+    /// <summary>jquiz/dir_obj_2d.aar, for the sprites that share its palettes with the plate.</summary>
+    public JQuizBank Bank { get; }
     /// <summary>0x021526BC.</summary>
     public bool Done => _slide.Ended;
     /// <summary>0x02152694.</summary>
@@ -375,158 +377,4 @@ public sealed class JQuizBackPlate : Widget
     }
 
     public void DrawMap(IScreen screen) { if (Visible) _map.DrawAt(screen, X >> 12, 0); }
-}
-
-/// <summary>
-/// Dispatch 8, JQuizResultMultiPlay_Add 0x0215CF24: this player's place, points and J Power on the top screen, the table of
-/// all players (<see cref="ResultRankPanel"/> with 2) on the bottom one. The OK button of any player takes everybody back to
-/// the rules (message 0x3F3F, task 0x0215D988, next = 5).
-/// </summary>
-public sealed class JQuizBattleResultPage : JQuizPage
-{
-    private readonly Stage _top = new();
-    private readonly TileBackground _frame, _plate;
-    private readonly JQuizBank _plateBank;
-    private readonly PaletteAnimation[] _colours;
-    private readonly Widget _group;                                                   // +0x50
-    private readonly SpriteWidget? _full;                                             // 100 points
-    private readonly Action _addJPower;
-    private readonly Ov06.BattleLayerBuffer _bg1 = new(), _sprite = new();
-    private JQuizSlide _frameSlide = new(-0x100, 0, 8), _groupSlide = new(0x100, 0, 8, 8);
-    private bool _started, _ok;                                                       // +0xD0
-    private int _time;
-
-    public ResultRankPanel Rank { get; }
-    public int Score { get; }
-
-    /// <param name="jpower">The six J Power slots (common work +0x20).</param>
-    /// <param name="addJPower">FUN_0214F984, when the screen ends.</param>
-    public JQuizBattleResultPage(JusGame game, JQuizTables tables, int local, IReadOnlyList<int> jpower, Action addJPower)
-        : base(game, "Common/button.aar")
-    {
-        _addJPower = addJPower;
-        var stage = game.Globals.Stage;
-        int rank = stage.S8(0x0A + local);
-        Score = stage.Raw[0x16 + 2 * local];
-        bool win = rank == 0;                                                         // +0xB4
-
-        _frame = new TileBackground(DsigImage.Load(Res, "jquiz/result00.dig"), AltmMap.Load(Res, "jquiz/result00.atm"));
-        // JQuizResultWinLosePlate 0x0215A400
-        string name = win ? "jquiz/q_win00" : "jquiz/q_loss00";
-        _plate = new TileBackground(DsigImage.Load(Res, name + ".dig"), AltmMap.Load(Res, name + ".atm"));
-        _plateBank = new JQuizBank(Res, win ? "jquiz/q_win_obj_3d.aar" : "jquiz/q_loss_obj_3d.aar", 0x880000);
-        _colours = win
-            ? [new(_plate.Image, 1, 2, 0) { P17 = 0x10, P16 = 1 }, new(_plateBank.Bank.Texture, 1, 0xB, 0) { P17 = 8, P16 = 2 }]
-            : [new(_plateBank.Bank.Texture, 1, 6, 0) { P17 = 8, P16 = 1 }];
-
-        var a = new JQuizBank(Res, "jquiz/result_obj_a_3d.aar", 0x830000);
-        var b = new JQuizBank(Res, "jquiz/com_result_obj_a_3d.aar", 0x838000);
-        b.Sprite(_top.Root, 0, 0x80, 0, 0x70);                                        // 0x0214E4E8
-        _group = _top.Add(new Widget { X = 0x100 << 12, Visible = false });
-        a.Sprite(_group, 3, 0x80, 0x3B, 0x80);
-        b.Sprite(_group, local + 1, 0x30, 0x64, 0x80);
-        b.Sprite(_group, rank + 5, 0x60, 0x64, 0x80);
-        b.Sprite(_group, 0xA, 0x84, 0x64, 0x80);
-        b.Sprite(_group, 9, 0x85, 0x88, 0x80);
-        var score = _group.Add(new JQuizScoreDisplay(a, 3, 4, 0x10, 0x18) { DrawPrio = 0x6E << 12 });   // 0x0215A8A0
-        score.SetPixelPosition(0xC0, 0x70);
-        score.SetTarget(Score);
-        score.SetUnit(0xE, 0x20, 0x10, 0, 0);
-        if (Score == 100) _full = a.Sprite(_group, 0xF, 0xD0, 0x50, 0x6D, visible: false);
-        var graph = a.Sprite(_group, 0x10, 0xA0, 0xA4, 0x80);                         // 0x0215AACC
-        for (int i = 0; i < tables.JPowerGraph.Length; i++)
-        {
-            var n = graph.Add(new JQuizScoreDisplay(a, 3, 0x11, 0xB, 0xE) { DrawPrio = 0x7F << 12 });
-            n.SetPixelPosition(tables.JPowerGraph[i].X, tables.JPowerGraph[i].Y);
-            n.SetTarget(jpower[i]);
-        }
-
-        Rank = new ResultRankPanel(game, 2, _ => (int)Comm.Role);                     // ResultRank_Create(2) 0x0215C0C0
-        AddOk(() =>                                                                   // 0x0215D824
-        {
-            Effect(Game, 0);
-            if (Comm.IsHost) _ok = true;
-            Comm.SendCustom(0x3F3F, new byte[2]);
-        });
-        Comm.SetWindow(this);
-        Game.Fade.Start(FadeKind.FromBlack, 1);
-        Run(Main());
-    }
-
-    /// <summary>0x0215D988.</summary>
-    private IEnumerable<int> Main()
-    {
-        foreach (int f in Fade()) yield return f;
-        InputOn = true;
-        _started = true;
-        Rank.Play();                                                                  // 0x0215CBAC
-        while (!_groupSlide.Ended) yield return 0;                                    // +0xB5, 0x0215D974
-        while (!_ok) yield return 0;
-        Close(5);
-    }
-
-    /// <summary>0x0215D8E8.</summary>
-    public override void OnCommMessage(CommMessage m)
-    {
-        if (m.Id == CommMessageId.Error) Abort();
-        if (m.Id != CommMessageId.Custom || m.Code != 0x3F3F) return;
-        _ok = true;
-        if (Comm.IsHost) Comm.SendCustom(0x3F3F, new byte[2]);
-    }
-
-    protected override void Step()
-    {
-        if (Game.Comm.IsDisconnected)                                                 // 0x0215D8A8
-        {
-            Game.Comm.ClearDisconnected();
-            Comm.RaiseError();
-            Abort();
-        }
-        if (_started)
-        {
-            _frameSlide.Step();
-            _groupSlide.Step();
-            _group.X = _groupSlide.Value;
-            _group.Visible = _groupSlide.Shown;
-            if (_time++ == 0x18 && _full is not null) _full.Visible = true;
-        }
-        foreach (var c in _colours) c.Update();
-        Rank.Update();
-        _top.Update();
-    }
-
-    protected override void DrawBase(IScreen screen) => Rank.Draw(screen);
-
-    /// <summary>Base, result00, the win / lose map (BG1) and the 3D sprites. The big sprite of the plate has alpha 0x800 and
-    /// is mixed with BG1 only (0x0215A7DC: second target BG1).</summary>
-    protected override void DrawTop(IScreen screen)
-    {
-        base.DrawBase(screen);
-        if (_started) _frame.DrawAt(screen, _frameSlide.Pixel, 0x10);
-        if (_group.Visible)
-        {
-            int x = _group.X >> 12;
-            _bg1.Clear(0);
-            _plate.DrawAt(_bg1, x, 0);
-            _sprite.Clear(0);
-            _plateBank.Draw(_sprite, 0, x + 0x80, 0x38);
-            var px = screen.Pixels;
-            for (int i = 0; i < _bg1.Data.Length; i++)
-            {
-                uint map = _bg1.Data[i], sprite = _sprite.Data[i];
-                if (sprite != 0) px[i] = map != 0 ? ResultScreenCompositor.AlphaBlend(sprite, map, 8, 8) : sprite;
-                else if (map != 0) px[i] = map;
-            }
-        }
-        _top.Draw(screen);
-    }
-
-    protected override IEnumerable<int> BeforeFade()
-    {
-        _addJPower();                                                                 // 0x0215D738
-        return Frames(4);
-    }
-
-    protected override IEnumerable<int> BeforeAbort() => BeforeFade();
-    protected override void End() => Comm.SetWindow(null);
 }

@@ -26,7 +26,13 @@ public sealed class VsStageSelectScene : ISceneTask
     private readonly PadRepeat _repeat = new();
     private Stage _previewStage = new();
     private StageViewPreview? _preview;
-    private int _phase, _cursor, _scroll, _frames, _exit;
+    private int _phase, _frames, _exit;
+    /// <summary>The list +0x74 at (0, 0x18), 0x100 x 0x90: text list, rows of 0x18, wraps, pages without overlap.</summary>
+    private readonly ListCursor _rows = new(VisibleRows);
+    private const int VisibleRows = 6, RowHeight = 0x18, ListY = 0x18;
+    /// <summary>Its scroll bar 0x02161170 with the thumb 0x02161358, hidden while all rows fit (vfunc 0x1A8(1)).</summary>
+    private readonly ScrollBar _scrollBar = new(0x90, 0xC, 0x20) { X = 0x100, Y = ListY + 4, Box = (-0xF, 0, 0, 0x90), ThumbBox = (-0xF, 0, 0, 0x20) };
+    private bool _newPreview;
     private bool _scrollPreview,_staticPreview;
     private readonly SpriteActor _stageHeader;
     private readonly PaletteAnimation _cursorPulse;
@@ -36,12 +42,13 @@ public sealed class VsStageSelectScene : ISceneTask
     private readonly SelectStandbyBar? _bar;                    // +0x3C
     private readonly CommWrapDisconnect? _disconnect;           // +0x44
     private bool _locked;                                       // +0xA8 of the root widget +0x48
-    public int ScrollRow=>_scroll;
+    public int ScrollRow=>_rows.Top;
+    public ScrollBar ListBar => _scrollBar;
     public bool PreviewOnBottom=>_scrollPreview;
     public bool SmallMap=>_staticPreview;
     public bool Finished { get; private set; }
     public IReadOnlyList<int> Unlocked => _unlocked;
-    public int SelectedStage => _unlocked.Length == 0 ? -1 : _unlocked[_cursor];
+    public int SelectedStage => _unlocked.Length == 0 ? -1 : _unlocked[_rows.Row];
     public bool InputEnabled => _phase == 1;
     public SelectStandbyBar? Bar => _bar;
     public int? Message => _window is { Open: true } w ? w.MessageId : null;
@@ -75,41 +82,40 @@ public sealed class VsStageSelectScene : ISceneTask
         _unlocked = Enumerable.Range(0, Math.Min(36, tables.Stages.Length))
             .Where(i => (save[0x9DC + i / 8] & (1 << (i % 8))) != 0).ToArray();
         int saved = Array.IndexOf(_unlocked, game.Globals.Battle.I32(0xC));
-        _cursor = saved >= 0 ? saved : Math.Max(0, _unlocked.Length - 1);
-        _scroll=Math.Clamp(_cursor,0,Math.Max(0,_unlocked.Length-6));
-        SetPreview();
         if (_group)
         {
             _bar = new SelectStandbyBar(game, 0x56, _wifi ? 1 : 0) { Error = () => GroupOver(3), TimeUp = () => Leave(0) };   // 0x02161E4C, 0x02161E78
             _window = new(game, CommWinMessages.Load(p.Assets), _font);
             _disconnect = new CommWrapDisconnect(game, _window, () => GroupOver(2), () => _locked = true, () => _locked = false);
             _bar.Disconnect = _disconnect;
-            // the list calls 0x02161D94 for its first row, then for the start row
-            if (_unlocked.Length > 0) SendStage(_unlocked[0]);
-            if (_cursor > 0) SendStage(SelectedStage);
         }
+        // the list calls 0x02161D94 for its first row, then while the start row is set (vfunc 0x1A0, vfunc 0x198)
+        _rows.Count = _unlocked.Length;
+        _rows.Moved = () => { _newPreview = true; SendStage(SelectedStage); };
+        if (_unlocked.Length > 0) _rows.SetRow(0);
+        if (_unlocked.Length > 0) _rows.Start(saved >= 0 ? saved : _unlocked.Length - 1);
+        _rows.KeySound = () => game.Platform.Sound.PlayEffect(0x78, 3);                 // 0x02161458
+        SetPreview();
         game.PlayMusic(0x2F, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);
     }
 
     private void SetPreview()
     {
+        _newPreview = false;
         _titleFrame=0;_previewStage = new Stage();
         _preview = SelectedStage < 0 ? null : new StageViewPreview(_game, _previewStage, SelectedStage,_staticPreview);
     }
 
-    private void Move(int delta)
+    private void Choose(int row)
     {
-        if (_unlocked.Length == 0) return;
-        int next = (_cursor + delta % _unlocked.Length + _unlocked.Length) % _unlocked.Length;
-        if (next == _cursor) return;
-        _cursor = next;
-        while(_cursor+1>=_scroll+6&&_scroll+6<_unlocked.Length)_scroll++;
-        while(_cursor-1<_scroll&&_scroll>0)_scroll--;
-        SetPreview();
-        SendStage(SelectedStage);
-        _game.Platform.Sound.PlayEffect(0x78, 3);
+        if (row == _rows.Row) return;
+        _rows.KeySound!();
+        _rows.SetRow(row);
     }
+
+    /// <summary>The button 0x02161BAC.</summary>
+    private void ChooseAny() => Choose((int)(_game.BattleRandom.Next() % (uint)_unlocked.Length));
 
     /// <summary>0x02161E18.</summary>
     private void SendStage(int stage)
@@ -170,7 +176,8 @@ public sealed class VsStageSelectScene : ISceneTask
                 return;
             }
         }
-        else if (_locked) { }
+        var bar = _scrollBar.Touch(input, _phase != 1 || _locked || _scrollPreview);
+        if (_phase != 1 || _locked) { }
         else if (_scrollPreview)
         {
             if ((input.Trigger & (PadButtons.Start | PadButtons.B)) != 0)
@@ -182,27 +189,23 @@ public sealed class VsStageSelectScene : ISceneTask
         }
         else
         {
-            var keys = (PadButtons)((uint)input.Trigger | _repeat.Repeat);
-            if ((keys & PadButtons.Up) != 0) Move(-1);
-            else if ((keys & PadButtons.Down) != 0) Move(1);
-            else if ((keys & PadButtons.Left) != 0) Move(_cursor==0?_unlocked.Length-1:-Math.Min(6,_cursor));
-            else if ((keys & PadButtons.Right) != 0) Move(_cursor==_unlocked.Length-1?-_cursor:Math.Min(6,_unlocked.Length-1-_cursor));
+            _rows.Keys((uint)input.Trigger | _repeat.Repeat);
             if ((input.Trigger & PadButtons.B) != 0) Leave(1);
             else if ((input.Trigger & PadButtons.A) != 0) Leave(0);
-            else if((input.Trigger&PadButtons.Select)!=0&&_unlocked.Length>0)
-                Move((int)(_game.BattleRandom.Next()%(uint)_unlocked.Length)-_cursor);
+            else if((input.Trigger&PadButtons.Select)!=0&&_unlocked.Length>0) ChooseAny();
             else if((input.Trigger&PadButtons.Y)!=0)ToggleSmallMap();
             else if ((input.Trigger & PadButtons.Start) != 0 && _preview is not null)
             {
                 _scrollPreview = true; _preview.EnterScroll();
             }
-            else if (input.TouchEdge() && input.TouchY >= 28 && input.TouchY < 172 && input.TouchX<239)
+            else if (bar.Hit) _rows.Scrolled(bar.Command, bar.Value);
+            else if (input.TouchEdge() && input.TouchY >= ListY && input.TouchY < ListY + VisibleRows * RowHeight)
             {
-                int row = _scroll + (input.TouchY - 24) / 24;
+                int row = _rows.Top + (input.TouchY - ListY) / RowHeight;              // FUN_021ADD64
                 if (row < _unlocked.Length)
                 {
-                    if (NativeTouch.Dispatch(input,true,row==_cursor)==TouchDispatch.Activate) Leave(0);
-                    else Move(row - _cursor);
+                    if (NativeTouch.Dispatch(input,true,row==_rows.Row)==TouchDispatch.Activate) Leave(0);
+                    else Choose(row);
                 }
             }
             else if(input.TouchEdge()&&input.TouchY>=172)
@@ -210,10 +213,12 @@ public sealed class VsStageSelectScene : ISceneTask
                 if(input.TouchX>=232)Leave(1);
                 else if(_group){}                               // FUN_02023820(button, 0)
                 else if(input.TouchX>=182)ToggleSmallMap();
-                else if(input.TouchX>=132&&_unlocked.Length>0)Move((int)(_game.BattleRandom.Next()%(uint)_unlocked.Length)-_cursor);
+                else if(input.TouchX>=132&&_unlocked.Length>0)ChooseAny();
                 else if(input.TouchX>=82&&_preview is not null){_scrollPreview=true;_preview.EnterScroll();}
             }
         }
+        if (_newPreview) SetPreview();
+        _scrollBar.Place(_rows.Top, _rows.Count, VisibleRows);
         _preview?.Update(input);
         _previewStage.Update();
         Draw();
@@ -263,10 +268,10 @@ public sealed class VsStageSelectScene : ISceneTask
         int gx=_slide;
         _list.DrawAt(listScreen,gx,0);_frame.DrawAt(listScreen,gx,0);
         _stageHeader.Draw(listScreen);
-        for(int r=0;r<6&&_scroll+r<_unlocked.Length;r++)
+        for(int r=0;r<VisibleRows&&_rows.Top+r<_unlocked.Length;r++)
         {
-            int i=_scroll+r,id=_unlocked[i],y=24+r*24;
-            if(i==_cursor)VsSceneArt.Draw(_objects,0x800002,132+gx,y+16,listScreen);
+            int i=_rows.Top+r,id=_unlocked[i],y=ListY+r*RowHeight;
+            if(i==_rows.Row)VsSceneArt.Draw(_objects,0x800002,132+gx,y+16,listScreen);
             int x=10+gx;
             if((_game.Globals.Save.Image.Data[0x9E4+id/8]&(1<<(id%8)))!=0)
                 VsSceneArt.Draw(_objects,0x800009,5+gx,y+10,listScreen);
@@ -276,12 +281,12 @@ public sealed class VsStageSelectScene : ISceneTask
             VsSceneArt.Draw(_icons,Icon(id),x+10,y+12,listScreen);
             VsSceneArt.Text(_font,Name(id),listScreen,x+24,y+4,0);
         }
-        if(_unlocked.Length>6)
+        if (_scrollBar.Visible)
         {
-            VsSceneArt.Draw(_objects,0x800003,247+gx,40,listScreen);
-            VsSceneArt.Draw(_objects,0x800007,247+gx,160,listScreen);
-            int y=52+(_unlocked.Length==6?0:_scroll*96/(_unlocked.Length-6));
-            VsSceneArt.Draw(_objects,0x800005,247+gx,y,listScreen);
+            int bx = _scrollBar.X - 8 + gx;
+            VsSceneArt.Draw(_objects, 0x800003, bx, _scrollBar.Y + 0xC, listScreen);
+            VsSceneArt.Draw(_objects, 0x800007, bx, _scrollBar.Y + 0x84, listScreen);
+            VsSceneArt.Draw(_objects, 0x800005, bx, _scrollBar.ThumbY, listScreen);
         }
         _bar?.Draw(listScreen);
         if(gx==0&&!_wifi)VsSceneArt.Draw(_buttons,0x510000,256,192,listScreen);
@@ -821,5 +826,11 @@ internal static class VsSceneArt
     {
         var canvas = new TextCanvas(font,224,16) { PaletteIndex=palette };
         canvas.Print(bytes); canvas.Draw(screen,x,y);
+    }
+    /// <summary>The same for a UTF-16 text (vfunc 0x6C), as the player names are stored.</summary>
+    public static void TextWide(AlftFont font,ReadOnlySpan<byte> utf16,IScreen screen,int x,int y,int palette)
+    {
+        var canvas = new TextCanvas(font,224,16) { PaletteIndex=palette };
+        canvas.PrintWide(utf16); canvas.Draw(screen,x,y);
     }
 }

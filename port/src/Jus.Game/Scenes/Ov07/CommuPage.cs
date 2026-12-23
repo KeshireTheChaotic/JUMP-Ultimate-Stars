@@ -156,7 +156,9 @@ public abstract class CommuPage : ISceneTask
         foreach (var t in _tasks.ToArray())
             if (_tasks.Contains(t) && !t.MoveNext()) _tasks.Remove(t);
         if (Finished) return;
-        if (InputOn && !Locked && !Window.Open) HandleInput(input);
+        bool takesInput = InputOn && !Locked && !Window.Open;
+        var bar = ListBar?.Touch(input, !takesInput) ?? default;
+        if (takesInput) HandleInput(input, bar);
         Step();
         Stage.Update();
         foreach (var g in Glows) g.Update();
@@ -168,9 +170,34 @@ public abstract class CommuPage : ISceneTask
     /// <summary>What moves besides the widgets.</summary>
     protected virtual void Step() { }
 
-    private void HandleInput(InputState input)
+    /// <summary>The page's scroll bar, if its list has one.</summary>
+    public ScrollBarWidget? ListBar { get; private set; }
+
+    /// <summary>The bar of a list of these pages: a clone of the skin's bar at the list's node, with its arrows and thumb
+    /// (motions of <paramref name="resource"/>), all at <paramref name="x"/>.</summary>
+    protected void AddScrollBar(Widget list, int resource, ScrollBar bar, int x, (int Motion, int Y) up, (int Motion, int Y) down, int thumb)
     {
-        if (input.TouchTrigger)
+        SpriteWidget At(int motion, int y)
+        {
+            var w = Sprite(resource, motion, 0x60);
+            w.SetPixelPosition(x, y);
+            return w;
+        }
+        ListBar = list.Add(new ScrollBarWidget(bar, At(thumb, 0x10), At(up.Motion, up.Y), At(down.Motion, down.Y)));
+    }
+
+    /// <summary>The list's message handler vfunc_31 0x021AC85C.</summary>
+    private void Scroll(ScrollCommand command, int value)
+    {
+        if (command != ScrollCommand.None) Scrolled(command, value);
+    }
+
+    protected virtual void Scrolled(ScrollCommand command, int value) { }
+
+    private void HandleInput(InputState input, (bool Hit, ScrollCommand Command, int Value) bar)
+    {
+        if (bar.Hit) Scroll(bar.Command, bar.Value);
+        else if (input.TouchTrigger)
         {
             foreach (var b in Buttons)
                 if (b.Enabled && b.Widget.Contains(input.TouchX, input.TouchY)) { Press(b); return; }

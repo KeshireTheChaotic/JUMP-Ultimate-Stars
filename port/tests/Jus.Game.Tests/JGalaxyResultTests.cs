@@ -18,12 +18,12 @@ public sealed class JGalaxyResultTests
         return (p, g, JGalaxyData.Load(res));
     }
 
-    private static void Run(FakePlatform p, JGalaxyResultScene scene, Func<int, PadButtons>? input = null, int frames = 50)
+    private static void Run(FakePlatform p, JGalaxyResultScene scene, Func<int, PadButtons>? input = null, int frames = 50, int touchAt = 0)
     {
         var state = default(InputState);
         for (int n = 1; n <= frames && !scene.Finished; n++)
         {
-            state = InputState.Next(state, input?.Invoke(n) ?? 0, false, 0, 0);
+            state = InputState.Next(state, input?.Invoke(n) ?? 0, n == touchAt, 230, 185);
             p.Input = state;
             scene.Update();
         }
@@ -102,7 +102,7 @@ public sealed class JGalaxyResultTests
         var scene = new JGalaxyResultScene(g);
         RunRewards(p, scene);
         Assert.Equal(100, BinaryPrimitives.ReadInt32LittleEndian(img.AsSpan(off)));
-        Run(p, scene, n => n == 2 ? PadButtons.A : 0);
+        Run(p, scene, touchAt: 2);                                      // a touch presses the button too
         Assert.True(scene.Finished);
         Assert.Equal(107, BinaryPrimitives.ReadInt32LittleEndian(img.AsSpan(off)));
     }

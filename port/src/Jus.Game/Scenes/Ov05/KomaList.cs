@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov05;
 
@@ -60,11 +61,11 @@ namespace Jus.Game.Scenes.Ov05;
 ///   the list task's first step FUN_0214FF54 clears it) or while the list container +0x64 is disabled
 ///   (KomaList_Create ends with FUN_0214FE54; the owner enables it with FUN_0214FE78).
 /// - Close FUN_0214FE1C (<see cref="Close"/>): +0x552 = 0, effect FUN_02073EF0(0x10), +0x552 = 1 once its step
-///   FUN_02073840 reports the end (FUN_02150050).
+///   FUN_02073840 reports the end (FUN_02150050). Created with param_6 = 1 (back from KomaEdit) the list fades in
+///   (FUN_02073EF0(0xF)) and its task FUN_0214FF24 waits for that before it unlocks the input. Both darken the whole
+///   bottom screen (<see cref="JusGame.Fade2"/>); the owner draws it.
 ///
-/// Not translated (unknown here): the second screen effect FUN_02073EF0 (kinds 0xF / 0x10, table 0x0209E698), so
-/// <see cref="Close"/> completes on the next update and a list created with fade-in starts at once; the scroll bar
-/// (FUN_02150798, slider 0x021AF494). The list's text x position is the port's (see <see cref="Draw"/>).
+/// The list's text x position is the port's (see <see cref="Draw"/>).
 /// The tabs, the sort panel (R) and the filter panels (L) are in <see cref="KomaListPanels"/>.
 /// - Touch on the bottom buttons (FUN_021B6FE4): their boxes (record +0x14) are written by the static initializer
 ///   0x0216D828; pressed at once, without taking the focus.
@@ -105,16 +106,22 @@ public sealed class KomaList
     private bool _containerDisabled;                    // +0x64 / +0x90 widgets' +0xA8
     private bool _kind6Disabled;                        // +0x88 widget's +0xA8
     private bool _firstStep = true;                     // FUN_0214FF54 before FUN_0214FF74
-    private bool _closing;
+    private bool _closing, _fadingIn;
+    private SpriteActor? _select;                       // +0x1A0: the mark on the Select button (+0x8C)
+    private Widget? _selectButton;
+    private bool _selectShown;
     private readonly SpriteActor? _focusArt;
     private readonly (DstxBank Bank,AlmtMotionSet Motions)? _glyphArt,_seriesArt;
     private readonly PaletteAnimation? _focusPulse;
+    /// <summary>FUN_02150798: the scroll bar at the list's right edge, margin 0xF (FUN_0215019C), thumb FUN_02150A30.</summary>
+    private readonly ScrollBar _bar = new(ListHeight, 0xF, 0x18)
+        { X = ListX + ListWidth, Y = ListY, Box = (-8, 0, 8, 0x90), ThumbBox = (-8, 0, 8, 0x18) };
 
     /// <summary>KomaList_Create(mode, deck, select, state, session koma, fade): <paramref name="state"/> is the
     /// session block whose list state (0x020AFE5C) is restored and whose koma pointers (0x020AFE44) are the
     /// exclusions; KomaBook passes null for both.</summary>
     public KomaList(JusGame game, ComicDeck deck, KomaText names, AlftFont font, int mode, int selectKoma,
-        SessionWork? state, ResourceManager? res = null, ComicDeckTempBits? tempBits = null, Func<int,bool>? jpowerAvailable = null, Func<KomaRecord,int>? treeIndex = null)
+        SessionWork? state, ResourceManager? res = null, ComicDeckTempBits? tempBits = null, Func<int,bool>? jpowerAvailable = null, Func<KomaRecord,int>? treeIndex = null, bool fadeIn = false)
     {
         _game = game;
         _deck = deck;
@@ -164,6 +171,7 @@ public sealed class KomaList
         Rebuild(selectKoma);                                           // FUN_02151888(list, +0x438, select, 0)
         _deckIds.AddRange(deck.Placed.Select(n => n.Koma.Id));         // FUN_0214E5F0
         Disable();                                                     // FUN_0214FE54
+        if (fadeIn) { _fadingIn = true; game.Fade2.Start(0xF, 0); }    // FUN_02073EF0(0xF, 0), task FUN_0214FF24
     }
 
     // FUN_02150AF0 / FUN_021CB4D4: inline glyph collision extents give exact advance.
@@ -238,11 +246,12 @@ public sealed class KomaList
         _list.State.SetState(_list, 2);
     }
 
-    /// <summary>FUN_0214FE1C: start closing (+0x552 = 0, FUN_02073EF0(0x10); the effect is not translated).</summary>
+    /// <summary>FUN_0214FE1C: start closing (+0x552 = 0, FUN_02073EF0(0x10)).</summary>
     public void Close()
     {
         Closed = false;
         _closing = true;
+        _game.Fade2.Start(0x10, 0);
     }
 
     /// <summary>FUN_021539E8: the list state back into the session block.</summary>
@@ -254,6 +263,14 @@ public sealed class KomaList
             session.Unk34[i] = _filterValue[i];
         }
         session.Unk4C = _sort;
+    }
+
+    public bool SelectShown => _selectShown;
+    /// <summary>FUN_02150128(list, show): the mark 0x51001E on the Select button.</summary>
+    public void ShowSelect(bool show)
+    {
+        _selectShown = show;
+        if (show) _select?.SetMotion(0x51001E);
     }
 
     // ---- entries ----
@@ -425,11 +442,10 @@ public sealed class KomaList
     /// <summary>vfunc 0x168 = FUN_021AD6E0: the follow function FUN_02150724.</summary>
     private void SkinMoved() { if (!Blocked) _game.Platform.Sound.PlayEffect(0x78, 3); }
 
-    /// <summary>vfunc 0x1A0 = FUN_021AD7C8 with mode 0.</summary>
-    private void SetScroll(int row)
+    /// <summary>vfunc 0x1A0 = FUN_021AD7C8.</summary>
+    private void SetScroll(int row, bool wrap = false)
     {
-        if (row < 0 || _entries.Count < VisibleRows) row = 0;
-        else if (_entries.Count - VisibleRows < row) row = _entries.Count - VisibleRows;
+        row = ScrollBar.Target(row, _entries.Count, VisibleRows, wrap);
         int scroll = row * RowHeight;
         if (scroll == Scroll) return;
         Scroll = scroll;
@@ -489,17 +505,20 @@ public sealed class KomaList
 
     private void Step(InputState input, bool focused, bool buttons)
     {
-        if (_closing) { _closing = false; Closed = true; }              // FUN_02150050 (effect not translated)
-        if (_firstStep) { _firstStep = false; AlWidgetState.InputLockAll = false; }   // FUN_0214FF54: func_0x021B65CC
+        if (_closing) { if (_game.Fade2.Step()) { _closing = false; Closed = true; } }   // FUN_02150050
+        if (_fadingIn) _fadingIn = !_game.Fade2.Step();                 // FUN_0214FF24
+        else if (_firstStep) { _firstStep = false; AlWidgetState.InputLockAll = false; }   // FUN_0214FF54: func_0x021B65CC
         uint repeat = _pad.Update((uint)input.Held);
         uint trg = (uint)input.Trigger, trgOrRepeat = trg | repeat;
         (_trigger, _triggerOrRepeat) = (trg, trgOrRepeat);
-        if (buttons) HandleInput(input, trg, trgOrRepeat, focused);
+        var bar = _bar.Touch(input, Blocked || !buttons);
+        if (buttons) HandleInput(input, trg, trgOrRepeat, focused, bar);
+        _bar.Place(ScrollRow, _entries.Count, VisibleRows);            // vfunc 0x178 = 0x021AD944
         _stage.Update();
         AdvanceFocusArt();
     }
 
-    private void HandleInput(InputState input, uint trg, uint trgOrRepeat, bool focused)
+    private void HandleInput(InputState input, uint trg, uint trgOrRepeat, bool focused, (bool Hit, ScrollCommand Command, int Value) bar)
     {
         if (Blocked) return;
         // the bottom buttons' shortcut keys on 0x80000002 (FUN_021B6470)
@@ -512,7 +531,8 @@ public sealed class KomaList
                 if (Blocked) return;
             }
         }
-        if (input.TouchEdge())
+        if (bar.Hit) Scrolled(bar.Command, bar.Value);
+        else if (input.TouchEdge())
         {
             // FUN_021B6FE4 with +0xAA = 1, +0xAB = 0 (FUN_0215E9E4 with a key): pressed without taking the focus
             foreach (var (_, w) in _buttons)
@@ -535,6 +555,14 @@ public sealed class KomaList
         }
         if ((trgOrRepeat & (uint)PadButtons.Right) != 0) Page(1);
         if ((trgOrRepeat & (uint)PadButtons.Left) != 0) Page(-1);
+    }
+
+    /// <summary>The list's message handler vfunc_31 0x021AC85C (+0x140 = 1: it wraps).</summary>
+    private void Scrolled(ScrollCommand command, int value)
+    {
+        if (command == ScrollCommand.Row) SetScroll(ScrollRow + value, wrap: true);
+        else if (command == ScrollCommand.Page) Page(value);
+        else if (command == ScrollCommand.To && value != ScrollRow) SetScroll(value);
     }
 
     private void ListTouch(int x, int y)
@@ -647,6 +675,12 @@ public sealed class KomaList
                 w.State.SetStateMotion(3, 0x510000);
                 w.State.SetPressedMotion(0x510001);
             }
+            if (art && kind == 3)                                      // +0x8C: the mark 0x51001E of FUN_0214F598, prio 0x5F
+            {
+                var group = VsSceneArt.Bank(res!, 0x510000);
+                _select = new SpriteActor(group.Item1, group.Item2, 0x51001E);
+                _selectButton = w;
+            }
             _stage.Add(w);
             _buttons.Add((rec, w));
         }
@@ -699,7 +733,7 @@ public sealed class KomaList
     // ---- drawing ----
 
     /// <summary>Advance the shared cursor palette even while a nested filter/sort panel owns focus.</summary>
-    public void AdvanceFocusArt(){_focusPulse?.Update();_focusArt?.Update();}
+    public void AdvanceFocusArt(){_focusPulse?.Update();_focusArt?.Update();if(_selectShown)_select?.Update();}
 
     /// <summary>FUN_0215152C/02151888: recolor list00's 28-tile row span in the native BG map.
     /// The native BG origin is (0,-8), making map row 4 the first displayed list row.</summary>
@@ -748,6 +782,22 @@ public sealed class KomaList
         }
     }
 
-    /// <summary>The bottom buttons: sprites in front of the panels' frame map (<see cref="KomaListPanels.Draw"/>).</summary>
-    public void DrawButtons(IScreen s) => _stage.Draw(s);
+    /// <summary>The bottom buttons and the scroll bar: sprites in front of the panels' frame map
+    /// (<see cref="KomaListPanels.Draw"/>).</summary>
+    public void DrawButtons(IScreen s)
+    {
+        _stage.Draw(s);
+        if (_selectShown && _select is { } mark && _selectButton is { } button)   // prio 0x5F, in front of the buttons (0x9F)
+        {
+            var (bx, by) = button.WorldPosition;
+            (mark.X, mark.Y) = (bx >> 12, by >> 12);
+            mark.Draw(s);
+        }
+        if (!_bar.Visible || _glyphArt is not { } art) return;
+        VsSceneArt.Draw(art, 0x800000, _bar.X, _bar.Y + 0xF, s);
+        VsSceneArt.Draw(art, 0x800004, _bar.X, _bar.Y + ListHeight - 0xF, s);
+        VsSceneArt.Draw(art, 0x800002, _bar.X, _bar.ThumbY + 0xC, s);
+    }
+    /// <summary>The scroll bar, for the tests.</summary>
+    public ScrollBar Bar => _bar;
 }

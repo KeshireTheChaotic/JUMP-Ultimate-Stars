@@ -1,4 +1,5 @@
 using Jus.Game.Assets;
+using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov02;
 
 namespace Jus.Game.Tests;
@@ -147,7 +148,7 @@ public sealed class JGalaxyTests
         var p = new FakePlatform();
         var game = new JusGame(p, new TestExternals());
         var s = new JGalaxyScene(game, 0);
-        Run(p, s, k => k == 20 ? PadButtons.B : 0, limit: 21);          // 0x02153DA0 → dialog 0x7D
+        Run(p, s, k => k == 20 ? PadButtons.B : 0, limit: 50);          // 0x02153DA0 (after the pressed motion) → dialog 0x7D
         Assert.True(s.DialogOpen);
         Assert.False(s.Finished);
         // answer 0 = leave (0x02151B38): Left to the first button, then A
@@ -232,7 +233,7 @@ public sealed class JGalaxyTests
         Assert.InRange(y >> 12, -122 * 6 / 10, -40);
         Run(p, s, limit: 12);
         Assert.Contains(p.BottomScreen.Pixels.ToArray(), c => c != 0xFF000000u);
-        Run(p, s, k => k == 1 ? PadButtons.A : k == 3 ? PadButtons.B : 0, limit: 4);
+        Run(p, s, k => k == 1 ? PadButtons.A : k == 3 ? PadButtons.B : 0, limit: 30);   // B: after its pressed motion
         Assert.False(v.Zoomed);                                        // B in the planet view zooms out
         Assert.Contains((0x7B, 1), p.SoundLog.Effects);
     }
@@ -503,7 +504,7 @@ public sealed class JGalaxyTests
         Assert.True(view.Zoomed);Assert.InRange(view.Zoom,0x99A,0xFFF);
         Assert.Equal(0x1100F,view.FocusMotion);
         Run(p,s,limit:8);Assert.Equal(0x1000,view.Zoom);
-        Run(p,s,n=>n==1?PadButtons.B:0,limit:8);Assert.Equal(0x999,view.Zoom);
+        Run(p,s,n=>n==1?PadButtons.B:0,limit:30);Assert.Equal(0x999,view.Zoom);
         Assert.Equal(0x1100E,view.FocusMotion);
     }
     [Theory]
@@ -524,5 +525,191 @@ public sealed class JGalaxyTests
         Run(p,s,limit:32);
         Assert.False(before.SequenceEqual(p.BottomScreen.Pixels.ToArray()));
         Assert.True(s.View!.IsPlanetUnlocked(s.View.FocusPlanet));
+    }
+
+    // ---- JGalaxyMenu, JGalaxyBackground, planet view nodes ----
+
+    private static JGalaxyScene PlanetScene(FakePlatform p, out JusGame game, int mode, int galaxy = 0)
+    {
+        game = new JusGame(p, new TestExternals());
+        var d = Data();
+        var save = game.Globals.Save;
+        for (int m = 0; m < d.Missions.Count; m++) save.Image.Data[0x3DCC + m] |= 0x41;    // cleared, reveal shown
+        save.ProgressFlags |= 0x10;
+        save.SetCurrentMission(d.Stages[d.Planets[d.Galaxies[galaxy].Planets[0]].Stages[0]].Missions[0], false);
+        var s = new JGalaxyScene(game, mode);
+        Run(p, s, limit: 20);
+        return s;
+    }
+
+    private static JGalaxyMenu Menu(JGalaxyScene s) => (s.View?.Menu ?? s.MissionList?.Menu)!;
+
+    [Theory]
+    [InlineData(0)]                                                    // overview (+0x25 = 0: dark at once)
+    [InlineData(1)]                                                    // planet view
+    [InlineData(2)]                                                    // mission list (+0x25 = 1: through the fader)
+    public void TheYButtonOpensAndClosesTheMenu(int mode)
+    {
+        var p = new FakePlatform();
+        var s = PlanetScene(p, out _, mode);
+        var menu = Menu(s);
+        Assert.False(menu.Active);
+        int opened = -1, bright = 0;
+        for (int i = 0; i < 60 && opened < 0; i++)
+        {
+            Run(p, s, k => i == 0 ? PadButtons.Y : 0, limit: 1);
+            if (menu.Active) { opened = i; bright = menu.Dim; }
+        }
+        Assert.InRange(opened, 1, 59);                                 // after the pressed motion
+        Assert.Equal(mode == 2 ? 1 : 8, bright);                       // FUN_02073F24(0x12, 1) steps −1 per frame
+        Assert.False(menu.WindowOpen);
+        Run(p, s, limit: 14);
+        Assert.Equal((8, true, 0, 0), (menu.Dim, menu.WindowOpen, menu.X, menu.Cursor));
+        Assert.Contains((0x78, 4), p.SoundLog.Effects);
+        Run(p, s, k => k == 1 ? PadButtons.Up : 0, limit: 3);
+        Assert.Equal(2, menu.Cursor);                                  // the links are a circle
+        Run(p, s, k => k == 1 ? PadButtons.B : 0, limit: 3);           // 0x0215642C
+        Assert.Contains((0x78, 5), p.SoundLog.Effects);
+        Assert.False(menu.WindowOpen);
+        Run(p, s, limit: 30);
+        Assert.Equal((false, 0), (menu.Active, menu.Dim));
+        Assert.Equal(mode, s.Mode);
+        Assert.False(s.Finished);
+        // the owner takes input again, and the menu opens a second time
+        Run(p, s, k => k == 1 ? PadButtons.Y : 0, limit: 40);
+        Assert.True(menu.AcceptsInput);
+        Assert.Equal(0, menu.Cursor);
+        Run(p, s, k => k == 1 ? PadButtons.Down : k == 3 ? PadButtons.Down : k == 5 ? PadButtons.A : 0, limit: 40);
+        Assert.False(menu.Active);                                     // entry 2 = back
+        Assert.False(s.Finished);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 2, 1)]                                           // 0x0215638C: decks
+    [InlineData(1, 1, 1, 2)]                                           // 0x021563CC: J Power
+    [InlineData(2, 1, 1, 2)]
+    public void AMenuEntryLeavesTheSceneWithItsCode(int mode, int entry, int action, int extra)
+    {
+        var p = new FakePlatform();
+        var s = PlanetScene(p, out var game, mode);
+        Run(p, s, k => k == 1 ? PadButtons.Y : 0, limit: 40);
+        Assert.True(Menu(s).AcceptsInput);
+        Run(p, s, k => k == 1 && entry == 1 ? PadButtons.Down : k == 4 ? PadButtons.A : 0, limit: 60);
+        Assert.True(s.Finished);
+        Assert.Equal(JGalaxyRules.ExitCode(action, mode, extra), game.Globals.Director.ExitCode);
+    }
+
+    [Fact]
+    public void TheMenuIsDrawnUndimmedOverTheDarkenedList()
+    {
+        var p = new FakePlatform();
+        var s = PlanetScene(p, out _, 2);
+        var before = p.BottomScreen.Pixels.ToArray();
+        Run(p, s, k => k == 1 ? PadButtons.Y : 0, limit: 40);
+        var after = p.BottomScreen.Pixels.ToArray();
+        long Sum(uint[] px, Func<int, int, bool> where)
+        {
+            long t = 0;
+            for (int i = 0; i < px.Length; i++)
+                if (where(i % 256, i / 256)) t += (px[i] & 0xFF) + (px[i] >> 8 & 0xFF) + (px[i] >> 16 & 0xFF);
+            return t;
+        }
+        bool Left(int x, int y) => x < 0x90 && y < 0x90;
+        Assert.InRange(Sum(after, Left), Sum(before, Left) * 4 / 10, Sum(before, Left) * 6 / 10);   // half as bright
+        // BG1 is not a target of the effect: the picture keeps its own colours (the cursor covers one entry)
+        var picture = new DsSurface();
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("jgalaxy/jgalaxy.aar");
+        new TileBackground(DsigImage.Load(res, "jgalaxy/win_sel.dig"), AltmMap.Load(res, "jgalaxy/win_sel.atm")).DrawAt(picture, 0, 0);
+        int solid = 0, same = 0;
+        for (int i = 0; i < after.Length; i++)
+        {
+            if (picture.Pixels[i] >> 24 == 0) continue;
+            solid++;
+            if ((picture.Pixels[i] & 0xFFFFFF) == (after[i] & 0xFFFFFF)) same++;
+        }
+        Assert.True(solid > 500 && same > solid * 6 / 10, $"{same} of {solid}");
+    }
+
+    [Fact]
+    public void TheBackgroundPicturesFollowTheirNodes()
+    {
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("jgalaxy/jgalaxy.aar");
+        var tables = JGalaxyTables.Load(RomAssetsForTests.Instance);
+        var b = new JGalaxyBackground(res, tables, 0);
+        Assert.Equal((0xF8 << 12, 0), b.PicturePosition);              // 0x02156E7C
+        // scale 1, centre 0: the map point under pixel 0 is minus the node's position
+        var r = b.PictureRegisters((-40 << 12, -30 << 12), 0x1000, (0, 0));
+        Assert.Equal(((40 - 0xF8) << 8, 30 << 8, 0x100), (r.RefX, r.RefY, (int)r.Pa));
+        for (int i = 0; i < 0x200; i++) b.Update();
+        Assert.Equal((128 << 12, -128 << 12), b.StarPosition);
+        Assert.Equal((-128, 128), b.StarScroll((0, 0), (0, 0)));
+        for (int i = 0; i < 0x200; i++) b.Update();
+        Assert.Equal((0, 0), b.StarPosition);                          // wraps
+        var g = new JGalaxyBackground(res, tables, 1);
+        for (int i = 0; i < 0x800; i++) g.Update();
+        Assert.Equal((-256 << 12, -256 << 12), g.PicturePosition);     // 0x02156ED8
+    }
+
+    [Fact]
+    public void OtherGalaxiesBlendTheirPictureOverTheStars()
+    {
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("jgalaxy/jgalaxy.aar");
+        var tables = JGalaxyTables.Load(RomAssetsForTests.Instance);
+        var b = new JGalaxyBackground(res, tables, 1);
+        DsSurface plain = new(), mixed = new();
+        b.Draw(plain, (0, 0), (0, 0), (0, 0), 0x1000, (0, 0), blend: false);
+        b.Draw(mixed, (0, 0), (0, 0), (0, 0), 0x1000, (0, 0), blend: true);
+        Assert.False(plain.Pixels.SequenceEqual(mixed.Pixels));        // FUN_0214E270: EVA 11, EVB 5
+        var earth = new JGalaxyBackground(res, tables, 0);
+        earth.Draw(plain, (0, 0), (0, 0), (0, 0), 0x1000, (0, 0), blend: false);
+        earth.Draw(mixed, (0, 0), (0, 0), (0, 0), 0x1000, (0, 0), blend: true);
+        Assert.True(plain.Pixels.SequenceEqual(mixed.Pixels));
+    }
+
+    [Fact]
+    public void AFocusMoveShiftsTheStarCentreWithTheCamera()
+    {
+        var p = new FakePlatform();
+        var s = PlanetScene(p, out _, 0);
+        var v = s.View!;
+        var d = s.Rules.Data;
+        int a = v.FocusPlanet;
+        var start = v.StarCentre;
+        foreach (var key in new[] { PadButtons.Up, PadButtons.Right, PadButtons.Left, PadButtons.Down })
+        {
+            Run(p, s, k => k == 1 ? key : 0, limit: 2);
+            if (v.FocusPlanet != a) break;
+        }
+        Assert.NotEqual(a, v.FocusPlanet);
+        int dx = d.Planets[v.FocusPlanet].MapX - d.Planets[a].MapX, dy = d.Planets[v.FocusPlanet].MapY - d.Planets[a].MapY;
+        // FUN_021543AC: N = (old − new)·0.6; the centre moves by −N
+        Assert.InRange(v.StarCentre.X - start.X, dx * 0x999 / 4096 - 1, dx * 0x999 / 4096 + 1);
+        Assert.InRange(v.StarCentre.Y - start.Y, dy * 0x999 / 4096 - 1, dy * 0x999 / 4096 + 1);
+        Run(p, s, limit: 10);
+        Assert.Equal((0, 0), v.CentreNode);
+    }
+
+    [Fact]
+    public void TheSecondFaderHasTheSubDisplaysKinds()
+    {
+        var f = new LayerFade();
+        f.Start(0x12, 1, 0x3D);
+        for (int i = 1; i <= 8; i++) { Assert.False(f.Step()); Assert.Equal((0x3D, -i), f.Sub); }
+        Assert.True(f.Step());
+        Assert.Equal((0x3F, 0), f.Main);
+        f.Start(0x11, 1, 0x3D);
+        Assert.Equal((0x3D, -8), f.Sub);
+        while (!f.Step()) { }
+        Assert.Equal((0x3D, 0), f.Sub);
+        f.Start(0xF, 0);
+        Assert.Equal((0x3F, -16), f.Sub);
+        f.Start(0x10, 0);
+        while (!f.Step()) { }
+        Assert.Equal((0x3F, -16), f.Sub);
+        f.Reset();                                                     // FUN_02073778
+        Assert.Equal(((0x3F, 0), (0x3F, 0)), (f.Main, f.Sub));
     }
 }

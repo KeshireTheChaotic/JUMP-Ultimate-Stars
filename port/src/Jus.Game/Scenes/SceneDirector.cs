@@ -29,6 +29,7 @@ public sealed class SceneDirector
         Exits = new SceneExits(this);
     }
 
+    public required JusGame Game { get; init; }
     public GameGlobals G { get; }
     public ISceneExternals X { get; }
     /// <summary>The communication session (closed unless the communication menus opened one).</summary>

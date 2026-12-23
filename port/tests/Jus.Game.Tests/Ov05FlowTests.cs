@@ -152,6 +152,107 @@ public sealed class Ov05FlowTests
         Assert.Contains((0x78, 6), p.SoundLog.Effects);
     }
 
+    private static uint ButtonBar(IScreen s)
+    {
+        uint h = 17;
+        for (int i = 176 * 256; i < 192 * 256; i++) h = h * 31 + s.Pixels[i];
+        return h;
+    }
+
+    private static long Light(IScreen s)
+    {
+        long sum = 0;
+        foreach (uint c in s.Pixels) sum += (c & 0xFF) + (c >> 8 & 0xFF) + (c >> 16 & 0xFF);
+        return sum;
+    }
+
+    /// <summary>FUN_0214EFF0 / FUN_0214F130: the list fades out, KomaEdit and the deck of the top page slide 48 px a
+    /// frame, and back again.</summary>
+    [Fact]
+    public void TheListAndTheEditorChangeWithTheOriginalsEffects()
+    {
+        var (p, g) = GameWithSave();
+        var s = new DeckMakeScene(g, 1);
+        RunUntil(p, s, () => s.Idle);
+        for (int i = 0; i < 70; i++) Frame(p, s);
+        CommuFriendPagesTests.Snapshot(p, "dm0");
+        long list = Light(p.BottomScreen);
+        s.ListEvent(0, 1, null);                                     // FUN_0214EFF0
+        var light = new List<long>();
+        int n = 0;
+        while (s.List is not null)
+        {
+            Frame(p, s);
+            light.Add(Light(p.BottomScreen));
+            CommuFriendPagesTests.Snapshot(p, $"dm1_{n}");
+            Assert.InRange(++n, 1, 10);
+        }
+        Assert.True(light[0] < list && light[0] > 0, $"{list} → {string.Join(", ", light)}");
+        Assert.Equal(light.OrderDescending(), light);                // 4 more levels of 16 per frame
+        Assert.Equal(0, light[3]);
+        RunUntil(p, s, () => s.Editor is not null);
+        var deck = new List<int>();
+        for (int i = 0; i < 8; i++)
+        {
+            Frame(p, s);
+            deck.Add(s.PageChange.DeckY);
+            CommuFriendPagesTests.Snapshot(p, $"dm2_{i}");
+        }
+        Assert.Equal([48, 96, 144, 192, 192, 192, 192, 192], deck);  // FUN_021551E8: stops once it is past 0xC0
+        Assert.True(s.PageChange.Ready);
+        Assert.True(s.Editor!.Ready);
+        Assert.True(Light(p.BottomScreen) > 0);
+
+        s.EditEvent(0, 1, null, null);
+        for (int i = 0; i < 7; i++) { Frame(p, s); CommuFriendPagesTests.Snapshot(p, $"dm3_{i}"); }
+        Assert.Equal(0, s.PageChange.DeckY);
+        Assert.True(RunUntil(p, s, () => s.List is not null) > 0);
+        light.Clear();
+        for (int i = 0; i < 5; i++) { Frame(p, s); light.Add(Light(p.BottomScreen)); CommuFriendPagesTests.Snapshot(p, $"dm4_{i}"); }
+        Assert.True(light[0] < light[1] && light[1] < light[2], string.Join(", ", light));   // KomaList_Create(…, 1): kind 0xF
+        Assert.True(RunUntil(p, s, () => s.Idle && s.List!.Enabled) > 0);
+    }
+
+    /// <summary>FUN_0214F24C: the page fades out before KomaHelp and in again after it; the Select button carries its
+    /// mark meanwhile.</summary>
+    [Fact]
+    public void TheHelpPageFadesTheTopScreen()
+    {
+        var (p, g) = GameWithSave();
+        var s = new DeckMakeScene(g, 1);
+        RunUntil(p, s, () => s.Idle);
+        for (int i = 0; i < 70; i++) Frame(p, s);
+        long page = Light(p.TopScreen);
+        s.ListEvent(0, 3, null);
+        var light = new List<long>();
+        while (s.Help is null) { Frame(p, s); light.Add(Light(p.TopScreen)); Assert.InRange(light.Count, 1, 20); }
+        Assert.True(light[0] < page && light[0] > 0);
+        Assert.Contains(0, light);
+        for (int i = 0; i < 4; i++) { Frame(p, s); CommuFriendPagesTests.Snapshot(p, $"dh0_{i}"); }
+        Assert.True(RunUntil(p, s, () => s.Help!.Ready) >= 0);
+        for (int i = 0; i < 10; i++) Frame(p, s);
+        CommuFriendPagesTests.Snapshot(p, "dh1");
+        long help = Light(p.TopScreen);
+        Assert.True(help > 0);
+        Frame(p, s, PadButtons.B);
+        Frame(p, s);
+        Assert.True(Light(p.TopScreen) < help);
+        int flashed = 0;
+        var buttons = new List<uint>();
+        for (int i = 0; s.Help is not null; i++)
+        {
+            Frame(p, s);
+            if (s.List!.SelectShown) { flashed++; buttons.Add(ButtonBar(p.BottomScreen)); CommuFriendPagesTests.Snapshot(p, $"dh3_{flashed}"); }
+            Assert.InRange(i, 0, 40);
+        }
+        Assert.Equal(10, flashed);                                   // FUN_0214F3B4: ten engine frames
+        Assert.Equal(2, buttons.Distinct().Count());                 // motion 0x51001E: the pressed picture from frame 6 on
+        Assert.True(RunUntil(p, s, () => s.Idle) > 0);
+        for (int i = 0; i < 70; i++) Frame(p, s);
+        CommuFriendPagesTests.Snapshot(p, "dh2");
+        Assert.Equal(page, Light(p.TopScreen));
+    }
+
     [Fact]
     public void KomaBookLeavesOnListEventZero()
     {
@@ -232,6 +333,45 @@ public sealed class Ov05FlowTests
         Assert.Equal(-1,edit.SelectedSeal);
         edit.Draw(p.BottomScreen);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count()>16);
+    }
+
+    /// <summary>"Return all to the list?" (FUN_0215C8F0(1)): the reserve icons at 50 % (FUN_0215AEBC), the words sliding in
+    /// 32 px a frame, then the blinking tiles (FUN_0215CA90) and the pulse on the answer with the focus (FUN_0215C4A8).</summary>
+    [Fact]
+    public void TheEditorsQuestionBlinksAndDimsTheReserve()
+    {
+        var (p, g) = GameWithSave();
+        var deck = new ComicDeck(KomaTable.Load(p.Assets), KomaShapes.Load(p.Assets));
+        var b = deck.Komas.Records.First(k => k.Kind == 0 && k.ShapeGroup == 3);
+        Assert.Equal(ComicDeck.PlaceOk, deck.PlaceAndUpdate(b.Id, 0, 0, 0));
+        g.Globals.Session.EditorStock[1] = b.Id;
+        var edit = OpenEditor(g, deck, null, (4, 0));
+        uint[] Shot(string name)
+        {
+            edit.Draw(p.BottomScreen);
+            CommuFriendPagesTests.Snapshot(p, name);
+            return p.BottomScreen.Pixels.ToArray();
+        }
+        Shot("ke0");
+        for (int i = 0; i < 3; i++) Key(edit, PadButtons.Down);
+        Key(edit, PadButtons.Right);                                // row 3 → reserve 4 (FUN_02159D08)
+        for (int i = 0; i < 4; i++) Key(edit, PadButtons.Up);
+        Key(edit, PadButtons.A, 4);
+        Shot("ke1");
+        for (int i = 0; i < 40 && !edit.Ready; i++) edit.Update(default);
+        Assert.True(edit.Ready);
+        edit.Update(default);
+        var first = Shot("ke2");
+        for (int i = 0; i < 64; i++) edit.Update(default);
+        Shot("ke3");
+        for (int i = 0; i < 32; i++) edit.Update(default);
+        var blink = Shot("ke4");
+        Assert.NotEqual(first, blink);
+        Key(edit, PadButtons.Left, 30);
+        Shot("ke5");
+        Key(edit, PadButtons.B, 30);
+        Assert.Single(deck.Placed);
+        Shot("ke6");
     }
 
     /// <summary>FUN_02159FE4: a covered koma is removed (FUN_020770A8) whether or not a reserve slot is free; with

@@ -86,7 +86,7 @@ public sealed class KomaBookScene : ISceneTask
     /// <summary>FUN_0215f0fc(list, work, event, arg). Returns its result.</summary>
     public bool ListEvent(int ev, int arg)
     {
-        if (ev != 0) return false;                             // event 1: KomaState FUN_02155064 (not translated)
+        if (ev != 0) return false;                             // event 1: the constructor's callback selects the koma (FUN_02155064)
         if (arg == 0)
         {
             _list?.Disable();                                  // FUN_0214fe54

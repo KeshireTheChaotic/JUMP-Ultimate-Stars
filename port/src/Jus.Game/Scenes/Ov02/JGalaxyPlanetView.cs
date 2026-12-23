@@ -39,14 +39,23 @@ namespace Jus.Game.Scenes.Ov02;
 /// (0x02153DE0: SE 0x7B/1) zooms out (0x0215327C); B in the overview (0x02153DA0: SE 0x78/1) opens the
 /// leave dialog (task 0x02151B38, handled by <see cref="JGalaxyScene"/>).
 ///
-/// Background (JGalaxyBack_Create 0x021566E0, table 0x0215C570 by galaxy): BG2 (4bpp, priority 3) the
-/// star field, scrolling by a "Position" controller from (0, 0) to (256, −256) over 0x400 frames (flags
-/// 2 = wrap; it repeats because jus_TagIPCT::vfunc_42 0x02013A50 returns flags bit 0 clear, and the IPCT
-/// update 0x0201383C then wraps the time), with the palette animation &lt;name&gt;.bin; BG3 (8bpp 512×512,
-/// priority 2) the galaxy picture. Map names: table 0x0215C570 (<see cref="JGalaxyTables.Backgrounds"/>).
-/// The per-galaxy function 0x0215B074[g] is not translated.
-/// Header (FUN_021520DC, FUN_0215384C): <see cref="JGalaxyCountHeader"/>.
-/// Not translated: the name text widget (+0x20), the Y button, the zoom transition's scale tween.
+/// Nodes (FUN_02151D4C): root +4 at (0x80, 0x60), +8 below it ("Position", 8 frames back to 0 after a focus move), +0xC below
+/// that ("Scale"). +0x344 is the scale of the positions (0x999 overview, 0x1000 planet view). Zooming in (0x021535B0) sets
+/// it to 0x1000 at once and runs +0xC from 0x999 to 0x1000 in 8 frames; zooming out (0x0215327C) runs +0xC down to 0x999,
+/// and only then (0x0215460C → FUN_02154680) +0x344 = 0x999, the overview motions and +0xC = 1. Choosing a stage runs +0xC to
+/// 3.0 in 16 frames (0x02153EB0).
+///
+/// Focus moves: FUN_021543AC (planet) N = (old − new)·(+0x344); FUN_02154098 (stage) N = −(p + new − old)·(+0x344), p = +8's
+/// current position (so a move during the slide adds the rest of it once more); both: +8 = p − N, and the centre of the
+/// star picture (+0x358) −= N, so the stars follow the camera.
+///
+/// Cursors (skins 0x10 / 0x11, bank 0x11000): the planet's (0x02153084, DrawPrio 0xC4, behind the planets) below the focused
+/// planet, motion 0x1100E in the overview, 0x1100F else, y = 0x20 (one stage) or 0x30 times +0x344; the stage's (0x021530E0,
+/// 0x11010, DrawPrio 0x82) 16 above the focused stage while the stage group is active.
+///
+/// Background: <see cref="JGalaxyBackground"/> under +0xC, its star picture under +8 (JGalaxyPlanet_Create).
+/// Header (FUN_021520DC, FUN_0215384C): <see cref="JGalaxyCountHeader"/>. Buttons: <see cref="JGalaxyButtons"/> (B: 0x02153DA0 /
+/// 0x02153DE0, Y: 0x02153D78 → <see cref="JGalaxyMenu"/>, closed by 0x02153E14).
 /// </summary>
 public sealed class JGalaxyPlanetView
 {
@@ -74,47 +83,101 @@ public sealed class JGalaxyPlanetView
     private readonly JGalaxyTables _tables;
     private readonly JusGame _game;
     private readonly List<PlanetEntry> _planets = [];
-    private readonly TileBackground _bg2;
-    private readonly TileBackground? _bg3;
-    private readonly List<PaletteAnimation> _bgAnims;
-    private int _scrollFrame;
+    private readonly JGalaxyBackground _background;
 
     public bool Zoomed { get; private set; }     // work +0x330 → +0x56 = 1
     public int Focus { get; private set; }       // galaxy-local planet index (+0x35C via FUN_02153808)
     public int StageFocus { get; private set; }  // stage slot on the focused planet (+0x35E)
-    private int _zoom=0x999,_zoomFrom=0x999,_zoomTarget=0x999,_zoomFrame=8;
-    private int _selectFrame=-1,_bgFrame;
-    private readonly SpriteActor _focusArt;
+    private int _stored = 0x999;                 // +0x344
+    private int _nodeScale = 0x1000;             // node +0xC
+    private int _zoomFrom = 0x1000, _zoomTo = 0x1000, _zoomFrame = 8, _zoomFrames = 8;
+    private bool _overviewPending;               // task 0x0215460C with +0x56 = 0
+    private int _cameraX, _cameraY;              // +0x354 / +0x356
+    private int _starCentreX, _starCentreY;      // +0x358 / +0x35A
+    private readonly SpriteActor _focusArt, _stageArt;
     private readonly PaletteAnimation _focusPulse;
+    private int _focusArtY = 0x30000;
     private readonly AlftFont _font;
-    private readonly (DstxBank Bank,AlmtMotionSet Motions) _buttons;
-    private bool _hideHeader;
-    public int Zoom => _zoom;
+    private readonly Stage _controls = new();
+    private readonly JGalaxyButtons _buttons;
+    private bool _locked, _leave, _stageChosen;
+    /// <summary>The scale of the planets' distances: +0x344 times node +0xC.</summary>
+    public int Zoom => LinearInterpolator.FxMul(_stored, _nodeScale);
     public bool IsPlanetVisible(int planet)=>_planets.Any(p=>p.Planet==planet&&p.Unlocked&&p.Stages.Any(s=>s.Icon.Visible));
     public bool IsPlanetUnlocked(int planet)=>_planets.Any(p=>p.Planet==planet&&p.Unlocked);
     public int FocusMotion=>_focusArt.MotionId;
-    public (int X,int Y) FocusCamera=>CameraTarget();
-    private (int X,int Y) CameraTarget()
+    public (int X,int Y) FocusCamera=>(_cameraX,_cameraY);
+    /// <summary>The star picture's centre (+0x358) and node +8, for tests.</summary>
+    public (int X, int Y) StarCentre => (_starCentreX, _starCentreY);
+    public (int X, int Y) CentreNode => (_nodeX, _nodeY);
+    public JGalaxyBackground Background => _background;
+    public JGalaxyMenu Menu { get; }
+    public JGalaxyButtons Buttons => _buttons;
+    /// <summary>How far 0x02151B38 darkens the display behind the leave question (mask 0x3D: the window on BG1 stays).</summary>
+    public int DialogDim { get; set; }
+    /// <summary>True once (and cleared) when B's handler 0x02153DA0 asks to leave.</summary>
+    public bool TakeLeave() { bool b = _leave; _leave = false; return b; }
+
+    /// <summary>The end of FUN_021543AC / FUN_02154098: FUN_02154390, the star centre and FUN_021539D4.</summary>
+    private void MoveCamera(int newX, int newY, int nx, int ny)
     {
-        var p=_planets[Focus];var (x,y)=Zoomed?StageOffsets[p.Stages.Count-1][StageFocus]:(0,0);
-        return (p.MapX+x,p.MapY+y);
+        _starCentreX = (short)(((_starCentreX << 12) - nx) / 0x1000);
+        _starCentreY = (short)(((_starCentreY << 12) - ny) / 0x1000);
+        (_cameraX, _cameraY) = (newX, newY);
+        _nodeX = _nodeFromX = _nodeX - nx;
+        _nodeY = _nodeFromY = _nodeY - ny;
+        _nodeFrame = 0;
     }
-    private void Recenter((int X,int Y) previous)
+
+    /// <summary>FUN_021543AC, a planet's focus callback.</summary>
+    private void PlanetFocused()
     {
-        var next=CameraTarget();
-        _nodeFromX=_nodeX+LinearInterpolator.FxMul((next.X-previous.X)<<12,Zoom);
-        _nodeFromY=_nodeY+LinearInterpolator.FxMul((next.Y-previous.Y)<<12,Zoom);
-        _nodeX=_nodeFromX;_nodeY=_nodeFromY;_nodeFrame=0;
-    }
-    private void SetZoom(bool zoomed)
-    {
-        var previous=CameraTarget();
-        Zoomed=zoomed;_zoomFrom=_zoom;_zoomTarget=zoomed?0x1000:0x999;_zoomFrame=0;
-        Recenter(previous);
-        foreach(var e in _planets)foreach(var st in e.Stages)st.Icon.SetMotion(IconMotion(st,zoomed));
+        var p = _planets[Focus];
+        MoveCamera(p.MapX, p.MapY, LinearInterpolator.FxMul((_cameraX - p.MapX) << 12, _stored),
+            LinearInterpolator.FxMul((_cameraY - p.MapY) << 12, _stored));
+        _focusArtY = LinearInterpolator.FxMul(p.Stages.Count == 1 ? 0x20000 : 0x30000, _stored);   // 0x0215313C
         FocusChanged();
     }
-    public void BeginStageSelection(){_selectFrame=0;_hideHeader=true;}
+
+    /// <summary>FUN_02154098, a stage's focus callback.</summary>
+    private void StageFocused()
+    {
+        var p = _planets[Focus];
+        var (ox, oy) = StageOffsets[p.Stages.Count - 1][StageFocus];
+        int x = p.MapX + ox, y = p.MapY + oy;
+        MoveCamera(x, y, LinearInterpolator.FxMul(_nodeX + ((x - _cameraX) << 12), -_stored),
+            LinearInterpolator.FxMul(_nodeY + ((y - _cameraY) << 12), -_stored));
+        FocusChanged();
+    }
+
+    /// <summary>FUN_021535B0 / FUN_0215327C.</summary>
+    private void SetZoom(bool zoomed)
+    {
+        Zoomed = zoomed;
+        _zoomFrame = 0; _zoomFrames = 8;
+        (_zoomFrom, _zoomTo) = zoomed ? (0x999, 0x1000) : (0x1000, 0x999);
+        _nodeScale = _zoomFrom;
+        _overviewPending = !zoomed;
+        if (zoomed) StageFocused(); else PlanetFocused();                      // before +0x344 changes
+        if (zoomed) _stored = 0x1000;
+        SetMotions(true);                                                     // FUN_02153B54
+    }
+
+    /// <summary>FUN_02153B54 (<paramref name="planetView"/>) or FUN_02154680: icon and cursor motions.</summary>
+    private void SetMotions(bool planetView)
+    {
+        foreach (var e in _planets) foreach (var st in e.Stages) st.Icon.SetMotion(IconMotion(st, planetView));
+        _focusArt.SetMotion(planetView ? 0x1100F : 0x1100E);
+        bool one = _planets[Focus].Stages.Count == 1;
+        _focusArtY = planetView ? (one ? 0x20000 : 0x30000) : (one ? 0x13333 : 0x1CCCC);
+    }
+
+    /// <summary>0x02153EB0: the stage group loses the focus (its cursor goes), node +0xC runs to 3.0 in 16 frames.</summary>
+    public void BeginStageSelection()
+    {
+        _stageChosen = true;
+        _zoomFrom = _nodeScale; _zoomTo = 0x3000; _zoomFrame = 0; _zoomFrames = 16;
+    }
 
     private int _nodeX, _nodeY, _nodeFromX, _nodeFromY, _nodeFrame = 8;
 
@@ -166,16 +229,7 @@ public sealed class JGalaxyPlanetView
         // draw order: sorted by map y, lowest (largest y) in front
         int rank = 0;
         foreach (var e in _planets.OrderByDescending(e => e.MapY)) e.Prio = 0x84 + rank++;
-        // background
-        var (bg2Name, bg3Name) = _tables.Backgrounds[galaxy];                   // 0x0215C570[galaxy]
-        var dig2 = DsigImage.Load(res, bg2Name + ".dig");
-        _bg2 = new TileBackground(dig2, AltmMap.Load(res, bg2Name + ".atm"));
-        _bgAnims = PaletteAnimation.Load(dig2, res.Read(bg2Name + ".bin"));
-        if(bg3Name is {} n1)
-        {
-            var image=DsigImage.Load(res,n1+".dig");_bg3=new TileBackground(image,AltmMap.Load(res,n1+".atm"));
-            if(galaxy is >=1 and <=3)_bgAnims.AddRange(PaletteAnimation.Load(image,res.Read(n1+".bin")));
-        }
+        _background = new JGalaxyBackground(res, _tables, galaxy);
         // initial focus: the cursor planet (FUN_02153808 on +0xD7)
         Focus = Math.Max(0, _planets.FindIndex(e => e.Planet == rules.Planet));
         if(!_planets[Focus].Unlocked)Focus=Math.Max(0,_planets.FindIndex(e=>e.Unlocked));
@@ -184,18 +238,29 @@ public sealed class JGalaxyPlanetView
         _header = new JGalaxyCountHeader(res, rules);
         var focusBank=new DstxBank(res.Read(0x11000,(byte)'@'));
         _focusArt=new(focusBank,new AlmtMotionSet(res.Read(0x11000,(byte)'A')),0x1100E);
-        _focusPulse=new(focusBank.Texture,0x11,3,5){P16=0x8DF,P18=0,P1A=30,Flags1C=1};
+        _stageArt=new(focusBank,new AlmtMotionSet(res.Read(0x11000,(byte)'A')),0x11010);
+        _focusPulse=new(focusBank.Texture,0x11,0xF,5){P16=0x8DF,P18=0,P1A=30,Dir1B=1,Flags1C=1};
         _font=AlftFont.Load(game.Platform.Assets,"font/jskfont.aft");
-        _buttons=(new DstxBank(res.Read(0x510000,(byte)'@')),new AlmtMotionSet(res.Read(0x510000,(byte)'A')));
+        _buttons = new JGalaxyButtons(game, res, _tables, _controls.Add(new Widget()), 0x41, OnB, OnY);
+        Menu = new JGalaxyMenu(game, res, waits: false, () => _locked = false);   // +0x33C; 0x02153E14
         FindReveals();                                                        // FUN_0215508C
         if (RevealPending) zoomed = false;                                    // JGalaxyPlanet_Create: +0x364 set -> overview
         if (zoomed && _planets[Focus].Unlocked)
         {
-            Zoomed = true;_zoom=_zoomTarget=0x1000;                         // 0x021535B0
-            StageFocus = Math.Max(0, _planets[Focus].Stages.FindIndex(x => x.Stage == rules.Stage));   // +0x53
-            foreach(var e in _planets)foreach(var st in e.Stages)st.Icon.SetMotion(IconMotion(st,true));
+            Zoomed = true;
+            _stored = 0x1000;                                                 // FUN_02151804(+0x344, 1.0) → 0x021535B0
+            StageFocused();
+            int slot = Math.Max(0, _planets[Focus].Stages.FindIndex(x => x.Stage == rules.Stage));     // +0x53
+            if (slot != 0) { StageFocus = slot; StageFocused(); }
+            SetMotions(true);
         }
-        FocusChanged();                                                       // 0x0215327C / 0x021535B0 focus a widget
+        else
+        {
+            PlanetFocused();                                                  // 0x0215327C
+            SetMotions(false);                                                // FUN_02154680
+        }
+        _nodeX = _nodeY = _nodeFromX = _nodeFromY = 0;                        // FUN_0214F960(+8, 0)
+        _nodeFrame = 8;
         Layout();
     }
 
@@ -211,8 +276,7 @@ public sealed class JGalaxyPlanetView
     {
         int stage = Zoomed ? FocusStage : -1;
         _header.SetZoomed(Zoomed);
-        _header.Refresh(FocusPlanet, stage, Zoomed);
-        _focusArt.SetMotion(Zoomed?0x1100F:0x1100E);                          // FUN_0215384C (+ the icon +0x4C)
+        _header.Refresh(FocusPlanet, stage, Zoomed);                          // FUN_0215384C (+ the icon +0x4C)
     }
 
     public int FocusPlanet => _planets[Focus].Planet;
@@ -225,13 +289,31 @@ public sealed class JGalaxyPlanetView
         return (e.Scale, e.X, e.Y);
     }
 
-    /// <summary>One frame of input; returns the selected stage (A on a stage) or null.</summary>
-    public int? HandleInput(out bool leave)
+    /// <summary>0x02153DA0 (overview: SE 0x78/1, then the leave question) or 0x02153DE0 (planet view: SE 0x7B/1, zoom out).</summary>
+    private void OnB()
     {
-        leave = false;
+        AlWidgetState.InputLockAll = false;                                   // FUN_021B65CC (0x02151B38 / 0x02153DE0)
+        if (!Zoomed) { _game.Platform.Sound.PlayEffect(0x78, 1); _leave = true; return; }
+        _game.Platform.Sound.PlayEffect(0x7B, 1);
+        SetZoom(false);
+    }
+
+    /// <summary>0x02153D78: lock +0x10, open the menu.</summary>
+    private void OnY()
+    {
+        AlWidgetState.InputLockAll = false;
+        _locked = true;
+        Menu.Open();
+    }
+
+    /// <summary>One frame of input; returns the selected stage (A on a stage) or null.</summary>
+    public int? HandleInput()
+    {
+        if (Menu.Active) { Menu.HandleInput(); return null; }
+        if (_locked || AlWidgetState.InputLockAll) return null;               // FUN_021B712C
         var input=_game.Platform.Input;var t=input.Trigger;
         var sound = _game.Platform.Sound;
-        if(input.TouchEdge()&&input.TouchX>=232&&input.TouchY>=176)t|=PadButtons.B;
+        if (_buttons.Key((uint)t) || (input.TouchEdge() && _buttons.Touch(input.TouchX, input.TouchY))) return null;
         if (!Zoomed)
         {
             var pl = _rules.Data.Planets[FocusPlanet].Raw;
@@ -257,11 +339,6 @@ public sealed class JGalaxyPlanetView
                 sound.PlayEffect(0x7B, 0);                         // 0x02153E8C
                 StageFocus = 0;SetZoom(true);
             }
-            else if (t.HasFlag(PadButtons.B))
-            {
-                sound.PlayEffect(0x78, 1);                         // 0x02153DA0 (then the dialog 0x7D)
-                leave = true;
-            }
         }
         else
         {
@@ -278,17 +355,12 @@ public sealed class JGalaxyPlanetView
             if (next >= 0)
             {
                 sound.PlayEffect(0x78, 3);                        // global key SE 0x30078 (JGalaxy_Add)
-                var previous=CameraTarget();StageFocus=next;Recenter(previous);FocusChanged();
+                StageFocus=next;StageFocused();
             }
             else if (t.HasFlag(PadButtons.A))
             {
                 sound.PlayEffect(0x7B, 2);                         // 0x02153EB0
                 return stages[StageFocus].Stage;
-            }
-            else if (t.HasFlag(PadButtons.B))
-            {
-                sound.PlayEffect(0x7B, 1);                         // 0x02153DE0
-                SetZoom(false);
             }
         }
         return null;
@@ -297,28 +369,28 @@ public sealed class JGalaxyPlanetView
     private static int IconMotion((int Stage, SpriteWidget Icon, bool Cleared) s, bool zoomed)
         => (s.Icon.MotionId & ~0xF) + (zoomed ? 1 : 0) + (s.Cleared ? 0 : 2);
 
-    /// <summary>FUN_021543AC / FUN_021539D4: the camera moves to the new planet; the centre node starts at
-    /// the old offset and tweens back to 0 over 8 frames ('LI').</summary>
     private void MoveFocus(int index)
     {
-        var a = _planets[Focus];
-        var b = _planets[index];
-        _nodeFromX = _nodeX + LinearInterpolator.FxMul((b.MapX - a.MapX) << 12, Zoom);
-        _nodeFromY = _nodeY + LinearInterpolator.FxMul((b.MapY - a.MapY) << 12, Zoom);
-        _nodeX = _nodeFromX;
-        _nodeY = _nodeFromY;
-        _nodeFrame = 0;
         Focus = index;
         StageFocus = 0;
-        _rules.Planet = b.Planet;
-        FocusChanged();                                                       // FUN_021543AC → FUN_0215384C
+        _rules.Planet = _planets[index].Planet;
+        PlanetFocused();
     }
 
     public void Update()
     {
-        if(_zoomFrame<8){_zoomFrame++;_zoom=LinearInterpolator.Vector(_zoomFrom,_zoomTarget,_zoomFrame,0,8);}
-        if(_selectFrame>=0){_selectFrame=Math.Min(16,_selectFrame+1);_zoom=LinearInterpolator.Vector(0x1000,0x3000,_selectFrame,0,16);}
-        _focusArt.Update();_focusPulse.Update();_bgFrame=(_bgFrame+1)%4096;
+        if (_zoomFrame < _zoomFrames)
+        {
+            _nodeScale = LinearInterpolator.Vector(_zoomFrom, _zoomTo, ++_zoomFrame, 0, _zoomFrames);
+            if (_zoomFrame == _zoomFrames && _overviewPending)                // 0x0215460C → FUN_02154680
+            {
+                _overviewPending = false;
+                _stored = 0x999;
+                _nodeScale = 0x1000;
+                SetMotions(false);
+            }
+        }
+        _focusArt.Update();_stageArt.Update();_focusPulse.Update();
         if (_nodeFrame < 8)
         {
             _nodeFrame++;
@@ -327,10 +399,11 @@ public sealed class JGalaxyPlanetView
         }
         foreach (var e in _planets)
             foreach (var s in e.Stages) s.Icon.Actor.Update();
-        foreach (var a in _bgAnims) a.Update();
+        _background.Update();
         foreach (var a in _revealAnims) a.Update();
         _header.Update();
-        _scrollFrame = (_scrollFrame + 1) % 0x400;
+        Menu.Update();                                                        // before the button that opens it
+        _controls.Update();
         Layout();
         StepReveal();
     }
@@ -453,10 +526,10 @@ public sealed class JGalaxyPlanetView
     /// <summary>FUN_021548F0.</summary>
     private void Layout()
     {
-        int zoom = Zoom;
+        int zoom = _stored;
         var f = _planets[Focus];
         // effective camera (20.12 map units): focus − node / zoom (FUN_02154E54: (−n << 6) / (zoom >> 6))
-        var target=CameraTarget();
+        (int X,int Y) target=(_cameraX,_cameraY);
         int cx = ((-_nodeX) << 6) / (zoom >> 6) + (target.X << 12);
         int cy = ((-_nodeY) << 6) / (zoom >> 6) + (target.Y << 12);
         foreach (var e in _planets)
@@ -486,56 +559,42 @@ public sealed class JGalaxyPlanetView
 
     public void Draw(IScreen screen)
     {
-        screen.Clear(0xFF000000);
-        // BG2 scrolls by (256, −256)·frame / 0x400 (the "Position" controller), BG3 in front of it
-        int sx = LinearInterpolator.Integer(0, 256, _scrollFrame, 0, 0x400);
-        int sy = LinearInterpolator.Integer(0, -256, _scrollFrame, 0, 0x400);
-        for (int oy = -256; oy <= 256; oy += 256)
-            for (int ox = -256; ox <= 256; ox += 256)
-                _bg2.DrawAt(screen, ox + (sx & 255), oy + (sy & 255));
-        if(_bg3 is {} bg)
+        int nx = (0x80 << 12) + _nodeX, ny = (0x60 << 12) + _nodeY;
+        int dim = Math.Max(DialogDim, Menu.Dim);
+        _background.Draw(screen, (nx, ny), (_starCentreX, _starCentreY), (nx, ny), Zoom, (_cameraX, _cameraY), blend: dim == 0);
+        int Fx(int a, int b) => LinearInterpolator.FxMul(a, b);
+        // a stage of planet e (or the planet itself with slot −1): parent +0xC, then the planet's own scale
+        (int X, int Y, double Scale) Place(PlanetEntry e, int slot, int dy = 0)
         {
-            // FUN_02156B74 and per-galaxy callbacks: foreground affine map follows the camera;
-            // galaxies 1..3 wrap diagonally over 4096 ticks and animate their own palette.
-            var c=CameraTarget();
-            int pan=_rules.Galaxy is >=1 and <=3?-512*_bgFrame/4096:0;
-            short step=(short)Math.Clamp(0x100000/Math.Max(1,Zoom),1,32767);
-            int x=(c.X+pan)*256-128*step-(_nodeX>>4),y=(c.Y+pan)*256-96*step-(_nodeY>>4);
-            bg.DrawAffine(screen,x,y,step,0,0,step,_rules.Galaxy is >=1 and <=3);
+            var (ox, oy) = slot < 0 ? (0, 0) : StageOffsets[e.Stages.Count - 1][slot];
+            int s = Fx(e.Scale, _nodeScale);
+            int x = nx + Fx(e.X, _nodeScale) + Fx(Fx(ox << 12, _stored), s);
+            int y = ny + Fx(e.Y, _nodeScale) + Fx(Fx(oy << 12, _stored) + dy, s);
+            return (x >> 12, y >> 12, s / 4096.0);
         }
-        double zoom = Zoom / 4096.0;
+        void Put(SpriteActor a, (int X, int Y, double Scale) at) { (a.X, a.Y, a.Scale) = at; a.Draw(screen); }
+        bool cursor = !RevealPending || RevealFinished;
+        var focus = _planets[Focus];
+        if (cursor) Put(_focusArt, Place(focus, -1, _focusArtY));              // DrawPrio 0xC4
         foreach (var e in _planets.OrderByDescending(p => p.Prio))
         {
             if (!e.Unlocked||e.Alpha==0) continue;
-            int n = e.Stages.Count;
-            double sc = e.Scale / 4096.0;
-            for (int k = 0; k < n; k++)
+            for (int k = 0; k < e.Stages.Count; k++)
             {
                 if (!e.Stages[k].Icon.Visible) continue;                       // vfunc 0xD8 (reveal hides them)
-                var (ox, oy) = StageOffsets[n - 1][k];
                 var a = e.Stages[k].Icon.Actor;
-                a.X = 128 + ((e.X + _nodeX) >> 12) + (int)(ox * zoom * sc);
-                a.Y = 96 + ((e.Y + _nodeY) >> 12) + (int)(oy * zoom * sc);
-                a.Scale = sc;
                 a.Alpha = e.Alpha / 4096.0;
-                a.Draw(screen);
+                Put(a, Place(e, k));
             }
         }
-        if(!_hideHeader)
-        {
-            var e=_planets[Focus];
-            if(!RevealPending||RevealFinished)
-            {
-                _focusArt.X=Zoomed?e.Stages[StageFocus].Icon.Actor.X:128+((e.X+_nodeX)>>12);
-                _focusArt.Y=Zoomed?e.Stages[StageFocus].Icon.Actor.Y:96+((e.Y+_nodeY)>>12);
-                _focusArt.Scale=Zoomed?1.0:(e.Stages.Count==1?0.6:0.9);
-                _focusArt.Draw(screen);
-            }
-            _header.Draw(screen);
-            var name=Zoomed?_rules.Data.Stages[FocusStage].Raw:_rules.Data.Planets[FocusPlanet].Raw;
-            var bytes=name.AsSpan(0,0x2C);int end=bytes.IndexOf((byte)0);
-            var canvas=new TextCanvas(_font,176,16);canvas.Print(end<0?bytes.ToArray():bytes[..end].ToArray());canvas.Draw(screen,Zoomed?24:8,15);
-            var b=new SpriteActor(_buttons.Bank,_buttons.Motions,0x510000){X=256,Y=192};b.Draw(screen);
-        }                                                 // DrawPrio 0x43–0x47, in front of the planets (0x84+)
+        if (cursor && Zoomed && !_stageChosen) Put(_stageArt, Place(focus, StageFocus, -0x10000));   // DrawPrio 0x82
+        _header.Draw(screen);                                                  // DrawPrio 0x43–0x47
+        var name=Zoomed?_rules.Data.Stages[FocusStage].Raw:_rules.Data.Planets[FocusPlanet].Raw;
+        var bytes=name.AsSpan(0,0x2C);int end=bytes.IndexOf((byte)0);
+        var canvas=new TextCanvas(_font,176,16){PaletteIndex=2};               // +0x20, FUN_0214D718: vfunc 0xA8(2), y 15
+        canvas.Print(end<0?bytes.ToArray():bytes[..end].ToArray());canvas.Draw(screen,Zoomed?24:8,15);
+        _controls.Draw(screen);
+        if (DialogDim > 0) DsDisplay.DimGroup(screen, DialogDim);
+        Menu.Draw(screen);
     }
 }

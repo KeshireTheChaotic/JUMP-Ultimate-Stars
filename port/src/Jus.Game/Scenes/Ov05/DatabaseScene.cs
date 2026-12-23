@@ -20,7 +20,7 @@ namespace Jus.Game.Scenes.Ov05;
 /// - The scene task: FUN_02166F14 (fade in, then FUN_02073EBC(3, 1) arms the fade out, idle FUN_02166F48), the page
 ///   change FUN_02167058 / FUN_021670C8 / FUN_021671AC over the row table 0x0217154C (8 × {destroy, create, pre,
 ///   post}; rows with a pre or post fade both screens, kind 3 → 2, the others the bottom only, kind 7 → 6, through
-///   the second fader <see cref="DatabaseFade"/>; between destroy and create the engine runs two frames,
+///   the second fader <see cref="LayerFade"/>; between destroy and create the engine runs two frames,
 ///   DAT_020A0E18), the exit FUN_02166F4C / FUN_02166F6C (fade out; save player record +0x35 = +0x3C and +0x14 = the
 ///   work record's (FUN_0207265C / FUN_0207260C with the change flag 0x020B02AC); pages and CommonInfo destroyed,
 ///   FUN_020735E4; exit code DAT_020AFCB8 = +0x34 &lt;&lt; 16 | code).
@@ -37,13 +37,11 @@ namespace Jus.Game.Scenes.Ov05;
 ///   manga page shows the comic picture and story text. Nothing on these pages needs a player the port lacks.
 ///
 /// Not translated (see also each page):
-/// - The scroll bars of both lists (ALWidget 0x021AF358 with FUN_021697D4 / FUN_02169998 and FUN_0216CC74 /
-///   FUN_0216CE3C; slider 0x021AF494).
 /// - The skins (ALWidgetBase::RegistSkin 0x021B3B7C, FUN_021B7744): the skin sprite is drawn on the focused widget (lists:
-///   at the cursor row, the box FUN_021AD6E0 passes; its x is taken as the list's). The SE of the follow functions
+///   at the cursor row, the box FUN_021AD6E0 passes; its left edge is the skin's +0x90, which the constructor 0x021B88A4
+///   leaves at 0 and nothing changes, so it is the list's). The SE of the follow functions
 ///   FUN_021683B0 / FUN_02169760 / FUN_0216BDC8 / FUN_0216CC00 has the engine's timing (<see cref="FocusFollow{T}"/>).
-/// - Widget colour vfunc 0x100 (FUN_02023B14, colour (0, 0, 0, 1.0)) on the personal page's DS-font text, and the
-///   text background colour (ALTextDS vfunc_39) of the BG text widgets.
+/// - The text background colour (ALTextDS vfunc_39) of the BG text widgets.
 /// - The engine's task order within a frame (the port runs input, widgets, page task, scene task, then draws), and
 ///   the backdrop colour (palette RAM 0 of the BG palettes is not tracked; black is used).
 /// </summary>
@@ -72,7 +70,7 @@ public sealed class DatabaseScene : ISceneTask
     private int _location;                                   // +0x3C
     private bool _bothScreens;                               // +0x40
 
-    internal readonly DatabaseFade Fade2 = new();
+    internal readonly LayerFade Fade2 = new();
     internal readonly JusTables? Tables;
     internal readonly ResourceManager Resources;
     internal DatabaseTable? Pieces, Bgm, Demos, Locations, Names;
@@ -98,7 +96,7 @@ public sealed class DatabaseScene : ISceneTask
     public PiecePage? Piece => _page as PiecePage;
     public PersonalPage? Personal => _page as PersonalPage;
     public LocationPage? LocationList => _page as LocationPage;
-    public (int Mask, int Value) BottomBlend => Fade2.Bottom;
+    public (int Mask, int Value) BottomBlend => Fade2.Main;
 
     public DatabaseScene(JusGame game, int arg)
     {
@@ -413,60 +411,8 @@ public sealed class DatabaseScene : ISceneTask
         var bottom = new DbScreen();
         _page?.Draw(top, bottom);
         if (_info is not null && _page is not PiecePage) top.Custom(_info.Draw);
-        top.Render(p.TopScreen, Fade2.Top);
-        bottom.Render(p.BottomScreen, Fade2.Bottom);
-    }
-}
-
-/// <summary>
-/// The second screen fader (state 0x0214BD70): FUN_02073EF0(kind, speed) = FUN_02073F24(kind, speed, 0x3F), step
-/// FUN_02073840 → FUN_0207387C (counter += 4, level = counter &gt;&gt; speed, done at ≥ 16; true only once it was
-/// already done). The callbacks 0x0209E698 write the blend brightness of a display (FUN_0206E468: BLDCNT effect
-/// brightness on the masked layers, value &lt; 0 darker): 2 0x02073AE0 both displays level − 16, 3 0x02073B1C both
-/// −level, 6 0x02073BA0 display 0x0203B3E4 level − 16, 7 0x02073BC4 0x0203B3E4 −level, 8 0x02073BE8 0x0203B3E4
-/// (level − 16) &gt;&gt; 1, 9 0x02073C10 0x0203B3E4 −level &gt;&gt; 1. With the screens swapped 0x0203B3E4 is the bottom.
-/// The registers keep their last value.
-/// </summary>
-public sealed class DatabaseFade
-{
-    private int _kind, _speed, _mask = 0x3F;
-    private ushort _counter;
-    private bool _done = true;
-
-    public (int Mask, int Value) Top { get; private set; } = (0x3F, 0);
-    public (int Mask, int Value) Bottom { get; private set; } = (0x3F, 0);
-    public bool Done => _done;
-
-    public void Start(int kind, int speed, int mask)
-    {
-        _kind = kind; _speed = speed; _mask = mask;
-        _counter = 0;
-        _done = false;
-        Apply(0);
-    }
-
-    public bool Step()
-    {
-        if (_done) return true;
-        _counter += 4;
-        int level = (_counter >> _speed) & 0xFFFF;
-        if (level > 15) { level = 16; _done = true; }
-        Apply(level);
-        return false;
-    }
-
-    private void Apply(int level)
-    {
-        switch (_kind)
-        {
-            case 2: Top = Bottom = (_mask, level - 16); break;
-            case 3: Top = Bottom = (_mask, -level); break;
-            case 6: Bottom = (_mask, level - 16); break;
-            case 7: Bottom = (_mask, -level); break;
-            case 8: Bottom = (_mask, (level - 16) >> 1); break;
-            case 9: Bottom = (_mask, -level >> 1); break;
-            default: throw new NotSupportedException($"fade 0x0214BD70 kind {_kind} is not used by Database");
-        }
+        top.Render(p.TopScreen, Fade2.Sub);
+        bottom.Render(p.BottomScreen, Fade2.Main);
     }
 }
 
@@ -497,7 +443,7 @@ public sealed class DbScreen
         var px = output.Pixels;
         px.Fill(0xFF000000);
         foreach (var c in _custom) c(output);
-        if (_custom.Count > 0 && blend.Value != 0) Darken(output, blend.Value);
+        if (_custom.Count > 0 && blend.Value != 0) LayerFade.Shade(output, blend.Value);
         var all = new List<(int Key, int Seq, DsLayers Kind, Action<IScreen> Draw)>(_layers);
         if (_3dPrio >= 0 && _3d.Count > 0)
         {
@@ -514,16 +460,8 @@ public sealed class DbScreen
         {
             surface.Clear(0);
             l.Draw(surface);
-            if (blend.Value != 0 && (blend.Mask & (int)l.Kind) != 0) Darken(surface, blend.Value);
+            if (blend.Value != 0 && (blend.Mask & (int)l.Kind) != 0) LayerFade.Shade(surface, blend.Value);
             DsDisplay.Overlay(output, surface, 0, 0);
         }
-    }
-
-    private static void Darken(IScreen s, int value)
-    {
-        var px = s.Pixels;
-        for (int i = 0; i < px.Length; i++)
-            if ((px[i] >> 24) != 0)
-                px[i] = DsDisplay.Color(px[i], 0, value < 0 ? DsBlendMode.Darken : DsBlendMode.Brighten, 0, 0, Math.Abs(value));
     }
 }

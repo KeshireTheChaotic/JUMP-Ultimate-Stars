@@ -240,6 +240,11 @@ public static class JusTablesExport
                 // FUN_02076510's choice branch (Scenes/Ov06/BattleDeckUi.cs): the quadrant table 0x0209F534 (2 × 2 s32) and
                 // the word after it, which a touch row y / 0x60 = 2 reads (0x0209F544: 0x0207793C)
                 ["0209F534"] = Hex(a9.AsSpan((int)(0x0209F534u - load), 0x14)),
+                // ov03 J Arena help messages (Scenes/Ov03): menu 0x0215D448 (4 × s32, FUN_0214ED1C), rank menu 0x0215D498
+                // (5 × s32, FUN_021502D8), after a battle 0x0215D554 (3 × 3 s32, FUN_02159C04)
+                ["0215D448"] = Hex(OvRaw(3, 0x0215D448u, 16)),
+                ["0215D498"] = Hex(OvRaw(3, 0x0215D498u, 20)),
+                ["0215D554"] = Hex(OvRaw(3, 0x0215D554u, 36)),
                 // ov02 DeckCheck.cpp (Scenes/Ov02/DeckCheckScene.cs): DeckCheck_Add's five obj.aar widgets 0x0215B090
                 // (5 × {u8 motion − 0x800000, u8 x, u8 y}); FUN_020797E4's help-arrow offsets 0x02092E3C (4 × {s8 dx, s8 dy})
                 ["0215B090"] = Hex(OvRaw(2, 0x0215B090u, 15)),
@@ -259,6 +264,7 @@ public static class JusTablesExport
                 // the OK button of its communication modes (0x28, 0x0215C61C)
                 ["0216C918"] = Hex(OvRaw(1, 0x0216C918u, 0x28)),
                 ["02169D74"] = Hex(OvRaw(1, 0x02169D74u, 12)),
+                ["02169D6C"] = Hex(OvRaw(1, 0x02169D6Cu, 6)),      // UTF-16 text after the owner's name (0x0215AB48)
                 // DeckSelectPersonal.cpp DeckSelect_PersonalCreate 0x0215E900: the digit fields 0x02169DE0 (2 × 6), the text
                 // fields 0x02169DEC (4 × {font, x, y, palette}) and the BG colours 0x02169DFC (kind 1) / 0x02169E12 (kind 2)
                 ["02169DE0"] = Hex(OvRaw(1, 0x02169DE0u, 0x48)),
@@ -328,6 +334,7 @@ public static class JusTablesExport
                 ["02160534"] = Hex(OvRaw(4, 0x02160534u, 24)),
                 ["021605A8"] = Hex(OvRaw(4, 0x021605A8u, 16)),
                 ["021605B8"] = Hex(OvRaw(4, 0x021605B8u, 4)),
+                ["0216055C"] = Hex(OvRaw(4, 0x0216055Cu, 12)),
                 ["02160568"] = Hex(OvRaw(4, 0x02160568u, 56)),
                 ["rules"] = Enumerable.Range(2, 3).Select(players => Enumerable.Range(0, 9).Select(i =>
                     OvStr(4, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(4, 0x021619D8u + (uint)(players * 0x24 + i * 4), 4)))).ToArray()).ToArray(),

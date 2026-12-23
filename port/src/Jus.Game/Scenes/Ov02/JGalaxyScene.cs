@@ -70,7 +70,7 @@ public sealed class JGalaxyScene : ISceneTask
     private readonly AlftFont _font;
     private readonly Ov05MessageWindow _window;
     private int _mode, _next;
-    private readonly int _extra;
+    private int _extra;
     private Phase _phase = Phase.FadeIn;
     private DemoScene? _demo;
     public DemoScene? ActiveDemo=>_demo;
@@ -95,7 +95,8 @@ public sealed class JGalaxyScene : ISceneTask
                                   "Common/button.aar", "Common/title_icon_2d.aar" })
             _res.Mount(a);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
-        _window = new Ov05MessageWindow(game, CommWinMessages.Load(p.Assets), _font);
+        // FUN_021BAD80(window, 0): +0xA5 = 0, no darkening of its own (0x02151B38 darkens the display)
+        _window = new Ov05MessageWindow(game, CommWinMessages.Load(p.Assets), _font) { DimBackground = false };
         _rules = new JGalaxyRules(JGalaxyData.Load(_res), game.Globals.Save, _tables);
         _rules.StartFromSave();
         game.PlayMusic(_rules.Music(_rules.Galaxy), 0);              // FUN_0214D394
@@ -142,7 +143,7 @@ public sealed class JGalaxyScene : ISceneTask
                 if (_window.Closed)
                 {
                     if (_window.Answer == 0) { _action = 0; Switch(6); }        // 0x02151B38
-                    else _phase = Phase.Run;
+                    else { _phase = Phase.Run; if (_view is not null) _view.DialogDim = 0; }     // FUN_0214E270
                 }
                 break;
             case Phase.Switch:
@@ -154,6 +155,21 @@ public sealed class JGalaxyScene : ISceneTask
         _view?.Update();
         _list?.Update();
         if (_list is not null && _list.TakeBack()) Switch(1);   // B button handler 0x02150910 → FUN_0214D348(…, 1)
+        if (_phase == Phase.Run && _view is not null)
+        {
+            _mode = _view.Zoomed ? 1 : 0;                           // 0x021535B0 / 0x02153DE0
+            if (_view.TakeLeave())
+            {
+                _window.Show(0x7D);                                 // 0x02153DA0 → 0x02151B38
+                _view.DialogDim = 8;
+                _phase = Phase.Dialog;
+            }
+        }
+        if ((_view?.Menu ?? _list?.Menu) is { } menu && _phase == Phase.Run)
+        {
+            if (menu.Extra is { } extra) _extra = extra;            // +0x59
+            if (menu.Action is { } action) { _action = action; Switch(6); }   // +0x58, FUN_0214D348(…, 6)
+        }
         if (_view is { RevealFinished: true } && _phase is Phase.Run or Phase.FadeIn)
         {
             _mode = _revealReturnMode;                              // 0x02154ED8: +0x56 = +0x360
@@ -173,14 +189,8 @@ public sealed class JGalaxyScene : ISceneTask
                 return;
             }
             if (_view.InputLocked) return;                          // planet reveal running (0x02151AEC)
-            int? stage = _view.HandleInput(out bool back);
-            _mode=_view.Zoomed?1:0;
-            if (back)
-            {
-                _window.Show(0x7D);                                 // 0x02153DA0 → 0x02151B38
-                _phase = Phase.Dialog;
-            }
-            else if (stage is { } s) { _view.BeginStageSelection();_stageDelayStage = s; _stageDelay = 3; }
+            int? stage = _view.HandleInput();
+            if (stage is { } s) { _view.BeginStageSelection();_stageDelayStage = s; _stageDelay = 3; }
         }
         else if (_mode == 2 && _list is not null)
         {

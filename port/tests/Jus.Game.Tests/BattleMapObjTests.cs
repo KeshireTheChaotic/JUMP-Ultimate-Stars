@@ -133,6 +133,63 @@ public sealed class BattleMapObjTests
     }
 
     [Fact]
+    public void EveryFloorHasASpriteForEachMotionItsModeUses()
+    {
+        int total = 0;
+        foreach (var name in Stages)
+        {
+            var res = Res();
+            var mob = new BattleMobFile(res.Read($"stage/{name}.mob"));
+            if (mob.MoveFloors.Count == 0) continue;
+            var floors = new BattleMapMoveFloors(mob, new BattleStageObjects(res.Read($"stage/{name}.bin"), true), Speeds(), true);
+            res.Mount($"stage/{name}_floor.aar");
+            var sprites = new BattleMapFloorSprites(res, floors);
+            for (int i = 0; i < floors.Floors.Count; i++)
+            {
+                var f = floors.Floors[i];
+                int[] used = f.Mode switch { 1 => [0, 1], 4 => [0, 1, 2, 3, 4, 5, 6], _ => [0] };   // FUN_02086178, FUN_02086364
+                foreach (int m in used)
+                {
+                    f.CurrentMotion = f.Motion + m;
+                    sprites.Sync();
+                    Assert.Equal(f.Motion + m, sprites.Actors[i].MotionId);
+                }
+                f.CurrentMotion = f.Motion;
+                sprites.Sync();
+                var top = new Jus.Game.Engine.DsSurface();
+                sprites.Actors[i].X = 128; sprites.Actors[i].Y = 96;
+                sprites.Actors[i].Draw(top);
+                Assert.Contains(top.Pixels.ToArray(), p => p >> 24 != 0);
+                total++;
+            }
+        }
+        Assert.Equal(47, total);
+    }
+
+    [Fact]
+    public void BgCmFloorsVanishAndComeBackWithTheirMotions()
+    {
+        var res = Res();
+        var stage = new BattleStageObjects(res.Read("stage/bg_cm.bin"), true);
+        var floors = new BattleMapMoveFloors(new BattleMobFile(res.Read("stage/bg_cm.mob")), stage, Speeds(), true);
+        res.Mount("stage/bg_cm_floor.aar");
+        var sprites = new BattleMapFloorSprites(res, floors);
+        var f = floors.Floors[0];
+        Assert.Equal(1, f.Mode);
+        var changes = new List<(int Frame, int State, bool Solid)>();
+        for (int i = 0; i < 2000 && changes.Count < 3; i++)
+        {
+            int before = f.State;
+            floors.Update();
+            sprites.Sync();
+            sprites.Step();
+            if (f.State != before) changes.Add((i, f.State, (stage.RecordFlags(f.Record) & 4) != 0));
+        }
+        Assert.Equal([(1, false), (0, true), (1, false)], changes.Select(c => (c.State, c.Solid)));   // FUN_02086178
+        Assert.Equal(f.Motion + 1, sprites.Actors[0].MotionId);
+    }
+
+    [Fact]
     public void LayerAnimationRecordsFillTheirLayerRecords()
     {
         var res = Res();

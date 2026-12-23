@@ -15,7 +15,7 @@ namespace Jus.Game.Scenes.Ov05;
 /// (FUN_0214FE54), the next frame 0x02166BC8 starts the fade to black (3, 1), and 0x02166BF0 at its end stores the
 /// list state (FUN_021539E8), frees everything, FUN_020735E4, director exit code 0x020AFCB8 = +0x18, unlocks.
 /// The list rows mark a koma when its tree has something new (FUN_02162378 = <see cref="JPowerTreeData.HasNew"/>,
-/// tree = komatxt +8). Not translated: FUN_02041F7C(DAT_020A0F64, 1).</summary>
+/// tree = komatxt +8). FUN_02041F7C(DAT_020A0F64, 1) only assigns VRAM banks (0x02041E08), which the port doesn't have.</summary>
 public sealed class JPowerKomaListScene : ISceneTask
 {
     private readonly JusGame _game;

@@ -26,6 +26,11 @@ namespace Jus.Game.Engine;
 ///   is not used by any translated caller. The port records the placements in <see cref="Inline"/>; the caller draws the
 ///   nodes. Alignment (vfunc_37) does not count them (no translated caller aligns text with inline glyphs).
 ///
+/// Palette: SetPalette (vfunc 0xA8, +0x173) n uses the font's palette n + 1. All three drawers add the one: the BG text
+/// 0x021C8510 (+0x10 + n·0x20 + 0x20), the OBJ text 0x021C9D84 (+0x10 entries when the font has more than 16 colours) and
+/// the 3D text 0x021C7A48 (PLTT_BASE + (n + 1)·0x20, same condition). Palette 0 repeats palette 1 in the ROM's fonts.
+/// A 1bpp font (font/DSFont.aft) has one palette and ignores n.
+///
 /// Drawing: colour 0 is empty. In the engine's default mode (+0x172 = 0, vfunc_41 0x021C9758 switches it)
 /// Put (0x021C8B18) writes a glyph's colour 0 as colour 1, and the palette upload FUN_021C8510 replaces
 /// entry 1 of each 16-colour palette with the colour at +0x170 (set by FUN_021CA838 / FUN_021CA854; no
@@ -162,7 +167,7 @@ public sealed class TextCanvas
                 if (dx < Math.Max(0,left) || dx >= Math.Min(IScreen.Width,right)) continue;
                 int c = _pixels[ty * Width + tx];
                 if (c <= 1) continue;
-                int index = PaletteAt(tx, ty) * 16 + c;
+                int index = pal.Length > 16 ? (PaletteAt(tx, ty) + 1) * 16 + c : c;
                 if (index >= pal.Length) continue;
                 ref uint dst = ref px[dy * IScreen.Width + dx];
                 uint colour = Ink ?? pal[index];

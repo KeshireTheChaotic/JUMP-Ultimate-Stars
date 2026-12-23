@@ -327,7 +327,7 @@ public sealed class DeckSelectTests
     {
         var(p,g)=GameWithSave();
         var raw=g.Globals.Save.Image.Data;raw[0xAB5]=1;                             // one stored deck (+0x2BD4) and record (+0x1CFC)
-        "Test"u8.CopyTo(raw.AsSpan(0x1CFC));
+        System.Text.Encoding.Unicode.GetBytes("Test").CopyTo(raw.AsSpan(0x1CFC));
         var s=new DeckSelectScene(g,5);
         Run(p,s,frames:25);Assert.Equal(1,s.OtherDeckCount);
         Run(p,s,n=>n==1?PadButtons.R:0,frames:10);Run(p,s,n=>n==1?PadButtons.R:0,frames:10);
@@ -335,6 +335,7 @@ public sealed class DeckSelectTests
         g.Globals.Save.Dirty.Clear();
         Run(p,s,n=>n==1?PadButtons.Y:0,frames:30);
         Assert.True(s.PersonalView);Assert.NotNull(s.PanelRecord);
+        CommuFriendPagesTests.Snapshot(p, "ds_personal");
         Assert.Contains((0x1CFC,0x4C),g.Globals.Save.Dirty);                       // FUN_02072050(0) → FUN_02073114
     }
     [Fact]
@@ -359,7 +360,122 @@ public sealed class DeckSelectTests
         s.CurrentEntries[0].Record.AsSpan(0,64).CopyTo(payload.AsSpan(64));
         Assert.Equal(Jus.Game.Scenes.Ov05.DeckPassword.Encode(payload),s.Password);
         Run(p,s,n=>n==1?PadButtons.Down:0,frames:3);Assert.True(s.PasswordScroll>0);
-        Run(p,s,n=>n==1?PadButtons.B:0,frames:10);Assert.Null(s.Password);Assert.False(s.Finished);
+        Run(p,s,n=>n==1?PadButtons.B:0,frames:40);Assert.Null(s.Password);Assert.False(s.Finished);
+    }
+
+    /// <summary>One touch at (x, y) for <paramref name="frames"/> frames, moving by <paramref name="dy"/> a frame, then up.</summary>
+    private static void Tap(FakePlatform p, DeckSelectScene s, int x, int y, int frames = 1, int dy = 0)
+    {
+        var input = default(InputState);
+        for (int i = 0; i < frames; i++)
+        {
+            p.Input = input = InputState.Next(input, 0, true, x, y + i * dy);
+            s.Update();
+        }
+        p.Input = InputState.Next(input, 0, false, 0, 0);
+        s.Update();
+    }
+
+    /// <summary>DeckSelectPassword (0x0215DD9C, task 0x0215E545, FUN_0215E30C): fades, keys and stylus.</summary>
+    [Fact]
+    public void ThePasswordPageScrollsAsTheOriginal()
+    {
+        var (p, g) = GameWithSave(); var s = new DeckSelectScene(g, 10);
+        Run(p, s, frames: 25); Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 1);
+        for (int i = 0; s.Password is null; i++) { Run(p, s, frames: 1); Assert.InRange(i, 0, 40); }
+        for (int i = 0; !s.PasswordPage.Ready; i++) { CommuFriendPagesTests.Snapshot(p, $"pw{i}"); Run(p, s, frames: 1); Assert.InRange(i, 0, 20); }
+        Run(p, s, frames: 1);
+        CommuFriendPagesTests.Snapshot(p, "pwa");
+        (int Scroll, int Thumb) At() => (s.PasswordScroll, s.PasswordPage.Thumb);
+        Assert.Equal((0, 0x38), At());
+        void Press(PadButtons k) => Run(p, s, n => n == 1 ? k : 0, frames: 2);
+        p.SoundLog.Effects.Clear();
+        Press(PadButtons.Down); Assert.Equal((24, 0x38 + 43), At());
+        Press(PadButtons.Down); Assert.Equal((48, 0x8E), At());
+        CommuFriendPagesTests.Snapshot(p, "pwb");
+        Press(PadButtons.Down); Assert.Equal((0, 0x38), At());       // FUN_0215E87C: from the end to the start
+        Press(PadButtons.Up); Assert.Equal((48, 0x8E), At());        // FUN_0215E7F4
+        Press(PadButtons.Up); Assert.Equal((24, 0x38 + 43), At());
+        Assert.Equal(5, p.SoundLog.Effects.Count(e => e == (0x78, 3)));
+        Tap(p, s, 0xF3, 0x22); Assert.Equal((0, 0x38), At());        // the upper arrow
+        Tap(p, s, 0xF3, 0xA2); Assert.Equal((24, 0x38 + 43), At());  // the lower arrow
+        Tap(p, s, 0xF3, 0x90); Assert.Equal((48, 0x8E), At());       // below the thumb: the end
+        Tap(p, s, 0xF3, 0x30); Assert.Equal((0, 0x38), At());        // above it: the start
+        Tap(p, s, 0xF3, 0x38, 25, 2);                                 // drag by 48
+        Assert.Equal((48 * 48 / 86, 0x38 + 48), At());
+        Tap(p, s, 0xF3, 0x38 + 48, 30, 3); Assert.Equal((48, 0x8E), At());   // stops at the end
+        Tap(p, s, 0xE0, 0xB8);                                        // B, record 0x0216C5B0
+        for (int i = 0; s.Password is not null; i++) { Run(p, s, frames: 1); Assert.InRange(i, 0, 40); }
+        Run(p, s, frames: 12);
+        CommuFriendPagesTests.Snapshot(p, "pwc");
+        Assert.False(s.Finished);
+        Run(p, s, n => n == 1 ? PadButtons.B : 0, frames: 100);
+        Assert.True(s.Finished);                                      // the list takes input again
+    }
+
+    /// <summary>The tab-2 rows of 0x0215AB48: owner's name + text, where the deck is from, and whether they are a friend.</summary>
+    [Fact]
+    public void TheReceivedDecksShowTheirOwners()
+    {
+        var (p, g) = GameWithSave();
+        var d = Receive(g, 7, friends: true);
+        for (int i = 0; i < 7; i++) d[0x1CFC + i * 0x4C + 0x36] = (byte)(2 + i % 5);
+        d.AsSpan(0x1CFC + 0x4C + 0x40, 12).Clear();                       // the second one left no friend data
+        var s = new DeckSelectScene(g, 12);
+        Run(p, s, frames: 25);
+        Assert.Equal(2, s.Tab);
+        CommuFriendPagesTests.Snapshot(p, "rv0");
+        uint[] before = p.BottomScreen.Pixels.ToArray();
+        g.Globals.Save.Dirty.Clear();
+        Run(p, s, frames: 5);
+        Assert.Empty(g.Globals.Save.Dirty);                               // marked when the rows change, not every frame
+        Run(p, s, n => n == 1 ? PadButtons.Down : 0, frames: 20);
+        Assert.Contains((0x1CFC + 4 * 0x4C, 0x4C), g.Globals.Save.Dirty);
+        CommuFriendPagesTests.Snapshot(p, "rv1");
+    }
+
+    /// <summary>Choosing a deck to swap with (0x0215C16C): the rows' text, cancelled with the B button (0x0215C454).</summary>
+    [Fact]
+    public void TheDeckToSwapIsGreyUntilBCancels()
+    {
+        var (p, g) = GameWithSave();
+        var data = g.Globals.Save.Image.Data;
+        data[0xAB4] = 3;
+        for (int i = 1; i < 3; i++) data.AsSpan(0xB04, 0x5C).CopyTo(data.AsSpan(0xB04 + i * 0x5C));
+        var s = new DeckSelectScene(g, 7);
+        Run(p, s, frames: 25);
+        CommuFriendPagesTests.Snapshot(p, "sw0");
+        Run(p, s, n => n == 1 ? PadButtons.Down : 0, frames: 5);
+        Run(p, s, n => n == 1 ? PadButtons.A : n is 3 or 5 or 7 ? PadButtons.Down : n == 9 ? PadButtons.A : 0, frames: 12);
+        Assert.True(s.SwapPending);
+        for (int i = 0; i < 8; i++) { CommuFriendPagesTests.Snapshot(p, $"swt{i}"); Run(p, s, n => i == 0 && n == 1 ? PadButtons.Down : 0, frames: 4); }
+        CommuFriendPagesTests.Snapshot(p, "sw2");
+        Assert.Equal(2, s.Cursor);
+        p.SoundLog.Effects.Clear();
+        Run(p, s, n => n == 1 ? PadButtons.B : 0, frames: 30);
+        CommuFriendPagesTests.Snapshot(p, "sw3");
+        Assert.Equal((false, 1, false), (s.SwapPending, s.Cursor, s.Finished));
+        Assert.Contains((0x78, 1), p.SoundLog.Effects);
+        Run(p, s, n => n == 1 ? PadButtons.B : 0, frames: 100);
+        Assert.True(s.Finished);
+    }
+
+    /// <summary>The buttons' touch boxes (0x0216C5B0 + 0x20, FUN_0216A460).</summary>
+    [Fact]
+    public void TheTabsAndButtonsTakeTheStylus()
+    {
+        var (p, g) = GameWithSave(); var s = new DeckSelectScene(g, 5);
+        Run(p, s, frames: 25);
+        int tab = s.Tab;
+        var (x, y) = s.TabPosition(1 - tab);
+        Tap(p, s, x, y - 8); Run(p, s, frames: 12);
+        Assert.Equal(1 - tab, s.Tab);
+        Tap(p, s, 240, 170); Run(p, s, frames: 30);                  // above the button: nothing
+        Assert.False(s.Finished);
+        Tap(p, s, 210, 180);                                          // B: x 208 to 256, y 176 to 192
+        Run(p, s, frames: 100);
+        Assert.True(s.Finished);
     }
     /// <summary>Received decks with a name each; entry i has friend code data when <paramref name="friends"/>.</summary>
     private static byte[] Receive(JusGame g, int count, bool friends = false)

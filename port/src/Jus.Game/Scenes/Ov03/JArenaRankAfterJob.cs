@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov00;
 using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov03;
@@ -11,7 +12,7 @@ public sealed class JArenaRankAfterJob : IJArenaJob
     private readonly JusGame _game;
     private readonly TileBackground _bg,_direction;
     private readonly SpriteActor _emblem,_plate,_button;
-    private readonly JArenaInfoPanel _info;
+    private readonly CommonInfo _info;
     private int _frame,_phase,_slide,_delay;
     public int Group{get;}
     public bool Ready=>_phase==1&&_slide==8;
@@ -25,7 +26,7 @@ public sealed class JArenaRankAfterJob : IJArenaJob
         _emblem=new(emblem.Item1,emblem.Item2,0x830004){X=59,Y=96};
         _plate=new(art.Item1,art.Item2,0x820011){X=164,Y=96};
         _button=new(buttons.Item1,buttons.Item2,0x510014){X=256,Y=192};
-        _info=new(_game,5,1,-1);_info.SetMessage(0x36);
+        _info=new(_game,5,-1,title: 1);_info.Show(0x36);
         _game.Platform.Sound.FadeOutMusic(8);_game.Platform.Sound.PlayAuxiliarySequence(0x39);
         _game.Fade.Start(FadeKind.FromBlack,1);
     }
@@ -33,7 +34,7 @@ public sealed class JArenaRankAfterJob : IJArenaJob
     {
         ++_frame;if(_slide<8)_slide++;
         if(_phase==0){if(_game.Fade.Step())_phase=1;}
-        else if(Ready&&(_game.Platform.Input.Trigger&PadButtons.A)!=0)
+        else if(Ready&&((_game.Platform.Input.Trigger&PadButtons.A)!=0||JArenaScene.TouchesButton(_game.Platform.Input)))   // box 0x0215DFF4
         { _button.SetMotion(0x510015);_game.Platform.Sound.PlayEffect(0x78,0);_phase=2;_delay=4; }
         else if(_phase==2&&--_delay<=0){_game.Fade.Start(FadeKind.ToBlack,1);_phase=3;}
         else if(_phase==3&&_game.Fade.Step()){_host.EndJob(9+Group,0xD,-1);return;}

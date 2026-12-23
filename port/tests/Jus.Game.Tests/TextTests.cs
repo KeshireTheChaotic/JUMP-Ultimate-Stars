@@ -102,4 +102,26 @@ public sealed class TextTests
         Assert.False(layer.Pending);
         Assert.Equal((3, 0), (layer.X, layer.Y));                      // FUN_0203D658 from the first text only
     }
+
+    /// <summary>The text drawers 0x021C8510, 0x021C9D84 and 0x021C7A48 use the font's palette +0x173 + 1.</summary>
+    [Fact]
+    public void ATextPaletteIsTheFontsNextOne()
+    {
+        var font = AlftFont.Load(new FakePlatform().Assets, "font/jskfont.aft");
+        var canvas = new TextCanvas(font, 0x10, 0x10) { PaletteIndex = 6 };
+        canvas.Print("A");
+        var screen = new FakeScreen();
+        screen.Pixels.Fill(0xFF123456);
+        canvas.Draw(screen, 0, 0);
+        int inked = 0;
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; x < 6; x++)
+            {
+                int c = canvas.PixelAt(x, y);
+                if (c <= 1) continue;
+                inked++;
+                Assert.Equal(font.Image.Palette[7 * 16 + c], screen.Pixels[y * 256 + x]);
+            }
+        Assert.True(inked > 10);
+    }
 }

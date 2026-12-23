@@ -13,6 +13,11 @@ namespace Jus.Game.Scenes.Ov05;
 /// name plate (0x02155458 / 0x021554D0 / 0x0215550C). Page 4 uses the selected koma's DSTX blocks
 /// (0x021578DC / 0x02157A7C / 0x0214D064). The status text, character preview, and detail-page
 /// content are only partially translated.
+/// <para>Screen changes: created again after KomaHelp the page fades in (FUN_02073EF0(6), FUN_0215508C), before it it fades out
+/// (FUN_0215502C, FUN_021550E0). When KomaEdit opens (FUN_02154F78(state, 0)) the deck's BG1 / BG2 and the six reserve
+/// marks come to the front (FUN_021553B4(0, 0x1F)) and slide down 48 px a frame to 192 (FUN_021551E8) over the new page, as
+/// KomaEdit's own slide down on the other screen; closing it slides them up again over the old page (FUN_02155100). Both
+/// maps are 32 x 32 tiles and no window is set, so the hardware repeats them after 256 lines.</para>
 /// </summary>
 internal sealed class KomaStateView
 {
@@ -48,10 +53,23 @@ internal sealed class KomaStateView
     private KomaRecord? _selected;
     private int _index, _plateFrame, _plateX;
     private bool _plateVisible, _dirty = true;
+    private enum Change { None, FadeIn, FadeOut, Down, DownEnd, Up, UpEnd }
+    private Change _change;
+    private int _deckY;                                                        // +0x410's y
+    private bool _deckFront;                                                   // FUN_021553B4: BG1 / BG2 priority 0, else 3
+    private Widget? _deckNode;
+    private readonly DsSurface _deckLayer = new();
+    private readonly SpriteActor?[] _stock = new SpriteActor?[6];              // +0x41C
+    private readonly bool[] _stockShown = new bool[6];
+
+    /// <summary>+0x469 (FUN_02155024 / FUN_0215505C): the screen change is over.</summary>
+    public bool Ready { get; private set; }
+    /// <summary>The deck's y (0 on the page, 192 while KomaEdit has it).</summary>
+    public int DeckY => _deckY;
 
     public int Page { get; private set; }
 
-    public KomaStateView(JusGame game, ComicDeck deck, KomaShapes shapes, KomaText names, AlftFont font, int mode)
+    public KomaStateView(JusGame game, ComicDeck deck, KomaShapes shapes, KomaText names, AlftFont font, int mode, bool fade = false)
     {
         _game = game;
         _deck = deck;
@@ -76,9 +94,11 @@ internal sealed class KomaStateView
         _res.Mount("battle/win_bt00.aar");_hudTexture=new DsigImage(_res.Read(0x5F0000,(byte)'B'));
         _faceArchive=_res.Mount("battle/ChrWin.aar");
 
-        if (mode == 0)
+        if (mode != 2)
         {
             _res.Mount("deckmake/state_name.aar");
+            _res.Mount("deckmake/list_koma1.aar");                             // 0x0216FA14
+            for (int i = 0; i < 6; i++) _stock[i] = Actor(0x810000, 0x810000, 0xF8, i * 0x10 + 0x68);
             _namePlate = Actor(0x830200, 0x830200, 0x80, 0);
             _deckName = new TextCanvas(font, IScreen.Width, 16);
             _deckName.Print(deck.Name);
@@ -93,14 +113,79 @@ internal sealed class KomaStateView
         }
         else
         {
-            _index = _layout[mode];                                          // FUN_02154EDC
-            NextPage();
+            FirstPage(mode);
+        }
+        if (fade)
+        {
+            if (mode == 1) _deckY = 192;                                     // +0x410 to 0xC0000
+            game.Fade2.Start(6, 0);                                          // FUN_02073EF0(6, 0), task FUN_0215508C
+            _change = Change.FadeIn;
         }
     }
 
+    /// <summary>FUN_02154EDC.</summary>
+    private void FirstPage(int mode)
+    {
+        _mode = mode;
+        _index = _layout![mode];
+        NextPage();
+    }
+
+    /// <summary>FUN_02154F78(state, back): mode 1 while KomaEdit is open, 0 for the list. The new page appears at once
+    /// behind the sliding deck; the old one stays until the deck is back.</summary>
     public void SetMode(int mode)
     {
-        if(_mode==mode)return;_mode=mode;_index=_layout![mode];NextPage();
+        _deckFront = true;                                                   // FUN_021553B4(state, 0, 0x1F)
+        if (mode == 1) { FirstPage(1); _plateVisible = false; _change = Change.Down; }
+        else _change = Change.Up;
+        Ready = false;
+        _game.Fade2.Reset();                                                 // FUN_02073778
+    }
+
+    /// <summary>FUN_0215502C.</summary>
+    public void Close()
+    {
+        Ready = false;
+        _change = Change.FadeOut;
+        _game.Fade2.Start(7, 0);
+    }
+
+    /// <summary>FUN_02155310: the reserve marks, motion 0x810000 + s8 0x0216D5DC[group] + index.</summary>
+    public void SetStock(IReadOnlyList<int> stock)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            _stockShown[i] = false;
+            if (stock[i] < 0 || _stock[i] is not { } mark || _deck.Komas.Get(stock[i]) is not { } k) continue;
+            _stockShown[i] = true;
+            mark.SetMotion(0x810000 + (sbyte)_layout![4 + k.ShapeGroup] + k.ShapeIndex);
+        }
+    }
+
+    private void StepChange()
+    {
+        switch (_change)
+        {
+            case Change.FadeIn: if (_game.Fade2.Step()) _change = Change.None; break;        // FUN_0215508C
+            case Change.FadeOut: if (_game.Fade2.Step()) Ready = true; break;                // FUN_021550E0
+            case Change.Down:                                                                // FUN_021551E8
+                _deckY += 48;
+                if (_deckY > 192) { _deckY = 192; _change = Change.DownEnd; }
+                break;
+            case Change.Up:                                                                  // FUN_02155100
+                _deckY -= 48;
+                if (_deckY >= 0) break;
+                _deckY = 0;
+                FirstPage(0);
+                _plateVisible = false;                                                       // FUN_021556D8(state, 0)
+                _change = Change.UpEnd;
+                break;
+            case Change.DownEnd or Change.UpEnd:                                             // FUN_02155274 / FUN_021551A0
+                Ready = true;
+                _deckFront = false;                                                          // FUN_021553B4(state, 3, 0xDF)
+                _change = Change.None;
+                break;
+        }
     }
     public void RefreshDeck()
     {
@@ -120,7 +205,7 @@ internal sealed class KomaStateView
         var objs=new ComicDeckDispObjs(_game.Platform.Assets,_deckObjects,_deck,battleDeck,
             BattleAbilityTable.Load(_game.Platform.Assets),tables.ReadRange(0x02092E34,8),
             tables.ReadRange(0x02092E3C,8),0xE0,_game.Platform.Log);
-        objs.Node.SetPixelPosition(0,0);
+        _deckNode=objs.Node;
     }
     private TileBackground LoadBg(string name) =>
         new(DsigImage.Load(_res, $"deckmake/{name}.dig"), AltmMap.Load(_res, $"deckmake/{name}.atm"));
@@ -157,6 +242,8 @@ internal sealed class KomaStateView
 
     public void Update()
     {
+        StepChange();
+        foreach (var s in _stock) s?.Update();
         if (_dirty)
         {
             _dirty = false;
@@ -371,24 +458,48 @@ internal sealed class KomaStateView
     public void Draw(IScreen screen)
     {
         screen.Clear(0xFF000000);                                              // Display backdrop 0x8000.
-        _editBg.DrawAt(screen, 0, 0);                                         // BG2, priority 3
-        if(Page==5)_panels?.Draw(screen);                                                // BG1, priority 3
+        if (!_deckFront) DrawDeck(screen);                                    // BG2 / BG1, priority 3
+        _deckNode?.SetPixelPosition(0, _deckY);
+        _deckObjects.Draw(screen);                                            // OBJ, DrawPrio 0xE0 (priority 3)
+        if (!_deckFront) DrawStock(screen);                                   // DrawPrio 0xDF
         int origin = 0x1C + Page * 4;
         int x = _layout is null ? Page == 5 ? 256 : 0 : BinaryPrimitives.ReadInt16LittleEndian(_layout.AsSpan(origin));
         int y = _layout is null ? 192 : BinaryPrimitives.ReadInt16LittleEndian(_layout.AsSpan(origin + 2));
         _stateBg.DrawAt(screen, -x, -y);                                      // BG3, priority 2
-        if(Page==5)_deckObjects.Draw(screen);
         DrawSelectedKoma(screen);
         foreach(var gauge in _gauges)gauge.Draw(screen);
         foreach (var actor in _detailSprites) actor.Draw(screen);
         _detailName?.Draw(screen, 0x18, 1);
         foreach(var l in _lines)l.Canvas.Draw(screen,l.X,l.Y);
+        if (_deckFront) { DrawDeck(screen); DrawStock(screen); }                // priority 0, DrawPrio 0x1F
         if (_plateVisible && _namePlate is not null)
         {
             _namePlate.X = 0x80 + _plateX;
             _namePlate.Draw(screen);
             _deckName?.Draw(screen, 8 + _plateX, 0);
         }
+    }
+
+    private void DrawDeck(IScreen screen)
+    {
+        _editBg.DrawWrappedAt(screen, 0, _deckY, 0, IScreen.Height);
+        if (_panels is null) return;
+        if (_deckY == 0) { _panels.Draw(screen); return; }
+        _deckLayer.Clear(0);
+        _panels.Draw(_deckLayer);
+        for (int y = 0; y < IScreen.Height; y++)
+        {
+            int row = (y - _deckY) & 0xFF;
+            if (row >= IScreen.Height) continue;                              // the map's rows below the deck are empty
+            for (int x = 0; x < IScreen.Width; x++)
+                if (_deckLayer.Pixels[row * IScreen.Width + x] is var c && c >> 24 != 0) screen.Pixels[y * IScreen.Width + x] = c;
+        }
+    }
+
+    private void DrawStock(IScreen screen)
+    {
+        for (int i = 0; i < 6; i++)
+            if (_stockShown[i] && _stock[i] is { } s) { s.Y = i * 0x10 + 0x68 + _deckY; s.Draw(screen); }
     }
 
     private void DrawSelectedKoma(IScreen screen)

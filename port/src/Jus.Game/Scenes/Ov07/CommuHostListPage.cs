@@ -11,9 +11,8 @@ namespace Jus.Game.Scenes.Ov07;
 /// (0x02169E00), six on screen; the map and the list slide in together.
 ///
 /// <para>The list (ov12 0x021AE114) moves with Up / Down (0x021AE8DC) among the rows that are visible and stops at both ends
-/// (+0x140 = 0); there is no paging (+0x141 = 0).</para>
-///
-/// Not translated: the scroll bar's thumb while the list is scrolled (slider 0x021AF494); it stays at its first place.
+/// (+0x140 = 0); there is no paging by key (+0x141 = 0). Its scroll bar (<see cref="ScrollBar"/>, 0x021575BC) has margin 0xB and
+/// is hidden while all rows fit.</para>
 /// </summary>
 public abstract class CommuHostListPage : CommuPage
 {
@@ -79,9 +78,8 @@ public abstract class CommuHostListPage : CommuPage
             _names[i].Visible = false;
             ShowRow(i, 2, i | Unusable, i < Shown);
         }
-        Place(_list, Sprite(0x8E0000, 5, 0x60), 0x9B, 0xB);                            // 0x021575BC
-        Place(_list, Sprite(0x8E0000, 9, 0x60), 0x9B, 0x55);
-        Place(_list, Sprite(0x8E0000, 7, 0x60), 0x9B, 0x10);                           // 0x021576FC
+        AddScrollBar(_list, 0x8E0000, new ScrollBar(Shown * RowHeight, 0xB, 0x20)       // 0x021575BC, thumb 0x021576FC
+            { Box = (0x93, 0, 0xA3, 0x60), ThumbBox = (0x93, 0, 0xA3, 0x20) }, 0x9B, (5, 0xB), (9, 0x55), 7);
         _cursor = Place(_list, Sprite(0x8E0000, 2, 0x7F), 0x4A, 8);                    // 0x0215775C
         _cursor.Visible = false;
         AddGlow(0x8E0000, 0x11, 4);
@@ -179,6 +177,7 @@ public abstract class CommuHostListPage : CommuPage
             if (_hostRow < _selected && _selected > 5) Select(_hostRow);
         }
         else if (!_busy && ChangedFrom >= 0) Refresh();                                // 0x021578DC
+        ListBar!.Place(_scroll, Count, Shown);                                         // vfunc 0x178 = 0x021AEAE8
         _cursor.Visible = _slid && _selected >= _scroll && _selected < _scroll + Shown;
         if (_cursor.Visible) _cursor.SetPixelPosition(0x4A, (_selected - _scroll) * RowHeight + 8);
     }
@@ -228,6 +227,31 @@ public abstract class CommuHostListPage : CommuPage
     }
 
     // ---- input ----
+
+    /// <summary>Scrolling by touch (vfunc 0x1A0 = 0x021AEBD4, vfunc 0x1A4 = FUN_021AEDA4, no wrap); the cursor stays one row
+    /// inside the view.</summary>
+    protected override void Scrolled(ScrollCommand command, int value)
+    {
+        int n = Count, row = _selected, scroll;
+        if (command == ScrollCommand.Page)
+        {
+            (row, scroll) = value < 1 ? (_selected - Shown, _scroll - Shown) : (_selected + Shown, _scroll + Shown);
+            if (row < 0) { if (_selected == 0) return; (row, scroll) = (0, 0); }
+            else if (n < row) { if (_selected == n - 1) return; (row, scroll) = (n - 1, n - Shown); }
+            row = Math.Clamp(row, 0, n - 1);
+            if (row == _selected) return;
+            scroll = Math.Clamp(scroll, 0, Math.Max(0, n - Shown));
+        }
+        else scroll = ScrollBar.Target(command == ScrollCommand.Row ? _scroll + value : value, n, Shown, wrap: false);
+        if (scroll != _scroll)
+        {
+            _scroll = scroll;
+            int inside = Math.Clamp(_selected, scroll + 1, scroll + Shown - 2);
+            if (inside != _selected) Select(inside);
+            else Effect(Game, 3);                                                      // vfunc 0x168 → 0x021577B8
+        }
+        if (command == ScrollCommand.Page) Select(row);
+    }
 
     protected override void Keys(uint trigger, uint repeated)
     {

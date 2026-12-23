@@ -93,6 +93,7 @@ public sealed class JQuizFlowTests
             Assert.False(s.Paused);
             int wrong = (Array.IndexOf(s.AnswerPermutation, 0) + 1) % 4;
             Press(s, p, new[] { PadButtons.X, PadButtons.Y, PadButtons.A, PadButtons.B }[wrong]);
+            if (q == 0) { Frames(s, 50); CommuFriendPagesTests.Snapshot(p, "quiz_wrong"); }
             for (int i = 0; i < 300 && s.QuestionIndex == q && !s.Finished; i++) s.Update();
         }
         for (int i = 0; i < 200 && !s.Finished; i++) s.Update();
@@ -129,8 +130,8 @@ public sealed class JQuizFlowTests
         var s = new JQuizScene(game, SceneId.JQuiz31, randomSeed: 9);
         Frames(s, 30);
         Press(s, p, PadButtons.B);
-        Assert.Contains((0x78, 1), p.SoundLog.Effects);
-        for (int i = 0; i < 60 && !s.Finished; i++) s.Update();
+        for (int i = 0; i < 90 && !s.Finished; i++) s.Update();
+        Assert.Contains((0x78, 1), p.SoundLog.Effects);            // 0x02151F0C: when the button's motion is over
         Assert.True(s.Finished);
         Assert.Equal(0, game.Globals.Director.ExitCode);
     }
@@ -236,6 +237,122 @@ public sealed class JQuizFlowTests
         Assert.False(s.ResultInputEnabled);
         for (int i = 0; i < 60 && s.ScreenName != "Top"; i++) s.Update();
         Assert.Equal("Top", s.ScreenName);
+    }
+
+    private static void Touch(JQuizScene s, FakePlatform p, int x, int y)
+    {
+        p.Input = new InputState(0, 0, 0, true, true, x, y);
+        s.Update();
+        p.Input = default;
+        s.Update();
+    }
+
+    /// <summary>From the top menu to the first question of item 0.</summary>
+    private static JQuizScene ToQuestions(JusGame game, FakePlatform p, int seed)
+    {
+        var s = new JQuizScene(game, SceneId.JQuiz31, randomSeed: seed);
+        Frames(s, 30);
+        Press(s, p, PadButtons.A);
+        for (int i = 0; i < 100 && s.ScreenName != "Start"; i++) s.Update();
+        Frames(s, 12);
+        Press(s, p, PadButtons.A);
+        for (int i = 0; i < 100 && s.ScreenName != "Question"; i++) s.Update();
+        UntilAnswers(s);
+        return s;
+    }
+
+    [Fact]
+    public void TopItemsTakeTouchesFirstFocusThenPress()
+    {
+        var (game, p) = MakeGame();
+        var s = new JQuizScene(game, SceneId.JQuiz31, randomSeed: 9);
+        Frames(s, 45);                                             // the third item stands from frame 0x28 on
+        Touch(s, p, 0xD0, 0x69);                                   // box 0x02160B80 around (0xD0, 0x61 + 8)
+        var top = Assert.IsType<JQuizTopPage>(s.Page);
+        Assert.Equal((2, 0x40), (top.Focus, top.InfoMessage));
+        Assert.Contains((0x78, 3), p.SoundLog.Effects);
+        Touch(s, p, 0x80, 0x10);                                   // no item there
+        Assert.Equal(2, top.Focus);
+        Touch(s, p, 0xD0, 0x69);
+        for (int i = 0; i < 100 && s.ScreenName != "Start"; i++) s.Update();
+        Assert.Equal(50, s.QuestionCount);
+    }
+
+    [Fact]
+    public void PauseItemsTakeTouchesAndTheThirdLeadsToTheTop()
+    {
+        var (game, p) = MakeGame();
+        var s = ToQuestions(game, p, 21);
+        Press(s, p, PadButtons.Start);
+        Frames(s, 45);
+        Touch(s, p, 0x80, 0x4E + 0x2C);                            // box 0x02161214
+        Assert.Equal((2, true), (s.PauseFocus, s.Paused));
+        CommuFriendPagesTests.Snapshot(p, "quiz_pause");
+        Touch(s, p, 0x80, 0x4E + 0x2C);
+        for (int i = 0; i < 100 && s.ScreenName != "Top"; i++) s.Update();
+        Assert.Equal("Top", s.ScreenName);
+    }
+
+    [Fact]
+    public void PauseNewRoundStartsAgainWithAnotherDraw()
+    {
+        var (game, p) = MakeGame();
+        var s = ToQuestions(game, p, 21);
+        Press(s, p, new[] { PadButtons.X, PadButtons.Y, PadButtons.A, PadButtons.B }[Array.IndexOf(s.AnswerPermutation, 0)]);
+        Frames(s, 80);
+        CommuFriendPagesTests.Snapshot(p, "quiz_right");
+        for (int i = 0; i < 300 && s.QuestionIndex == 0; i++) s.Update();
+        UntilAnswers(s);
+        Assert.Equal((1, 1), (s.QuestionIndex, s.CorrectAnswers));
+        var before = s.Round.ToArray();
+        Press(s, p, PadButtons.Start);
+        Frames(s, 45);
+        Press(s, p, PadButtons.Down);
+        Assert.Equal(1, s.PauseFocus);
+        Press(s, p, PadButtons.A);
+        Frames(s, 3);
+        Assert.False(s.Paused);
+        UntilAnswers(s);
+        Assert.Equal((0, 0, 0, 0), (s.QuestionIndex, s.CorrectAnswers, s.TotalTime, s.Single!.ShownScore));
+        Assert.Equal(10, s.QuestionCount);
+        Assert.NotEqual(before, s.Round);
+    }
+
+    [Fact]
+    public void ARecordHoldsTheBackPlateUntilItsTextIsGone()
+    {
+        int FramesToButtons(bool record)
+        {
+            var (game, p) = MakeGame();
+            if (!record) game.Globals.Save.Image.Data[JQuizScene.BestCorrectOffset] = 10;
+            var s = PlayPerfectRound(game, p);
+            Assert.Equal(record, s.NewRecord);
+            int n = 0;
+            for (; !s.ResultInputEnabled; n++)
+            {
+                Assert.True(n < 300);
+                s.Update();
+                if (record && n == 70) CommuFriendPagesTests.Snapshot(p, "quiz_record");
+            }
+            CommuFriendPagesTests.Snapshot(p, record ? "quiz_result_record" : "quiz_result");
+            return n;
+        }
+        // 0x0215BFB0 is reached by the text (its last key is 0x5A) instead of the group, whose sign for a full score ends at 0x18
+        Assert.Equal(0x5A - 0x18, FramesToButtons(true) - FramesToButtons(false));
+    }
+
+    [Fact]
+    public void TheTopMenuShowsTheRecordMarkOnce()
+    {
+        var (game, p) = MakeGame();
+        var s = PlayPerfectRound(game, p);
+        for (int i = 0; i < 300 && !s.ResultInputEnabled; i++) s.Update();
+        Press(s, p, PadButtons.Down);
+        Press(s, p, PadButtons.A);
+        for (int i = 0; i < 100 && s.ScreenName != "Top"; i++) s.Update();
+        Assert.Equal(-1, s.RecordItem);                            // FUN_0214F59C, after the menu has taken it
+        Frames(s, 45);
+        Assert.Contains(game.Platform.BottomScreen.Pixels.ToArray(), c => (c & 0xFFFFFF) is 0xFFD631 or 0xFFD630);   // 0x1B5F: 10 of 10
     }
 
     private static int QuestionFramesUsed(JQuizScene s) => JQuizScene.QuestionFrames;   // time set to 0 → 600 used

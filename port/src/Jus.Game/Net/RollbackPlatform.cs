@@ -21,6 +21,7 @@ internal sealed class RollbackPlatform(IPlatform inner) : IPlatform, ISound
     public IAssetSource Assets { get; } = new CachedAssets(inner.Assets);
     public ISound Sound => this;
     public TimeSpan Clock => inner.Clock;
+    public string? OwnerName => inner.OwnerName;
     public void Log(string message) { if (!Replaying) inner.Log(message); }
 
     /// <summary>The frame that runs now ran before.</summary>

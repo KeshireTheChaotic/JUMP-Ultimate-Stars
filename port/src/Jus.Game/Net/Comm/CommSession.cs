@@ -250,7 +250,7 @@ public sealed class CommSession
     }
 
     /// <summary>The owner's name (FUN_0205542C, the console's settings). FUN_02071DAC keeps the save's own record +0xAB8 equal
-    /// to it, and that is where the port has it.</summary>
+    /// to it (<see cref="JusGame.ApplyConsoleSettings"/>), so the port takes it from there.</summary>
     private void WriteOwner(CommInfo info)
     {
         _game.Globals.Save.Image.Data.AsSpan(0xAB8, CommInfo.NameSize).CopyTo(info.NameBytes);

@@ -134,6 +134,13 @@ public sealed class PaletteAnimation
         _target.Refresh();
     }
 
+    /// <summary>FUN_0206AF68(anim, colour, 0): the whole range in one colour (the original also pauses the task).</summary>
+    public void Fill(ushort colour)
+    {
+        _target.Palette555.AsSpan(Start, Count).Fill(colour);
+        _target.Refresh();
+    }
+
     /// <summary>FUN_0206b304: move the last P16 colours to the front.</summary>
     private void RotateRight(Span<ushort> pal)
     {

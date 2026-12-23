@@ -162,6 +162,15 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         {
             m0 = ScaleX ?? 0x1000; m3 = ScaleY ?? 0x1000; m1 = m2 = 0;
         }
+        DrawQuads(screen, x, y, parts, tex, (m0, m1, m2, m3), rotated && TexInset, Flipped, FlippedV, null);
+    }
+
+    /// <summary>The parts of a cell as quads under the matrix <paramref name="m"/> (see <see cref="DrawTransformed"/>);
+    /// <paramref name="shade"/> (texel, pixel below) gives the written pixel, null = the texel.</summary>
+    internal static void DrawQuads(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex, (int, int, int, int) m,
+        bool inset, bool flipped, bool flippedV, Func<uint, uint, uint>? shade)
+    {
+        var (m0, m1, m2, m3) = m;
         Span<(int X, int Y, int S, int T)> v = stackalloc (int, int, int, int)[4];
         for (int k = 0; k < parts.Length; k++)
         {
@@ -169,15 +178,15 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             int code = part.Size & 0xF;
             if (code >= DstxBank.Sizes.Length) continue;
             var (w, h) = DstxBank.Sizes[code];
-            int fx = Flipped ? 1 : 0, fy = FlippedV ? 1 : 0;
+            int fx = flipped ? 1 : 0, fy = flippedV ? 1 : 0;
             int lx0 = (short)((1 - 2 * fx) * part.X * 16 - fx * w * 16), ly0 = (short)((1 - 2 * fy) * part.Y * 16 - fy * h * 16);
             int lx1 = (short)(lx0 + w * 16), ly1 = (short)(ly0 + h * 16);
-            bool hf = Flipped ^ (part.Size & 0x10) != 0, vf = FlippedV ^ (part.Size & 0x20) != 0;
+            bool hf = flipped ^ (part.Size & 0x10) != 0, vf = flippedV ^ (part.Size & 0x20) != 0;
             int sL = (part.Tile & 31) * 0x8000, sR = sL + w * 0x1000, tT = (part.Tile >> 5) * 0x8000, tB = tT + h * 0x1000;
             int s0 = hf ? sR - 0x800 : sL, s1 = hf ? sL - 0x800 : sR;
             int t0 = vf ? tB - 0x800 : tT, t1 = vf ? tT - 0x800 : tB;
             int ds = 0, dt = 0;
-            if (rotated && TexInset)
+            if (inset)
             {
                 if (!hf) { s0 += 0x1000; s1 -= 0x1000; ds = (m0 + m1) >> 1; }
                 else { s0 -= 0x1000; s1 += 0x1000; ds = -(m0 + m1) >> 1; }
@@ -190,8 +199,8 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             v[3] = (Rot(lx0, ly1, m0, m2), Rot(lx0, ly1, m1, m3), Tc(s0 + ds), Tc(t1 + dt));
             bool twoBpp = (part.Size & 0x40) != 0;
             int palBase = part.Palette * 16;
-            Triangle(screen, x, y, v[0], v[1], v[2], tex, twoBpp, palBase);
-            Triangle(screen, x, y, v[0], v[2], v[3], tex, twoBpp, palBase);
+            Triangle(screen, x, y, v[0], v[1], v[2], tex, twoBpp, palBase, shade);
+            Triangle(screen, x, y, v[0], v[2], v[3], tex, twoBpp, palBase, shade);
         }
     }
 
@@ -209,7 +218,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// <summary>One triangle of a rotated part: vertices in 1/16 px from the node origin (x, y), texture coordinates in
     /// 1/16 texel, interpolated barycentrically at pixel centres.</summary>
     private static void Triangle(IScreen screen, int ox, int oy, (int X, int Y, int S, int T) a, (int X, int Y, int S, int T) b,
-        (int X, int Y, int S, int T) c, DsigImage tex, bool twoBpp, int palBase)
+        (int X, int Y, int S, int T) c, DsigImage tex, bool twoBpp, int palBase, Func<uint, uint, uint>? shade)
     {
         long area = (long)(b.X - a.X) * (c.Y - a.Y) - (long)(b.Y - a.Y) * (c.X - a.X);
         if (area == 0) return;
@@ -237,7 +246,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
                 int col = twoBpp ? tex.PixelAt2Bpp(s, t) : tex.PixelAt(s, t);
                 if (col == 0) continue;
                 int index = tex.Is8Bpp ? col : palBase + col;
-                if (index < tex.Palette.Length) px[sy * IScreen.Width + sx] = tex.Palette[index];
+                if (index >= tex.Palette.Length) continue;
+                ref uint dst = ref px[sy * IScreen.Width + sx];
+                dst = shade is null ? tex.Palette[index] : shade(tex.Palette[index], dst);
             }
         }
     }

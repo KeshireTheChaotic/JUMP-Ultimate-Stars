@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov05;
 
 namespace Jus.Game.Scenes.Ov00;
 
@@ -20,9 +21,10 @@ namespace Jus.Game.Scenes.Ov00;
 /// Movie end 0x0214DE18 / skip 0x0214DD90: fade both screens to black, then 0x0214DB84 cleans up,
 /// sets the "opening seen" flag (FUN_0207120c(1, 0)) and leaves with exit code +0x57.
 ///
-/// Not translated: the PassMark password entry (0x02151570, callback 0x0214E6D0: a code from
-/// bin/koma.bin plays SE 0x78/9, sets +0x57 = 1 and shows an overlay-12 animation), Secret_Create,
-/// the overlay-12 object 0x021BA49C, and closing the lid (sleep). The movie's audio plays (MoviePlayer).</summary>
+/// Drawing one of the six stored figures (<see cref="PassMark"/>) gives its koma (callback 0x0214E6D0, bin/secret.bin)
+/// unless it is owned already: the movie stops, a window names the koma, and the scene leaves with exit code 1 (autosave).
+///
+/// Not translated: closing the lid (sleep).</summary>
 public sealed class OpeningScene : ISceneTask
 {
     /// <summary>Brightness ramp run every vblank by 0x0214E61C (fields +0x58..+0x5C).</summary>
@@ -82,6 +84,9 @@ public sealed class OpeningScene : ISceneTask
     private bool _skipEnabled;              // +0x50
     private bool _leaving;                  // task switched to 0x0214DB84
     private int _result;                    // +0x57
+    private readonly PassMark _passMark;    // +0x3C
+    private readonly Ov05MessageWindow _window;   // +0x38: func_0x021BA49C(1, 0, 1)
+    private bool _reward;                   // task switched to 0x0214E820
 
     public OpeningScene(JusGame game)
     {
@@ -98,7 +103,9 @@ public sealed class OpeningScene : ISceneTask
         var starImage = DsigImage.Load(res, "opening/star00.dig");
         _star = new TileBackground(starImage, AltmMap.Load(res, "opening/star00.atm")) { Visible = false };
         _starAnims = PaletteAnimation.Load(starImage, res.Read("opening/star.bin"));   // CommonPaletteAnime_Load(.., 0x80)
-        p.Log("Opening: PassMark/Secret input and the overlay-12 effect are not translated yet");
+        _window = new Ov05MessageWindow(game, CommWinMessages.Load(p.Assets), AlftFont.Load(p.Assets, "font/jskfont.aft"));
+        _passMark = new PassMark(p.Assets);
+        _passMark.Recognized += GiveKoma;
         _ramp.Start(-16, 2, 8, bottomOnly: false);                                 // FUN_0214e5b8(this, -16, 2, 8, 0)
     }
 
@@ -121,8 +128,40 @@ public sealed class OpeningScene : ISceneTask
             Finished = true;
             return;
         }
+        _window.Update();
+        if (_reward && !_leaving && _window.Closed) LeaveEarly();                  // 0x0214E820
         foreach (var a in _starAnims) a.Update();
         Draw();
+    }
+
+    /// <summary>0x0214E6D0: a figure was recognised. Its entry in bin/secret.bin (8 bytes; +0 kind, 0 = koma; +4 the koma)
+    /// counts while that koma isn't owned (FUN_020759A4).</summary>
+    private void GiveKoma(int result)
+    {
+        var p = _game.Platform;
+        var save = _game.Globals.Save;
+        var entry = p.Assets.Read("bin/secret.bin").AsSpan(result * 8);            // Secret_Create 0x020758F4
+        int koma = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(entry[4..]);
+        if (System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(entry) != 0 || save.KomaOwned(koma)) return;
+        _movie.Stop();                                                             // FUN_0214DA24
+        _window.Show(0, KomaText.Load(p.Assets).NameBytes(koma));                  // 0x021BAC78(window, 0, name)
+        save.SetBits(koma, 0x8F4, 0x968);                                          // FUN_02075F98: FUN_02071360,
+        save.SetBits(p.Assets.Read("bin/koma.bin")[koma * 0xC + 4], 0x8E4);        // FUN_02071240 (the series)
+        p.Sound.PlayEffect(0x78, 9);
+        _result = 1;
+        _reward = true;
+    }
+
+    /// <summary>FUN_0214DD90: fade out and leave before the movie's end. It also sets movie +0xE4 bit 3 and +0xE5 = 0: the
+    /// stream volume fade (table ov00 0x02160FD0, FUN_020733A8 = the driver's music volume, set from save +0x8DC by
+    /// FUN_02071DAC / FUN_02071EA8).</summary>
+    private void LeaveEarly()
+    {
+        Leave();
+        byte[]? table = null;
+        try { table = _game.Tables?.ReadRange(0x02160FD0, 8); }
+        catch (KeyNotFoundException) { _game.Platform.Log("movie fade table ov00 0x02160FD0 not exported (re-run jus extract)"); }
+        _movie.StartVolumeFade(table, _game.Globals.Save.Image.Data[0x8DC]);
     }
 
     /// <summary>The movie's per-frame callback: 0x0214DA58 until the start ramp is done, then 0x0214DAC8.</summary>
@@ -144,13 +183,7 @@ public sealed class OpeningScene : ISceneTask
         }
         if (_skipEnabled && ((uint)input.Trigger & 0x8010) != 0 && (_game.Globals.Save.ProgressFlags & 1) != 0)
         {
-            Leave();                                                               // FUN_0214dd90
-            // 0x0214DD90 also sets movie +0xE4 bit 3, +0xE5 = 0: the stream volume fade (table ov00 0x02160FD0,
-            // FUN_020733A8 = the driver's music volume, set from save +0x8DC by FUN_02071DAC / FUN_02071EA8)
-            byte[]? table = null;
-            try { table = _game.Tables?.ReadRange(0x02160FD0, 8); }
-            catch (KeyNotFoundException) { p0Log("movie fade table ov00 0x02160FD0 not exported (re-run jus extract)"); }
-            _movie.StartVolumeFade(table, _game.Globals.Save.Image.Data[0x8DC]);
+            LeaveEarly();
             return;
         }
         switch (_phase)
@@ -186,10 +219,11 @@ public sealed class OpeningScene : ISceneTask
         }
     }
 
-    /// <summary>0x0214DEB0: draw on the bottom screen with the stylus while the movie plays.
-    /// (The original also feeds the touch path to PassMark, which recognises drawn passwords.)</summary>
+    /// <summary>0x0214DEB0: draw on the bottom screen with the stylus while the movie plays. The same path goes to the
+    /// password check.</summary>
     private void Doodle(InputState input)
     {
+        _passMark.Feed(input.TouchX, input.TouchY, input.Touching);                // FUN_021518C4
         uint held = (uint)input.Held, trg = (uint)input.Trigger;
         if ((held & 0x100) != 0 && (held & 0x200) != 0) _pen = 0xB1;           // L+R: first colour
         else if ((trg & 0x100) != 0) { if (++_pen > 0xB9) _pen = 0xB1; }      // L: next colour
@@ -218,7 +252,8 @@ public sealed class OpeningScene : ISceneTask
         }
         if (_counter++ > 0x5A)                                                 // ~90 frames without touch
         {
-            Array.Clear(_bitmap);                                              // (and PassMark reset, FUN_02151898)
+            Array.Clear(_bitmap);
+            _passMark.Reset();                                                 // FUN_02151898
             _counter = 0;
         }
     }
@@ -267,6 +302,8 @@ public sealed class OpeningScene : ISceneTask
     /// <summary>Pen colour index (0xB1..0xB9) and the bitmap, for tests.</summary>
     public int Pen => _pen;
     public byte BitmapAt(int x, int y) => _bitmap[y * IScreen.Width + x];
+    public PassMark Password => _passMark;
+    public Ov05MessageWindow Window => _window;
 
     /// <summary>FUN_0214e4e4: L+R+Select+Start held exactly (and one of them just pressed) → soft reset.</summary>
     private bool CheckReset(InputState input)
@@ -278,8 +315,6 @@ public sealed class OpeningScene : ISceneTask
         }
         return false;
     }
-
-    private void p0Log(string m) => _game.Platform.Log(m);
 
     /// <summary>Movie end callback 0x0214DE18.</summary>
     private void OnMovieEnded()
@@ -311,5 +346,6 @@ public sealed class OpeningScene : ISceneTask
             for (int i = 0; i < _bitmap.Length; i++)
                 if (_bitmap[i] != 0) px[i] = pal[_bitmap[i]];
         }
+        _window.Draw(bottom);
     }
 }

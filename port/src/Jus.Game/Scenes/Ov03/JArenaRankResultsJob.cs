@@ -6,7 +6,10 @@ using Jus.Game.Scenes.Ov01;
 namespace Jus.Game.Scenes.Ov03;
 
 /// <summary>JARBAftLstAll_Add 0215261C and 02152EF4. The result table spans both LCDs,
-/// scrolling all twenty rows and returning to the player's ranking. A advances to job 0xE.</summary>
+/// scrolling all twenty rows and returning to the player's ranking. A advances to job 0xE.
+/// <para>The page keeps the order 0x0214CFF8 sets (FUN_02043264(0)): the main engine with ranking_table01, the first rows
+/// (origin 0x21, 0x0215369C) and the title on the top screen, the sub engine with ranking_table02, the rows below them
+/// (origin -0x9F) and the button (0x021532C8, touch box 0x0215E160) on the bottom one.</para></summary>
 public sealed class JArenaRankResultsJob : IJArenaJob
 {
     private readonly JArenaScene _host;
@@ -35,11 +38,11 @@ public sealed class JArenaRankResultsJob : IJArenaJob
         var r=new ResourceManager(_game.Platform.Assets);
         foreach(var path in new[]{"JArena/JArena.aar","JArena/ranking_obj_3d.aar","JArena/ranking_obj_2d.aar","JArena/ranking_list_obj_3d.aar","JArena/ranking_list_obj_2d.aar","Common/button.aar"})r.Mount(path);
         _bg=VsSceneArt.Background(r,"info/bg");
-        _tableBottom=VsSceneArt.Background(r,"JArena/ranking_table01");
-        _tableTop=VsSceneArt.Background(r,"JArena/ranking_table02");
+        _tableTop=VsSceneArt.Background(r,"JArena/ranking_table01");
+        _tableBottom=VsSceneArt.Background(r,"JArena/ranking_table02");
         _listTop=VsSceneArt.Background(r,"JArena/ranking_list");
         _listBottom=VsSceneArt.Background(r,"JArena/ranking_list");
-        _topArt=VsSceneArt.Bank(r,0x851000);_bottomArt=VsSceneArt.Bank(r,0x850000);_buttons=VsSceneArt.Bank(r,0x510000);
+        _topArt=VsSceneArt.Bank(r,0x850000);_bottomArt=VsSceneArt.Bank(r,0x851000);_buttons=VsSceneArt.Bank(r,0x510000);
         _small=AlftFont.Load(_game.Platform.Assets,"font/DSFont.aft");_font=host.Font;
         _names=r.Read("bin/pname.bin");
         _button=new(_buttons.Bank,_buttons.Motions,0x510014){X=256,Y=192};
@@ -81,7 +84,7 @@ public sealed class JArenaRankResultsJob : IJArenaJob
         else if(_phase==1)
         {
             AdvanceScroll();
-            if((_game.Platform.Input.Trigger&PadButtons.A)!=0)
+            if((_game.Platform.Input.Trigger&PadButtons.A)!=0||JArenaScene.TouchesButton(_game.Platform.Input))
             {_game.Platform.Sound.PlayEffect(0x78,0);_button.SetMotion(0x510015);_phase=2;_delay=4;}
         }
         else if(_phase==2&&--_delay<=0){_game.Fade.Start(FadeKind.ToBlack,1);_phase=3;}
@@ -98,17 +101,17 @@ public sealed class JArenaRankResultsJob : IJArenaJob
             var table=s==0?_tableTop:_tableBottom;
             var list=s==0?_listTop:_listBottom;
             var art=s==0?_topArt:_bottomArt;
-            int bank=s==0?0x851000:0x850000;
-            int origin=(s==0?-159:33)+_scroll;
+            int bank=s==0?0x850000:0x851000;
+            int origin=(s==0?33:-159)+_scroll,y0=s==0?32:0,y1=s==0?192:160;   // hardware windows
             _bg.Draw(screen);table.DrawOver(screen);
-            list.DrawAt(screen,9,origin%32-32);
+            var outside=screen.Pixels[(s==0?0:y1*IScreen.Width)..((s==0?y0:192)*IScreen.Width)].ToArray();
+            list.DrawAt(screen,9,origin%32-32,y0,y1);
             for(int row=0;row<20;row++)
             {
                 int y=origin+32*row;
                 while(y>607)y-=640;
                 while(y< -31)y+=640;
-                // Hardware windows clip to y 0..159 on sub and 32..191 on main.
-                if(y<(s==0?-31:1)||y>=(s==0?160:192))continue;
+                if(y<=y0-32||y>=y1)continue;
                 var entry=_data.Entries(Group)[row];var rec=_data.Personal(Group,entry.Participant);
                 if(row==PlayerRow)VsSceneArt.Draw(art,bank+0xB,129,y+16,screen);
                 int rank=entry.Rank+1;
@@ -118,15 +121,17 @@ public sealed class JArenaRankResultsJob : IJArenaJob
                     if(rank>=10)VsSceneArt.Draw(art,bank+0x1B+rank/10,27,y+16,screen);
                     VsSceneArt.Draw(art,bank+0x1B+rank%10,rank>=10?35:32,y+16,screen);
                 }
-                VsSceneArt.Text(_small,rec[..0x14].ToArray(),screen,44,y+16,0);
-                VsSceneArt.Text(_font,Title(rec[0x34]),screen,44,y,0);
+                VsSceneArt.TextWide(_small,rec[..0x14],screen,44,y+16,0);
+                VsSceneArt.Text(_font,Title(rec[0x34]),screen,44,y+3,0);
+                if(_data.Flag(Group,entry.Participant))VsSceneArt.Draw(art,bank+0x25,164,y+24,screen);
                 VsSceneArt.Draw(art,bank+0x26+Math.Min(rec[0x36],(byte)6),193,y+16,screen);
                 string digits=entry.Score.ToString();int x=digits.Length==3?216:digits.Length==2?220:224;
                 foreach(char c in digits){VsSceneArt.Draw(art,bank+0x2D+c-'0',x,y+13,screen);x+=8;}
             }
+            outside.CopyTo(screen.Pixels[((s==0?0:y1)*IScreen.Width)..]);
         }
-        VsSceneArt.Draw(_topArt,0x851001+Group,128,0,p.TopScreen);
-        _button.Update();_button.Draw(p.TopScreen);
+        VsSceneArt.Draw(_bottomArt,0x851001+Group,128,0,p.TopScreen);
+        _button.Update();_button.Draw(p.BottomScreen);
     }
 }
 internal static class ArenaResultExtensions

@@ -39,8 +39,7 @@ namespace Jus.Game.Scenes.Ov01;
 /// </list>
 /// Port notes: the A key puts the button into state 4 (the ov12 key dispatch is replaced by the trigger check, as in
 /// <see cref="JGalaxyStageInfoScene"/>); 0x0214E380's blocking frame loop is an iterator advanced once per frame.
-/// Not translated: touch on the button (ov12 dispatch), the CommonWindow art and its kind 7/8 handlers (the points and
-/// "％" layouts; see <see cref="Ov05MessageWindow"/>), task-order details within a frame.
+/// Not traced: the task order within a frame.
 /// </summary>
 public sealed class JGalaxyResultScene : ISceneTask
 {
@@ -130,7 +129,8 @@ public sealed class JGalaxyResultScene : ISceneTask
                 break;
             case Phase.Showing:
                 if (!AlWidgetState.InputLockAll && !_groupLocked && _rewardRun is null
-                    && _game.Platform.Input.Trigger.HasFlag(PadButtons.A))
+                    && (_game.Platform.Input.Trigger.HasFlag(PadButtons.A)
+                        || _game.Platform.Input.TouchTrigger && _button.Contains(_game.Platform.Input.TouchX, _game.Platform.Input.TouchY)))   // +0xAA = 1
                     _button.State.SetState(_button, 4);                      // shortcut key 0x10
                 break;
             case Phase.FadeOut:

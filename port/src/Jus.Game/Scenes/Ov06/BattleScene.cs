@@ -713,6 +713,7 @@ public sealed partial class BattleScene : ISceneTask
             else { f.PrevBox = f.Box; f.Box = BattleNoteTrack.BodyBox(f.Motions, f.Sprite.MotionId, f.Sprite.Frame, f.FacingLeft) ?? _defaultBox; }
         }
         _floors?.Callbacks();                                                       // floor callbacks FUN_0208608C (object manager 0x9F000)
+        _floorSprites?.Sync();
         _moves.Step();                                                              // 0xA1000
         _floors?.StepMoves();                                                       // (the floors' move objects, 0xA1000)
         _jointPool.Recycle();                                                       // FUN_0207C190 → FUN_0207C3A8 (0xA2000)
@@ -751,6 +752,7 @@ public sealed partial class BattleScene : ISceneTask
         }
         StepStatusIcons();
         _floorCol?.ApplyMotions();                                                  // the floors' motions (0xC0000)
+        if (_hitStop.Runs(BattleMapFloorSprites.TaskGroup)) _floorSprites?.Step();
         _effects.Step();                                                            // the effects' motions (0xC0000)
     }
 

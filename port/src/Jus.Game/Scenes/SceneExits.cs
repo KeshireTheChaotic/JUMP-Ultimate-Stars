@@ -82,7 +82,7 @@ public sealed class SceneExits(SceneDirector d)
             return;
         }
         X.ReseedRandom();
-        if (X.TitleStartGame() == 0) { D.SceneId = 3; return; }
+        if (!NewGame.Start(d.Game)) { D.SceneId = 3; return; }
         d.RequestScene(true, 0xE, 3, -1, 0);
     }
 
@@ -509,7 +509,7 @@ public sealed class SceneExits(SceneDirector d)
     private void Exit_0206fcb8(int code)
     {
         if (code is < 1 or > 5) { d.AutoSaveThen(3, 0); return; }
-        X.OptionAction(code);
+        NewGame.Erase(d.Game, code);
         if (code == 5)
         {
             d.AutoSaveThen(0, 1);
@@ -519,7 +519,7 @@ public sealed class SceneExits(SceneDirector d)
         {
             d.AutoSaveThen(3, 1);
         }
-        X.Fun0207367c(0);
+        d.Game.Platform.Sound.FadeOutMusic(0);                     // FUN_0207367C(0)
     }
 
     // Scene 35 (CommuMenu).

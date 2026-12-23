@@ -22,7 +22,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// <item>FUN_0207E148 / 0x0207E06C (collision manager +0x144 / +0x110): the nearest object floor of list +0x98 under
 /// a point against the stage grid (<see cref="FloorUnder"/> / <see cref="RecordUnder"/>).</item>
 /// </list>
-/// Not translated: the floor sprites (only their motion's collision props are evaluated). FUN_020805E8 (list +0xD0, objects
+/// The floor sprites: <see cref="BattleMapFloorSprites"/>. FUN_020805E8 (list +0xD0, objects
 /// with +0x34 bit 0x80000: the trampoline gimmicks) is in BattleMapGimmick.cs.
 /// </summary>
 public sealed class BattleMapFloorCollision

@@ -16,7 +16,7 @@ public sealed class JusGame
         Tables = Assets.JusTables.TryLoad(platform.Assets);
         Comm = new Net.Comm.CommSession(this);
         Director = new SceneDirector(Globals, externals ?? new UntranslatedExternals(platform.Log), Comm,
-            CreateScene, (d, arg) => new AutoSaveTask(this, arg)) { CommuBattleArgs = Tables?.CommuBattleArgs, Log = platform.Log };
+            CreateScene, (d, arg) => new AutoSaveTask(this, arg)) { Game = this, CommuBattleArgs = Tables?.CommuBattleArgs, Log = platform.Log };
         Director.SceneCreated += id => platform.Log(id is { } s
             ? $"scene {(int)s:D2} {s} (overlay {SceneTable.All[(int)s].Overlay})"
             : $"autosave (arg {Globals.Director.AutoSaveArg})");
@@ -157,6 +157,9 @@ public sealed class JusGame
     private Assets.IOv06StageTable? StageTable => Tables is null ? null : new Assets.Ov06JusTablesStageTable(Tables);
     /// <summary>The global screen fade (0x0214BD50).</summary>
     public Engine.ScreenFade Fade { get; private set; }
+
+    /// <summary>The second fader 0x0214BD70, shared by the deck editor's parts (ov05). Other scenes keep their own.</summary>
+    public Engine.LayerFade Fade2 { get; private set; } = new();
     public GameGlobals Globals { get; } = new();
     public SceneDirector Director { get; }
     /// <summary>The communication session (CommGame.cpp). The host sets its <see cref="Net.Comm.CommSession.Network"/>;
@@ -179,13 +182,25 @@ public sealed class JusGame
     /// <param name="communication">0x0206DD30: the parameter of the last reset is not 0.</param>
     private void Boot(bool communication)
     {
+        NewGame.ResetSave(this);                                                      // FUN_02070D64
         var result = Globals.Save.Load(Platform.Save);
         Platform.Log($"save: {result} (progress flags 0x{Globals.Save.ProgressFlags:X}, play {Globals.Save.PlayFrames / 60} s)");
-        ApplySoundSettings();
+        ApplyConsoleSettings();
+        Globals.Battle.Raw[0x20] = (byte)(Scenes.Ov05.DeckSaveData.DeckCount(Globals.Save.Image.Data) == 0 ? 1 : 0);   // 0x0206E024
+        Globals.Battle.Raw[0x24] = 0;
         Director.Init(communication);
     }
 
-    /// <summary>The sound part of FUN_02071DAC (boot, after the load in FUN_0206DF9C): FUN_02071E24(save +0x8D8
+    /// <summary>FUN_02071DAC (boot, after the load in FUN_0206DF9C, and after "erase all data"): the console's owner name goes
+    /// into the save's own player record, then the save's sound settings are applied. Left out: the four bytes of the MAC
+    /// address at record +0x3C, which the port has only in the save.</summary>
+    internal void ApplyConsoleSettings()
+    {
+        NewGame.SetOwnerName(Globals.Save.Image.Data, Platform.OwnerName);
+        ApplySoundSettings();
+    }
+
+    /// <summary>The sound part of FUN_02071DAC: FUN_02071E24(save +0x8D8
     /// bit 0x100000) → mono, FUN_02071EA8(+0x8DC) → music volume, FUN_02071ED8(+0x8DD) → effect volume. They
     /// write the save only when the value differs, which it never does here.</summary>
     private void ApplySoundSettings()
@@ -264,6 +279,7 @@ public sealed class JusGame
         Engine.AlWidgetState.InputLockAll = false;        // .bss cleared by the reboot (DAT_021D5160)
         _music = -1;
         Fade = new Engine.ScreenFade(Platform);
+        Fade2 = new Engine.LayerFade();
         Boot(_resetParameter != 0);
     }
 

@@ -26,7 +26,7 @@ public sealed class EntryDataScene : CommuPage
     private readonly CommuDeckView _deck;
     private readonly SpriteWidget _plate;
     private readonly NameWidget _name;
-    private readonly DatabaseFade _dim = new();               // the fader 0x0214BD70
+    private readonly LayerFade _dim = new();               // the fader 0x0214BD70
     private int _state;                                       // +0x1C
     private int _slot;                                        // +0x20
     private int _exit;                                        // +0x24
@@ -145,7 +145,7 @@ public sealed class EntryDataScene : CommuPage
     protected override void DrawBottom(IScreen screen)
     {
         // kind 9, mask 0x3C: BG2, BG3, OBJ and backdrop become darker; the 3D layer and the window stay
-        int d = -_dim.Bottom.Value;
+        int d = -_dim.Main.Value;
         if (d == 0) return;
         var px = screen.Pixels;
         for (int i = 0; i < px.Length; i++)

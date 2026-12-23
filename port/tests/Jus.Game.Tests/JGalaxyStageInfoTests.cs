@@ -48,6 +48,44 @@ public sealed class JGalaxyStageInfoTests
         Assert.Contains((0x78, 1), p.SoundLog.Effects);
     }
 
+    /// <summary>The boxes of the static initializer FUN_0216A140, 48 × 16 up-left of (256 / 206 / 156, 192).</summary>
+    [Theory]
+    [InlineData(230, 2)]
+    [InlineData(180, 0)]
+    public void TheButtonsTakeTouch(int x, int exit)
+    {
+        var p = new FakePlatform();
+        var game = new JusGame(p, new TestExternals());
+        game.Globals.Stage.Reset();
+        var s = new JGalaxyStageInfoScene(game);
+        Run(p, s, limit: 40);
+        if (exit == 2) CommuFriendPagesTests.Snapshot(p, "si1");
+        Touch(p, s, 140, 185, 40);                                      // Start: the clear list page
+        Assert.True(s.ClearListPage);
+        if (exit == 2) CommuFriendPagesTests.Snapshot(p, "si2");
+        Assert.NotEqual(p.BottomScreen.Pixels[186 * 256 + 140], p.BottomScreen.Pixels[186 * 256 + 60]);   // its own Start button
+        Touch(p, s, x, 185, 40);                                        // the first page's buttons are hidden
+        Assert.False(s.Finished);
+        Touch(p, s, 140, 185, 40);
+        Assert.False(s.ClearListPage);
+        Touch(p, s, x, 170, 40);                                        // above the box
+        Assert.False(s.Finished);
+        Touch(p, s, x, 185, 60);
+        Assert.True(s.Finished);
+        Assert.Equal(exit, game.Globals.Director.ExitCode);
+    }
+
+    private static void Touch(FakePlatform p, JGalaxyStageInfoScene s, int x, int y, int frames)
+    {
+        var prev = default(InputState);
+        for (int n = 1; n <= frames && !s.Finished; n++)
+        {
+            prev = InputState.Next(prev, 0, n == 2, x, y);
+            p.Input = prev;
+            s.Update();
+        }
+    }
+
     [Fact]
     public void ConfirmCopiesMissionFieldsAndReturnsFlagDrivenExit()
     {

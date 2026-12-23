@@ -35,11 +35,15 @@ Startup data-source errors are recorded in `jus.log` and return exit code 2.
 
 `%LOCALAPPDATA%\JUS\jus.json` is created on the first interactive run. It holds
 `Renderer` (vulkan, d3d12, gdi), `Scale` (initial window size, 1–8 × 256x384),
-`Fullscreen`, `Mute`, and the paths `Data`, `Rom`, `Save` and `SaveSeed` (null =
+`Fullscreen`, `Mute`, `PlayerName`, and the paths `Data`, `Rom`, `Save` and `SaveSeed` (null =
 the defaults above; environment variables are expanded). Command-line options
 (`--renderer`, `--scale N`, `--fullscreen` / `--windowed`, `--mute`, `--data`,
-`--rom`, `--save`, `--save-seed`) override it. Scripted `--frames` runs ignore the
+`--rom`, `--save`, `--save-seed`, `--player-name`) override it. Scripted `--frames` runs ignore the
 file. Key bindings stay in `controls.json` (F1).
+
+`PlayerName` is your name in the game, up to 10 characters. A DS takes it from its own settings, so there is no screen for
+it in the game. It replaces the name in the save at every start, and other players see it when you play together. With
+`null`, or without the entry, the name in the save stays; a new game then has no name. Example: `"PlayerName": "Luffy",`
 
 ## Playing together
 

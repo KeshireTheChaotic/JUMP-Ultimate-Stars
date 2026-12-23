@@ -111,6 +111,23 @@ public sealed class JArenaScene : ISceneTask
         }
         Finished = true;
     }
+
+    /// <summary>A stylus-down inside a widget's collision box (ALCollisionImp::vfunc_22 0x021B1398; the page's widgets have
+    /// +0xA5 = 0, so FUN_021B6FE4 takes the touch-down).</summary>
+    internal static bool Touches(InputState input, int x, int y, (int Left, int Top, int Right, int Bottom) box)
+        => input.TouchTrigger && input.TouchX >= x + box.Left && input.TouchX < x + box.Right
+            && input.TouchY >= y + box.Top && input.TouchY < y + box.Bottom;
+
+    /// <summary>The button in the lower right corner, node (0x100, 0xC0): each page has its own box (-0x30, -0x10)-(0, 0), filled
+    /// by the static initializers 0x0215D8A8..0x0215D99C.</summary>
+    internal static bool TouchesButton(InputState input) => Touches(input, 0x100, 0xC0, (-0x30, -0x10, 0, 0));
+
+    /// <summary>Entry <paramref name="index"/> of a help message table (s32, exported ov03 data); -1 without the data.</summary>
+    internal static int Message(JusGame game, uint table, int index)
+    {
+        try { return game.Tables is { } t ? BitConverter.ToInt32(t.ReadRange(table + (uint)index * 4, 4)) : -1; }
+        catch (KeyNotFoundException) { game.Platform.Log($"J Arena: message table ov03 0x{table:X8} not exported (re-run jus extract)"); return -1; }
+    }
 
     private IJArenaJob? CreateJob(int job) => job switch
     {

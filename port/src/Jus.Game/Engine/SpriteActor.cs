@@ -19,11 +19,15 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public double Scale { get; set; } = 1.0;
     /// <summary>The node's own y scale (FUN_02023700); null = <see cref="Scale"/>.</summary>
     public double? ScaleY { get; set; }
-    /// <summary>The node's "2DRot" (FUN_02023738), 0x10000 = one turn; null while the node has none. Drawn for tile textures
-    /// (<see cref="DrawAffine"/>).</summary>
+    /// <summary>The node's "2DRot" (FUN_02023738), 0x10000 = one turn; null while the node has none. Tile textures are
+    /// drawn by <see cref="DrawAffine"/>, linear ones by the rotated path of ITCM 0x01FF804C
+    /// (<see cref="Ov06CharaSprite.DrawQuads"/>; its texture inset 0x020A0C4D is set in battle only).</summary>
     public int? Rotation { get; set; }
     /// <summary>Opacity 0..1 (widget vfunc 0xF8); below 1 the sprite is blended over what is drawn.</summary>
     public double Alpha { get; set; } = 1.0;
+    /// <summary>The vertex colour of a 3D sprite (widget vfunc 0x104 = FUN_02023BD8), BGR555; it multiplies the texture as the
+    /// 3D engine does. 0x7FFF = unchanged.</summary>
+    public ushort Colour { get; set; } = 0x7FFF;
     public int MotionId => _motion.Id;
     /// <summary>When set, this cell is drawn instead of the motion's (engine code that picks cells directly).</summary>
     public int? FixedCell { get; set; }
@@ -87,6 +91,20 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
         }
         double s = Scale, sv = ScaleY ?? s;
         int a = (int)Math.Round(Math.Clamp(Alpha, 0, 1) * 256);
+        if (Rotation is { } turn && (turn & 0xFFFF) != 0 && tex.IsLinear)
+        {
+            // 0x0202A7C0: rotation x scale, m0 and m1 by sx, m2 and m3 by sy (FUN_02018AC8, floor)
+            int sx = (int)Math.Round(s * 0x1000), sy = (int)Math.Round(sv * 0x1000);
+            int cos = LinearInterpolator.CosAngle(turn), sin = LinearInterpolator.SinAngle(turn);
+            static int Mul(int p, int q) => (int)((long)p * q >> 12);
+            Ov06CharaSprite.DrawQuads(screen, X, Y, parts, tex, (Mul(cos, sx), Mul(sin, sx), Mul(-sin, sy), Mul(cos, sy)),
+                false, false, false, (texel, dst) =>
+                {
+                    if (Colour != 0x7FFF) texel = Modulate(texel);
+                    return a >= 256 ? texel : Blend(texel, dst, a);
+                });
+            return;
+        }
         // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
         // in that frame (FUN_0203F5C8 / FUN_0203F440)
         byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
@@ -133,7 +151,8 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
                     int index = tex.Is8Bpp ? c : part.Palette * 16 + c;
                     if (index >= tex.Palette.Length) continue;
                     ref uint dst = ref px[dy * IScreen.Width + dx];
-                    dst = a >= 256 ? tex.Palette[index] : Blend(tex.Palette[index], dst, a);
+                    uint texel = Colour == 0x7FFF ? tex.Palette[index] : Modulate(tex.Palette[index]);
+                    dst = a >= 256 ? texel : Blend(texel, dst, a);
                 }
             }
         }
@@ -169,6 +188,18 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     {
         int o = tile * 32 + y * 4 + (x >> 1);
         return o < frame.Length ? (frame[o] >> ((x & 1) * 4)) & 0xF : 0;
+    }
+
+    /// <summary>((T + 1) · (V + 1) − 1) / 64 on 6-bit channels.</summary>
+    private uint Modulate(uint texel)
+    {
+        static int Six(int c) => c == 0 ? 0 : c * 2 + 1;
+        uint Ch(int shift, int vertex)
+        {
+            uint c = (uint)((Six((int)(texel >> shift + 3 & 0x1F)) + 1) * (Six(vertex & 0x1F) + 1) - 1 >> 7);
+            return c << 3 | c >> 2;
+        }
+        return 0xFF000000 | Ch(16, Colour) << 16 | Ch(8, Colour >> 5) << 8 | Ch(0, Colour >> 10);
     }
 
     private static uint Blend(uint src, uint dst, int a)

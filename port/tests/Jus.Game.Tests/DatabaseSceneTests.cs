@@ -1,3 +1,4 @@
+using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov05;
 using Jus.Game.Scenes.Ov02;
 namespace Jus.Game.Tests;
@@ -47,16 +48,16 @@ public sealed class DatabaseSceneTests
     [Fact]
     public void FaderStepsLikeFun02073840()
     {
-        var f = new DatabaseFade();
+        var f = new LayerFade();
         f.Start(7, 0, 0x3F);
-        Assert.Equal((0x3F, 0), f.Bottom);
-        for (int i = 1; i <= 3; i++) { Assert.False(f.Step()); Assert.Equal(-4 * i, f.Bottom.Value); }
+        Assert.Equal((0x3F, 0), f.Main);
+        for (int i = 1; i <= 3; i++) { Assert.False(f.Step()); Assert.Equal(-4 * i, f.Main.Value); }
         Assert.False(f.Step());                                  // level 16: done, but this call returns false
-        Assert.Equal(-16, f.Bottom.Value);
+        Assert.Equal(-16, f.Main.Value);
         Assert.True(f.Step());
         f.Start(9, 0, 0x37);
         for (int i = 0; i < 5; i++) f.Step();
-        Assert.Equal((0x37, -8), f.Bottom);
+        Assert.Equal((0x37, -8), f.Main);
     }
 
     [Fact]
@@ -130,6 +131,58 @@ public sealed class DatabaseSceneTests
         Assert.Equal(DatabaseScene.Page.Menu, db.CurrentPage);
     }
 
+    private static void Tap(FakePlatform p, JusGame g, int x, int y)
+    {
+        p.Input = InputState.Next(default, 0, true, x, y);
+        g.Frame();
+        p.Input = default;
+        g.Frame();
+    }
+
+    [Fact]
+    public void ListsScrollByTheirBars()
+    {
+        var (p, g) = Setup();
+        g.Globals.Save.SetProgressFlags(0x100, true);
+        var s = g.Globals.Save.Image.Data;
+        s.AsSpan(0xA40, 4).Fill(0xFF);
+        s.AsSpan(DatabaseSaveBits.SeriesAvailable, 5).Fill(0xFF);
+        var db = Start(p, g);
+        Key(p, g, PadButtons.Right);
+        Key(p, g, PadButtons.Down);
+        Key(p, g, PadButtons.A);
+        var list = db.List!.Box;
+        for (int i = 0; i < 4; i++) g.Frame();
+        CommuFriendPagesTests.Snapshot(p, "db_bgm");
+        Assert.True(list.Bar.Visible);
+        Tap(p, g, list.Bar.X, list.Bar.Y + list.Bar.Length - 4);                 // the lower arrow
+        Assert.Equal((1, 2), (list.ScrollRow, list.Cursor));
+        Tap(p, g, list.Bar.X, list.Bar.Y + list.Bar.Length - 0x12); // below the thumb
+        int last = list.Rows.Count - list.VisibleRows;
+        Assert.Equal(Math.Min(8, last), list.ScrollRow);
+        Tap(p, g, list.Bar.X, list.Bar.Y + 4);
+        Assert.Equal(Math.Min(8, last) - 1, list.ScrollRow);
+        CommuFriendPagesTests.Snapshot(p, "db_bgm1");
+        Key(p, g, PadButtons.B);
+        Key(p, g, PadButtons.B);
+
+        p.Input = default;
+        (p, g) = Setup();
+        g.Globals.Save.Image.Data.AsSpan(DatabaseSaveBits.SeriesAvailable, 5).Fill(0xFF);
+        db = Start(p, g);
+        Key(p, g, PadButtons.A);
+        Key(p, g, PadButtons.Down);
+        Key(p, g, PadButtons.Down);
+        Key(p, g, PadButtons.A);
+        var loc = db.LocationList!.Box;
+        for (int i = 0; i < 4; i++) g.Frame();
+        CommuFriendPagesTests.Snapshot(p, "db_loc");
+        Assert.True(loc.Bar.Visible);
+        Tap(p, g, loc.Bar.X, loc.Bar.Y + 4);                      // the upper arrow goes round
+        Assert.Equal(loc.Rows.Count - loc.VisibleRows, loc.ScrollRow);
+        CommuFriendPagesTests.Snapshot(p, "db_loc1");
+    }
+
     [Fact]
     public void LocationChoiceIsSavedOnExit()
     {
@@ -182,5 +235,9 @@ public sealed class DatabaseSceneTests
         var db = Start(p, g, 3);
         Assert.Equal(DatabaseScene.Page.Personal, db.CurrentPage);
         Assert.Equal(3, db.Personal!.FocusId);
+        // the name is UTF-16 in the save (vfunc 0x6C), drawn in black (vfunc 0x100)
+        Assert.Equal(g.Globals.Save.Image.Data.AsSpan(0xAB8, 0x14).ToArray(), db.Personal.TextBytes(0));
+        for (int i = 0; i < 30; i++) g.Frame();
+        CommuFriendPagesTests.Snapshot(p, "db_personal");
     }
 }

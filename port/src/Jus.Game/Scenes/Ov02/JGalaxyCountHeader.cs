@@ -24,8 +24,8 @@ namespace Jus.Game.Scenes.Ov02;
 /// Otherwise [1..7] and +0x48 are hidden. Stage focus (FUN_02154098) shows +0x4C with motion FUN_0214DFA8(stage);
 /// planet focus (FUN_021543AC) hides it.
 ///
-/// Not translated: the name text widget +0x20 (FUN_0214D718, its x set to 8 / 0x18 by the focus callbacks), the
-/// buttons +0x50 / +0x54. The 3D-display bars are ordered with the OBJ sprites by DrawPrio only (how the engine
+/// The name text +0x20 is drawn by <see cref="JGalaxyPlanetView"/>, the buttons +0x50 / +0x54 are its
+/// <see cref="JGalaxyButtons"/>. The 3D-display bars are ordered with the OBJ sprites by DrawPrio only (how the engine
 /// composites its 3D layer against OBJ is not traced).
 /// </summary>
 public sealed class JGalaxyCountHeader

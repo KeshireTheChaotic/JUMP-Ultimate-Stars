@@ -26,8 +26,8 @@ namespace Jus.Game.Scenes.Ov05;
 /// fade channel (0x0214BD70); FUN_0215DF14 steps it each frame (FUN_02073840 = FUN_0207387C: +4, level = counter
 /// &gt;&gt; 0, done at 16) and sets done on the frame after it finished, i.e. five frames after the press.</item>
 /// </list>
-/// Not translated: the visuals of the fade-channel kinds 6 (open, 0x02073BA0) and 7 (close, 0x02073BC4); the open
-/// state is only the channel's timing here.
+/// The channel is <see cref="JusGame.Fade2"/>: kinds 6 (open, 0x02073BA0) and 7 (close, 0x02073BC4) darken the main
+/// display, i.e. the information on the top screen.
 /// </summary>
 public sealed class KomaHelp
 {
@@ -51,8 +51,7 @@ public sealed class KomaHelp
     private W _focus;
     private readonly PadRepeat _pad = new();
     private Action? _task;
-    private int _fade, _frame, _lockUntil;
-    private bool _fadeDone;
+    private int _frame, _lockUntil;
 
     public int Mode { get; }
     /// <summary>+0xF0 (FUN_0215DEB8).</summary>
@@ -135,7 +134,7 @@ public sealed class KomaHelp
             _focus = g[0];
         }
         _task = FirstFrame;                                                    // FUN_0215DEC0
-        _fade = 0; _fadeDone = false;                                          // FUN_02073EF0(6, 0)
+        _game.Fade2.Start(6, 0);                                               // FUN_02073EF0(6, 0)
     }
 
     private uint U32(uint a) => BinaryPrimitives.ReadUInt32LittleEndian(_rec.AsSpan((int)(a - Base)));
@@ -170,15 +169,6 @@ public sealed class KomaHelp
     private bool Locked => AlWidgetState.InputLockAll || _frame < _lockUntil;
     private void Sound(int n) => _game.Platform.Sound.PlayEffect(0x78, n);
 
-    /// <summary>FUN_0207387C on the second fade channel: +4 a step, done at 16; returns whether it had finished.</summary>
-    private bool FadeStep()
-    {
-        if (_fadeDone) return true;
-        _fade += 4;
-        if (_fade > 0xF) _fadeDone = true;
-        return false;
-    }
-
     /// <summary>FUN_0215DEC0: unlock input, then FUN_02073840 every frame.</summary>
     private void FirstFrame()
     {
@@ -188,7 +178,7 @@ public sealed class KomaHelp
         Focus(_focus, true);
     }
 
-    private void Running() => FadeStep();
+    private void Running() => _game.Fade2.Step();
 
     /// <summary>SetState(1) with +0xE4 event 1; the skin follow FUN_0215DFFC (SE 0x78/3 when not locked) comes after the
     /// frame's input (<see cref="FocusFollow{T}"/>).</summary>
@@ -206,7 +196,7 @@ public sealed class KomaHelp
         AlWidgetState.InputLockAll = true;                                     // +0xB1
         if (w.Close || w.Message == 0x7D)
         {
-            _fade = 0; _fadeDone = false;                                      // FUN_0215DEEC: FUN_02073EF0(7, 0)
+            _game.Fade2.Start(7, 0);                                           // FUN_0215DEEC: FUN_02073EF0(7, 0)
             _task = Closing;
             Sound(1);
             return;
@@ -217,7 +207,7 @@ public sealed class KomaHelp
     /// <summary>FUN_0215DF14.</summary>
     private void Closing()
     {
-        if (FadeStep()) Finished = true;
+        if (_game.Fade2.Step()) Finished = true;
     }
 
     public void Update(InputState input)
@@ -261,6 +251,7 @@ public sealed class KomaHelp
     public void Draw(IScreen top, IScreen bottom)
     {
         _info.Draw(top);
+        LayerFade.Shade(top, _game.Fade2.Main.Value);                          // kinds 6 / 7: the main display
         _skin.X = _focus.X; _skin.Y = _focus.Y;
         _skin.Draw(bottom);
     }

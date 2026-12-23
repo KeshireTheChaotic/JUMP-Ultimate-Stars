@@ -103,6 +103,38 @@ public sealed class VsCpuFlowTests
             Assert.Contains(map.Entries,e=>(e&0x3ff)>1);
         }
     }
+    private static StageViewPreview Preview(string stage, bool smallMap, bool gimmicks, out JusGame g)
+    {
+        g = new JusGame(new FakePlatform(), new TestExternals());
+        g.Globals.Battle.Raw[0x2C] = (byte)(gimmicks ? 1 : 0);
+        int id = g.Tables!.Stages.ToList().FindIndex(s => s.Name == stage);
+        Assert.True(id >= 0);
+        return new StageViewPreview(g, new Jus.Game.Engine.Stage(), id, smallMap);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThePreviewRunsTheBattlesMovingFloors(bool gimmicks)
+    {
+        var v = Preview("bg_cg", false, gimmicks, out _);
+        var f = v.MoveFloors!.Floors[0];
+        Assert.Equal(2, v.FloorSprites!.Actors.Count);
+        Assert.Equal((368 << 8, 480 << 8), (f.Move.X, f.Move.Y));
+        for (int i = 0; i < 100; i++) v.Update(default);
+        Assert.Equal((368 << 8) + (gimmicks ? 100 * 0x80 : 0), f.Move.X);   // 0x020AFEBC
+    }
+
+    [Fact]
+    public void TheSmallMapMovesItsFloorsAlongTheirKeys()
+    {
+        var v = Preview("bg_cg", true, false, out _);                      // whatever the setting and the mode
+        var n = v.SmallFloors[0];
+        Assert.Equal((184 << 12, 240 << 12), (n.X, n.Y));
+        for (int i = 0; i <= 272; i++) v.Update(default);                  // half of the 544 frames to (640, 480)
+        Assert.Equal(((184 + 320) / 2 << 12, 240 << 12), (n.X, n.Y));
+    }
+
     [Fact]
     public void StageSelectTogglesSmallMapAndMovesPreviewToTouchScreen()
     {

@@ -23,6 +23,10 @@ internal sealed class HostConfig
     /// <summary>Seeds the save on first run only; never written.</summary>
     public string? SaveSeed { get; set; }
 
+    /// <summary>The player's name (the DS takes it from its own settings), up to 10 characters; other players see it. It
+    /// replaces the name in the save at every start; null = keep the save's name (a new game then has none).</summary>
+    public string? PlayerName { get; set; }
+
     /// <summary>The Wi-Fi server in place of Nintendo WFC: empty = WiiLink WFC, "dns:1.2.3.4" = another DNS server that
     /// answers the game's host names, anything else = one address for everything.</summary>
     public string? WifiServer { get; set; }
@@ -65,6 +69,8 @@ internal sealed class HostConfig
         Renderer = r;
         if (Scale is < 1 or > 8) { log($"jus.json: scale {Scale} out of range 1..8, using 2."); Scale = 2; }
         WifiServer = Blank(WifiServer);
+        PlayerName = string.IsNullOrWhiteSpace(PlayerName) ? null : PlayerName.Trim();
+        if (PlayerName?.Length > 10) log("jus.json: PlayerName is longer than 10 characters; the rest is left out.");
         Data = Blank(Data); Rom = Blank(Rom); Save = Blank(Save); SaveSeed = Blank(SaveSeed);
         if (Data is not null && Rom is not null) { log("jus.json: both data and rom are set; using data."); Rom = null; }
     }
@@ -83,5 +89,6 @@ internal sealed class HostConfig
         Scale = cli.Scale ?? Scale,
         Fullscreen = cli.Fullscreen ?? Fullscreen,
         WifiServer = cli.WifiServer ?? WifiServer,
+        PlayerName = cli.PlayerName ?? PlayerName,
     };
 }

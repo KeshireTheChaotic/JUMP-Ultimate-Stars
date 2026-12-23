@@ -32,10 +32,18 @@ namespace Jus.Game.Scenes.Ov01;
 /// index into 0x021D0218 (s32), +0xD point count, points from +0x10 (s16 x, s16 y). Bounds (FUN_021C4D40): x max =
 /// −(+4 − 0x80), y max = −(+6 − 0x60), x min = −(+8 − 0x80), y min = −(+0xA − 0x60), each as s16.</item>
 /// </list>
-/// Not translated: the moving floors (BattleMapObj::BattleMapMoveFloorCreate(0, .mob +0, stage, node +4) builds battle
-/// objects through FUN_02083624 / BattleMapMoveFloorInit with no map work; their placement and whether they move here
-/// are not read), the BG layer animations (BattleMapBG_Create's SetAnime part: palette, scroll and priority animations),
-/// the small-map variant (+0xA9 bit 2: smallmap_obj.aar, FUN_021C47EC…, not reached from scene 17). BG0's priority is
+/// <list type="bullet">
+/// <item>Moving floors: BattleMapMoveFloorCreate(0, .mob +0, stage, node +4) on the object manager StageView_Create makes
+/// (+0x90, Battle_ObjManCreate 0x02083204: update lists, move manager), so they run as in a battle
+/// (<see cref="BattleMapMoveFloors"/>, <see cref="BattleMapFloorSprites"/>; gimmick setting 0x020AFEBC), with no map: no
+/// floor records are written and nothing ever stands on them.</item>
+/// <item>Small map (+0xA9 bit 2): one node per floor under node +0x68 with a looping "Position" code motion ('LI') through
+/// the home and every path point at half size, whatever the floor's mode; frames per leg (int)(256·distance / speed),
+/// waits as given; its left end, middle (scaled to the width) and right end are 0x820005–0x820007 (DrawPrio 0x83, behind
+/// the start markers at 0x82).</item>
+/// </list>
+/// Not translated: the BG layer animations (BattleMapBG_Create's SetAnime part: palette, scroll and priority animations),
+/// which run in the preview too. The small map is not reached from scene 17. BG0's priority is
 /// not set on this path; the widgets are drawn over the stage layers (priorities 2/3 in every stage).
 /// </summary>
 public sealed class StageViewPreview
@@ -50,8 +58,14 @@ public sealed class StageViewPreview
     private readonly bool _smallMap;
     private readonly TileBackground? _smallBackdrop,_smallTiles;
     private readonly List<(int X,int Y,int Motion)> _smallMarkers=[];
-    private readonly List<(BattleMoveFloorRecord Record,int Middle,int[] Times,(int X,int Y)[] Points,SpriteWidget? Sprite)> _floors=[];
-    private int _floorFrame;
+    private readonly BattleMapMoveFloors? _moveFloors;                                // +0x8C
+    private readonly BattleMapFloorSprites? _floorSprites;
+    private readonly List<Widget> _floorNodes = [];
+    private readonly List<(BattleMoveFloorRecord Record, int Middle, Widget Node, DynamicMotionSet Motion)> _smallFloors = [];
+    /// <summary>The moving floors (normal path) and the small map's floor nodes, for tests.</summary>
+    public BattleMapMoveFloors? MoveFloors => _moveFloors;
+    public BattleMapFloorSprites? FloorSprites => _floorSprites;
+    public IReadOnlyList<Widget> SmallFloors => [.. _smallFloors.Select(f => f.Node)];
     private readonly (DstxBank Bank,AlmtMotionSet Motions) _smallArt;
     public bool SmallMap=>_smallMap;
     public AltmMap? CollisionMap=>_smallTiles?.Map;
@@ -172,34 +186,21 @@ public sealed class StageViewPreview
             }
         }
         }
-        var floorRecords=new BattleMobFile(mob).MoveFloors;
-        var speeds=tables.BattleMoveFloorSpeeds;
-        if(floorRecords.Count>0&&speeds is not null)
+        var mobFile = new BattleMobFile(mob);
+        if (mobFile.MoveFloors.Count > 0)
         {
-            DstxBank? floorBank=null;AlmtMotionSet? floorMotions=null;
-            if(!smallMap)
+            var speeds = tables.BattleMoveFloorSpeeds
+                ?? throw new InvalidDataException("jus/arm9tables.json has no battleMoveFloorSpeeds: re-run `jus extract`");
+            if (smallMap) foreach (var f in mobFile.MoveFloors) AddSmallFloor(f, speeds, mob);
+            else
             {
+                bool gimmicksOn = game.Globals.Battle.Raw[0x2C] != 0;                  // 0x020AFEBC
                 res.Mount($"stage/{name}_floor.aar");
-                floorBank=new DstxBank(res.Read(0x401100,(byte)'@'),t=>res.Read(t,(byte)'B'));
-                floorMotions=new AlmtMotionSet(res.Read(0x401100,(byte)'A'));
-            }
-            foreach(var f in floorRecords)
-            {
-                var points=new List<(int X,int Y)>{(f.HomeX,f.HomeY)};var times=new List<int>{0};
-                foreach(var pt in f.Path)
-                {
-                    var prev=points[^1];int time=pt.Type==1?pt.Value:
-                      (int)(256f*MathF.Sqrt((pt.X-prev.X)*(pt.X-prev.X)+(pt.Y-prev.Y)*(pt.Y-prev.Y))/Math.Max(1,(int)speeds[f.SpeedIndex]));
-                    times.Add(times[^1]+Math.Max(0,time));points.Add(pt.Type==1?prev:(pt.X,pt.Y));
-                }
-                SpriteWidget? sprite=null;
-                if(floorBank is not null&&floorMotions is not null)
-                {
-                    sprite=Objects.Add(new SpriteWidget(floorBank,floorMotions,0x401100+f.Image){DrawPrio=SpriteDrawPrio});
-                    sprite.X=f.HomeX<<12;sprite.Y=f.HomeY<<12;
-                }
-                int middle=Math.Max(0,(BinaryPrimitives.ReadInt16LittleEndian(mob.AsSpan(f.Offset+8))-16)/8);
-                _floors.Add((f,middle,times.ToArray(),points.ToArray(),sprite));
+                _moveFloors = new BattleMapMoveFloors(mobFile, new BattleStageObjects((byte[])bin.Clone(), gimmicksOn), speeds, gimmicksOn);
+                _floorSprites = new BattleMapFloorSprites(res, _moveFloors);
+                for (int i = 0; i < _floorSprites.Actors.Count; i++)
+                    _floorNodes.Add(Node.Add(new CustomWidget((w, s) => DrawFloor(w, s)) { DrawPrio = BattleMapFloorSprites.DrawPrio }));
+                PlaceFloors();
             }
         }
         Items = items;
@@ -321,8 +322,14 @@ public sealed class StageViewPreview
     /// <summary>One frame of the running tasks: 0x021C4E40 (camera) or 0x021C3AA8 (scroll).</summary>
     public void Update(InputState input)
     {
-        _floorFrame++;
-        foreach(var f in _floors)if(f.Sprite is not null){var pos=FloorPosition(f.Times,f.Points);f.Sprite.X=pos.X<<12;f.Sprite.Y=pos.Y<<12;}
+        if (_moveFloors is not null)
+        {
+            _moveFloors.Update();
+            _floorSprites!.Sync();
+            _floorSprites.Step();
+            PlaceFloors();
+        }
+        foreach (var f in _smallFloors) { f.Motion.Apply(f.Node); f.Motion.Step(); }
         if (CameraRunning) CameraStep();
         if (ScrollRunning) Scroll(input);
     }
@@ -400,30 +407,69 @@ public sealed class StageViewPreview
         StartLeg();
     }
 
+    private void DrawFloor(Widget w, IScreen screen)
+    {
+        var a = _floorSprites!.Actors[_floorNodes.IndexOf(w)];
+        var (x, y) = w.WorldPosition;
+        a.X = x >> 12;
+        a.Y = y >> 12;
+        a.Draw(screen);
+    }
+
+    /// <summary>The object position (24.8) on its node (20.12).</summary>
+    private void PlaceFloors()
+    {
+        for (int i = 0; i < _floorNodes.Count; i++)
+            (_floorNodes[i].X, _floorNodes[i].Y) = (_moveFloors!.Floors[i].Move.X << 4, _moveFloors.Floors[i].Move.Y << 4);
+    }
+
+    /// <summary>The small-map path of 0x021C3BA8 for one floor record.</summary>
+    private void AddSmallFloor(BattleMoveFloorRecord f, IReadOnlyList<short> speeds, byte[] mob)
+    {
+        var node = new Widget();
+        var motion = new DynamicMotionSet { Loop = true };                             // FUN_02023940, vfunc 0xAC(1), 'LI'
+        int x = f.HomeX, y = f.HomeY, time = 0;
+        void Key()
+        {
+            node.X = (x >> 1) << 12;
+            node.Y = (y >> 1) << 12;
+            motion.AddPositionKey(node, time);                                         // FUN_02023C60
+        }
+        Key();
+        foreach (var pt in f.Path)
+        {
+            if (pt.Type == 0)
+            {
+                int dx = pt.X - x, dy = pt.Y - y;
+                time += (int)(256.0f * MathF.Sqrt(dx * dx + dy * dy) / speeds[f.SpeedIndex]);
+                (x, y) = (pt.X, pt.Y);
+            }
+            else if (pt.Type == 1) time += pt.Value;
+            Key();
+        }
+        motion.Bind(0);
+        motion.Restart();                                                              // vfunc 0x6C
+        motion.Apply(node);
+        int width = BinaryPrimitives.ReadInt16LittleEndian(mob.AsSpan(f.Offset + 8));
+        _smallFloors.Add((f, (width * 2 - 0x20) / 2 / 8, node, motion));
+    }
+
     /// <summary>The stage layers (BG1–BG3) behind the widgets, back to front, positioned from node +4; the backdrop as
     /// the battle takes it (<see cref="BattleScene"/>: the back layer's palette entry 0).</summary>
-    private (int X,int Y) FloorPosition(int[] times,(int X,int Y)[] points)
-    {
-        if(times.Length<=1||times[^1]<=0)return points[0];
-        int t=_floorFrame%times[^1],i=1;while(i<times.Length-1&&times[i]<=t)i++;
-        int span=Math.Max(1,times[i]-times[i-1]),d=t-times[i-1];
-        return (points[i-1].X+(points[i].X-points[i-1].X)*d/span,points[i-1].Y+(points[i].Y-points[i-1].Y)*d/span);
-    }
     public void DrawLayers(IScreen screen)
     {
         if(_smallMap)
         {
             _smallBackdrop!.ScrollX=-(Node.X>>12);_smallBackdrop.ScrollY=-(Node.Y>>12);
             _smallBackdrop.Draw(screen);_smallTiles!.DrawAt(screen,Node.X>>12,Node.Y>>12);
-            foreach(var m in _smallMarkers)VsSceneArt.Draw(_smallArt,m.Motion,m.X+(Node.X>>12),m.Y+(Node.Y>>12),screen);
-            foreach(var f in _floors)
+            foreach (var (f, middle, node, _) in _smallFloors)
             {
-                var pos=FloorPosition(f.Times,f.Points);
-                int x=((pos.X+f.Record.RecordOffsetX)>>1)+(Node.X>>12),y=((pos.Y+f.Record.RecordOffsetY)>>1)+(Node.Y>>12);
-                VsSceneArt.Draw(_smallArt,0x820005,x,y,screen);
-                for(int j=0;j<f.Middle;j++)VsSceneArt.Draw(_smallArt,0x820006,x+8+8*j,y,screen);
-                VsSceneArt.Draw(_smallArt,0x820007,x+8+8*f.Middle,y,screen);
+                int x = (Node.X + node.X >> 12) + (f.RecordOffsetX >> 1), y = (Node.Y + node.Y >> 12) + (f.RecordOffsetY >> 1);
+                VsSceneArt.Draw(_smallArt, 0x820005, x, y, screen);
+                for (int j = 0; j < middle; j++) VsSceneArt.Draw(_smallArt, 0x820006, x + 8 + 8 * j, y, screen);   // FUN_020236CC: x scale = middle
+                VsSceneArt.Draw(_smallArt, 0x820007, x + 8 + 8 * middle, y, screen);
             }
+            foreach(var m in _smallMarkers)VsSceneArt.Draw(_smallArt,m.Motion,m.X+(Node.X>>12),m.Y+(Node.Y>>12),screen);
             return;
         }
         uint backdrop = _layers.Count > 0 && _layers[0].Bg.Image.Palette.Length > 0 ? _layers[0].Bg.Image.Palette[0] : 0xFF000000;

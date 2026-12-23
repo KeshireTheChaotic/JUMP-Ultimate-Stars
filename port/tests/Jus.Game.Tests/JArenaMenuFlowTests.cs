@@ -70,6 +70,62 @@ public sealed class JArenaMenuFlowTests
         Assert.Equal(2 << 16 | 1 << 8, _game.Globals.Director.ExitCode);
     }
 
+    /// <summary>All J Arena jobs use CommonInfo (0x021BCF1C) with title strip 1; the icon differs per job.</summary>
+    [Theory]
+    [InlineData(0, 0x29)]
+    [InlineData(1, 0x2D)]
+    [InlineData(5, 0x32)]
+    [InlineData(9, 0x36)]
+    [InlineData(0x11, 0x3A)]
+    [InlineData(0x12, 0x3C)]
+    [InlineData(0x13, 0x37)]
+    public void EveryJobShowsItsHelpWindow(int job, int message)
+    {
+        _game.Globals.Save.SetBits(0xD, 0x9DC, 0x9E4);                // the stage every save starts with (FUN_020712C8)
+        var s = new JArenaScene(_game, job);
+        Run(s, _ => 0, limit: 70);
+        var info = Assert.IsType<Scenes.Ov00.CommonInfo>(s.CurrentJob!.GetType()
+            .GetField("_info", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s.CurrentJob));
+        Assert.Equal(message, info.Message);
+        Assert.NotEqual("", info.LineText(0));
+        if (job == 5)                                                 // 0x02151330: the round number in full-width digits
+            Assert.Contains("１", string.Concat(Enumerable.Range(0, 3).Select(info.LineText)));
+        CommuFriendPagesTests.Snapshot(_p, $"arena_{job:X2}");
+        // the note panel (0x021BCF1C: x 0x80000) lies under the whole text line: its two edges are drawn
+        uint left = _p.TopScreen.Pixels[150 * IScreen.Width + 2], right = _p.TopScreen.Pixels[150 * IScreen.Width + 253];
+        Assert.Equal(left, right);
+    }
+
+    /// <summary>0x02151330..0x02151434.</summary>
+    [Theory]
+    [InlineData(1, "１")]
+    [InlineData(9, "９")]
+    [InlineData(10, "１０")]
+    [InlineData(20, "２０")]
+    public void TheRoundNumberIsWrittenInFullWidthDigits(int round, string expected)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        Assert.Equal(expected, System.Text.Encoding.GetEncoding(932).GetString(JArenaRankBeforeJob.RoundText(round)));
+    }
+
+    [Theory]
+    [InlineData(false, 4)]                                            // table 0x0215D498, entry 3
+    [InlineData(true, 0x30)]                                          // FUN_021502D8
+    public void TheFourthTournamentExplainsWhetherItIsOpen(bool open, int message)
+    {
+        if (open) _game.Globals.Save.Image.Data[SaveImage.ProgressFlagsOffset] |= 0x40;
+        var s = new JArenaScene(_game, 1);
+        s.Update();
+        var m = Assert.IsType<JArenaRankMenuJob>(s.CurrentJob);
+        Run(s, _ => 0, until: () => m.InputEnabled);
+        Run(s, n => n % 6 == 1 ? PadButtons.Down : 0, limit: 200, until: () => m.Cursor == 3);
+        Assert.Equal(message, m.Message);
+        Run(s, _ => 0, limit: 10);
+        CommuFriendPagesTests.Snapshot(_p, open ? "arena_fourth_open" : "arena_fourth_locked");
+        Run(s, n => n == 1 ? PadButtons.Down : 0, limit: 4);
+        Assert.Equal(0x31, m.Message);
+    }
+
     [Fact]
     public void VsAiResetsTheBattleSetup()
     {
@@ -133,5 +189,70 @@ public sealed class JArenaMenuFlowTests
         Assert.Equal(2, cursors[15]);
         Assert.Equal(2, cursors[17]);
         Assert.Equal(3, cursors[18]);
+    }
+
+    /// <summary>One stylus tap (down for a frame, then up for a frame).</summary>
+    private void Tap(JArenaScene s, int x, int y)
+    {
+        _p.Input = InputState.Next(InputState.Next(default, 0, false, 0, 0), 0, true, x, y);
+        s.Update();
+        _p.Input = InputState.Next(_p.Input, 0, false, 0, 0);
+        s.Update();
+    }
+
+    /// <summary>FUN_021B6FE4: an item takes the focus with the first tap (box 0x0215DB50) and is pressed by the second; the
+    /// back button (0x0215DB58) is pressed at once.</summary>
+    [Fact]
+    public void TheTopMenuTakesTheStylus()
+    {
+        var s = new JArenaScene(_game, 0);
+        s.Update();
+        var m = Menu(s);
+        Run(s, _ => 0, until: () => m.InputEnabled);
+        var (x, y) = m.ItemPosition(2);
+        Tap(s, x + 0x40, y);                                          // the right edge is outside
+        Assert.Equal(0, m.Cursor);
+        Tap(s, x + 0x3F, y + 0xE);
+        Assert.Equal(2, m.Cursor);
+        Assert.True(m.InputEnabled);
+        Tap(s, x - 0x40, y - 0xE);
+        Assert.Contains((0x78, 0), _p.SoundLog.Effects);
+        Assert.True(Run(s, _ => 0, limit: 200) > 0);
+
+        s = new JArenaScene(_game, 0);
+        s.Update();
+        var back = Menu(s);
+        Run(s, _ => 0, until: () => back.InputEnabled);
+        Tap(s, 0xD0, 0xB0);
+        Assert.Contains((0x78, 1), _p.SoundLog.Effects);
+        Assert.True(Run(s, _ => 0, limit: 200) > 0);
+    }
+
+    /// <summary>Boxes 0x0215DCD8 / 0x0215DCE0 (rank menu) and 0x0215E738 (the choice after a match).</summary>
+    [Fact]
+    public void TheOtherMenusTakeTheStylusToo()
+    {
+        _game.Globals.Save.SetBits(0xD, 0x9DC, 0x9E4);
+        var s = new JArenaScene(_game, 1);
+        s.Update();
+        var rank = Assert.IsType<JArenaRankMenuJob>(s.CurrentJob);
+        Run(s, _ => 0, until: () => rank.InputEnabled);
+        Tap(s, 184, 42 + 27 * 2);
+        Assert.Equal(2, rank.Cursor);
+        Tap(s, 0xFF, 0xBF);
+        Assert.Contains((0x78, 1), _p.SoundLog.Effects);
+        Assert.True(Run(s, _ => 0, until: () => s.CurrentJob is JArenaTopMenu) > 0);
+
+        s = new JArenaScene(_game, 0x12);
+        s.Update();
+        var choice = Assert.IsType<JArenaAfterSelectJob>(s.CurrentJob);
+        Run(s, _ => 0, until: () => choice.InputEnabled);
+        int first = choice.Cursor, other = first == 0 ? 1 : 0;
+        Tap(s, 168, 76 + 32 * other);
+        Assert.Equal(other, choice.Cursor);
+        _p.SoundLog.Effects.Clear();
+        Tap(s, 168, 76 + 32 * other);
+        Assert.Contains((0x78, 0), _p.SoundLog.Effects);
+        Assert.False(choice.InputEnabled);
     }
 }

@@ -51,6 +51,7 @@ public sealed partial class JQuizScene : ICommWindow, IDisposable
         page.Update();
         if (!page.Finished) return;
         if (page is JQuizRulesPage rules) _round = rules.Round;
+        if (page is JQuizTopPage { Next: 2 } top) TakeItem(top.Focus);
         _game.Platform.Sound.ReleaseSceneSoundData();                                 // FUN_0214FB48
         Dispatch(_mode == 1 && _game.Comm.Wrappers.HasError ? 0 : page.Next);
     }
@@ -67,7 +68,7 @@ public sealed partial class JQuizScene : ICommWindow, IDisposable
         BitConverter.TryWriteBytes(battle.AsSpan(4), _players);
         BitConverter.TryWriteBytes(battle.AsSpan(8), _local);
         _roundLength = JQuizRulesPage.RoundLength;
-        _page = new JQuizRulesPage(_game, _tables, _players, () => JQuizRandom.ShuffleCore(_rng, _data, _game.Globals.Save.Image.Data, _roundLength));
+        _page = new JQuizRulesPage(_game, _tables, _players, Shuffle);
     }
 
     /// <summary>0x02153188.</summary>
@@ -136,7 +137,6 @@ public sealed partial class JQuizScene : ICommWindow, IDisposable
             BitConverter.TryWriteBytes(stage.AsSpan(0x16 + 2 * p), (ushort)battle.ScoreOf(p));
             stage[0x0A + p] = (byte)Enumerable.Range(0, _players).Count(q => battle.ScoreOf(q) > battle.ScoreOf(p));
         }
-        TotalTime = battle.TotalTime;
         Close(8);
     }
 

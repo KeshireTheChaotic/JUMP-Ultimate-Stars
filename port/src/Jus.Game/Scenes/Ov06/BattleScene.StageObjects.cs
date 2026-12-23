@@ -1,3 +1,4 @@
+using Jus.Game.Engine;
 using Jus.Game.Assets;
 
 namespace Jus.Game.Scenes.Ov06;
@@ -11,6 +12,10 @@ namespace Jus.Game.Scenes.Ov06;
 public sealed partial class BattleScene
 {
     private BattleMapFloorCollision? _floorCol;
+    private BattleMapFloorSprites? _floorSprites;
+    private readonly List<Widget> _floorOrder = [];
+    /// <summary>The moving floors' sprites, null without moving floors.</summary>
+    public BattleMapFloorSprites? FloorSprites => _floorSprites;
     private readonly Dictionary<int, AlmtMotionSet?> _floorMotions = [];
     private int[] _reactionScale = [];                                              // 0x0209FB64 (FUN_0207E664)
 
@@ -40,6 +45,15 @@ public sealed partial class BattleScene
         {
             stage.MoveFloorAt = floors.OnFloor;                                     // map +0x30 → FUN_02085D00
             try { res.Mount($"stage/{StageName}_floor.aar"); } catch (FileNotFoundException) { }   // BattleMapMoveFloorCreate
+            try
+            {
+                _floorSprites = new BattleMapFloorSprites(res, floors);
+                foreach (var _ in floors.Floors) _floorOrder.Add(new Widget { DrawPrio = BattleMapFloorSprites.DrawPrio });
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or KeyNotFoundException)
+            {
+                game.Platform.Log($"Battle: floor sprites not made ({e.Message})");
+            }
             _floorCol = new BattleMapFloorCollision(floors, _colMan, new BattleColWorks(tables, null), FloorMotions) { Pool = _jointPool };
         }
         AlmtMotionSet? FloorMotions(int id)

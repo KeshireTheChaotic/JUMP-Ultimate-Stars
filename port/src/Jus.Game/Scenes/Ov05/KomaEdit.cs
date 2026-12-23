@@ -37,10 +37,11 @@ namespace Jus.Game.Scenes.Ov05;
 /// set by FUN_020718B0 (0x020B02AC = 1, FUN_02073114(0xA90 + (chr &gt;&gt; 5)·0xC, 0xC)) and shown after 0x18 + 1
 /// frames (FUN_0215C0D0) until OK; bits already set are skipped.</item>
 /// </list>
-/// Not translated (presentation only): the screen effects FUN_02073F24(0x11 / 0x12, …), FUN_02073778 and the window
-/// FUN_0215ED18 / FUN_0215EE88 / FUN_0215EE44 (+0x4B8); the confirm group's tile blink FUN_0215C9A0 (FUN_0215CA90);
-/// the palette animations' colours (+0x180, +0x1FC/+0x200); the skin's 4-frame IPMV tween is a linear step here.
-/// The owner callbacks' screen effects are their owners'.
+/// Screen effects: FUN_02073F24(0x12 / 0x11, 0, 8) darkens the background BG3 (deckmake/edit_bg) to half and back while komas
+/// are dimmed, FUN_02073778 ends it (<see cref="JusGame.Fade2"/>, stepped by the tasks FUN_021592D4, FUN_0215C0D0 and
+/// FUN_0215C20C). The deck display and the grid group are children of the background (FUN_021500CC to +0x44), so they
+/// slide in and out with it; the window +0x4B8 (FUN_0215ED18 / FUN_0215EE88) shows the backgrounds only between its y and
+/// y + 192, which hides the map's wrapped part. The frame before the window is on (FUN_02159188) is drawn the same way.
 /// </summary>
 public sealed class KomaEdit
 {
@@ -119,6 +120,7 @@ public sealed class KomaEdit
     private int _partnerSlot, _partnerDelay;                                  // +0x4D2, +0x4D3
     private DeckNode? _partnerNode;                                           // +0x28
     private DeckNode? _noticeBattle;
+    private Widget? _deckObjNode;
     private int _bgY = -192, _wordsX, _wordsY;                                // +0x44 y, +0x48 position
     private bool _wordsVisible, _noticeTexts, _confirmText;
     private TextCanvas[] _lines = [];
@@ -189,6 +191,12 @@ public sealed class KomaEdit
         _editWords = VsSceneArt.Background(_res, "deckmake/edit_words");
         _editArt = VsSceneArt.Bank(_res, 0x820000);
         _stockArt = VsSceneArt.Bank(_res, 0x810000);
+        // CommonPaletteAnime: +0x180 on the direction sprites' palette, running (FUN_0215B740); +0x1FC / +0x200 on the
+        // words' palette (FUN_0215C464), paused (FUN_0215C484)
+        _dirPulse = new(_editArt.Bank.Texture, 0x61, 1, 3) { P16 = 0x7FFF, P18 = 0x14, Dir19 = 1 };
+        for (int i = 0; i < 2; i++)
+            _answerGlow[i] = new(_editWords.Image, 0x213 + 2 * i, 2, 5) { P16 = 0x870, P18 = 0x8DF, P1A = 0x1E, Flags1C = 3, Dir1B = 1 };
+        _stockPalette = _stockArt.Bank.Texture.Palette555.AsSpan(0, 16).ToArray();   // +0x114 (FUN_0215D100)
         _groups = [_tools, _grid, _seal, _dir, _partner, _confirm];
 
         // side tools (records 0x0216FE58), id | 0x10000000, +0xB1
@@ -588,7 +596,7 @@ public sealed class KomaEdit
     }
 
     /// <summary>FUN_021592D4: the per-frame palette effect (+0x4B4).</summary>
-    private void Idle() => DimStep();
+    private void Idle() { DimStep(); _game.Fade2.Step(); }
 
     /// <summary>FUN_021592F0: −48 px a frame; below −192 → −192, closed.</summary>
     private void CloseSlide()
@@ -693,14 +701,19 @@ public sealed class KomaEdit
         if (flags) ReserveFlags(on);
     }
 
-    /// <summary>FUN_0215AEBC(work, on): flag 8 on the reserve widgets (FUN_02159810) and their first sprite's palette
-    /// at 50 % (presentation, not drawn here).</summary>
+    /// <summary>FUN_0215AEBC(work, on): flag 8 on the reserve widgets (FUN_02159810) and colours 1–15 of their sprites'
+    /// palette at 50 %, or as saved.</summary>
     private void ReserveFlags(bool on)
     {
         foreach (var r in _reserve) r.Disabled = on;
-        _reserveDim = on;
+        var texture = _stockArt.Bank.Texture;
+        for (int i = 1; i < 16; i++)
+        {
+            int c = _stockPalette[i];
+            texture.Palette555[i] = (ushort)(on ? (c & 31) / 2 | (c >> 5 & 31) / 2 << 5 | (c >> 10 & 31) / 2 << 10 : c);
+        }
+        texture.Refresh();
     }
-    private bool _reserveDim;
 
     // ------------------------------------------------------------------ cells
 
@@ -1242,6 +1255,7 @@ public sealed class KomaEdit
         }
         _entry = null;
         RestorePalettes();
+        _game.Fade2.Reset();                                                   // FUN_02073778
         Notice(false);                                                         // FUN_0215BD18(work, 1)
         _tools.Locked = false; _grid.Locked = false;
         if (_pendingHelp is null)
@@ -1259,7 +1273,6 @@ public sealed class KomaEdit
     /// <summary>FUN_0215BFC4.</summary>
     private void PartnerSlots()
     {
-        DimStep();
         var e = _entry!;
         for (int i = 0; i < 3; i++)
         {
@@ -1318,6 +1331,7 @@ public sealed class KomaEdit
             _task = PartnerOkWait;
         }
         DimStep();
+        _game.Fade2.Step();
     }
 
     /// <summary>FUN_0215C20C.</summary>
@@ -1329,6 +1343,7 @@ public sealed class KomaEdit
             _task = PartnerSlots;
         }
         DimStep();
+        _game.Fade2.Step();
     }
 
     /// <summary>FUN_0215BD18(work, hide).</summary>
@@ -1410,9 +1425,30 @@ public sealed class KomaEdit
         _confirmTask = () =>                                                   // FUN_0215C9F4
         {
             _wordsX -= 32;
-            if (_wordsX < 0) { _wordsX = 0; _confirmTask = () => { UnlockAll(); _confirmTask = null; }; }
+            if (_wordsX < 0) { _wordsX = 0; _confirmTask = () => { UnlockAll(); _confirmTask = BlinkWords; }; }   // FUN_0215CA70
         };
     }
+
+    /// <summary>FUN_0215CA90: 5 × 2 tiles of the words map, the two sets of DAT_0216D66C in turn, 32 frames each.</summary>
+    private void BlinkWords()
+    {
+        int tile = _tbl[(_blink++ >> 5 & 1) * 4];                              // +0x4E5, u8
+        var map = _editWords.Map;
+        for (int i = 0; i < 5; i++)
+            for (int y = 0; y < 2; y++) map.Entries[(0x2E + y) * map.Width + 0x15 + i] = (ushort)(2 << 12 | tile + 0x20 * y + i);
+    }
+    private byte _blink;
+
+    /// <summary>FUN_0215C4A8: the palette pulse on answer <paramref name="on"/>, the other one black.</summary>
+    private void AnswerGlow(int on)
+    {
+        _answerOn = on;
+        for (int i = 0; i < 2; i++) if (i != on) _answerGlow[i].Fill(0);       // FUN_0206AF68(anim, 0, 0)
+    }
+    private readonly PaletteAnimation[] _answerGlow = new PaletteAnimation[2];
+    private readonly PaletteAnimation _dirPulse;
+    private readonly ushort[] _stockPalette;
+    private int _answerOn = -1;
 
     /// <summary>FUN_0215C794(work, show, kind): the words BG at (256, DAT_0216D674[kind].y) and the text at
     /// (24, DAT_0216D676[kind]); the deck's seal icons hidden.</summary>
@@ -1443,6 +1479,7 @@ public sealed class KomaEdit
         FocusGroup(_confirm);
         _confirm.Locked = false; _confirm.Visible = true; _confirm.X = 0;
         SetFocus(_confirmW[1]);
+        AnswerGlow(1);
         if (_confirmKind == 1)
         {
             for (int i = 0; i < 2; i++) { _confirmW[i].Locked = false; _confirmW[i].X = S16(0x0216FD24u + (uint)i * 0x24); }
@@ -1468,7 +1505,7 @@ public sealed class KomaEdit
     /// <summary>FUN_0215C528 (event 1: the palette pulse on the button (FUN_0215C4A8), SE 0x78/3 when unlocked).</summary>
     private void ConfirmEvent(W w, int ev)
     {
-        if (ev == 1) { if (!Locked(w)) Sound(3); return; }
+        if (ev == 1) { AnswerGlow(w.Id); if (!Locked(w)) Sound(3); return; }
         if (ev != 4) return;
         _answer = w.Id == 0;
         ForceEnd(w);
@@ -1499,7 +1536,7 @@ public sealed class KomaEdit
             {
                 _wordsX = -256;
                 ConfirmWords(false);
-                _confirmTask = () => { UnlockAll(); _confirmTask = null; };   // FUN_0215CCA8
+                _confirmTask = () => { AnswerGlow(-1); UnlockAll(); _confirmTask = null; };   // FUN_0215CCA8
             }
         };
     }
@@ -1513,7 +1550,7 @@ public sealed class KomaEdit
     /// palettes stay (FUN_0215CE14)) / FUN_0215CD30 (true: 4, then FUN_0215CDCC one step up a frame; at 8 the saved
     /// palettes come back, FUN_0215CEEC). FUN_0215CF68 keeps a koma lit when mode bit 0 is set and it is a battle koma
     /// (+0x40 == 0), when bit 1 is set and it is not a help koma, or else when it is one of the two records; the others'
-    /// colours 1–15 become c·level / 8. The screen effects FUN_02073F24(0x12 / 0x11, …) are not translated.</summary>
+    /// colours 1–15 become c·level / 8. <paramref name="effect"/>: FUN_02073F24(0x12 / 0x11, 0, 8), the background.</summary>
     private void SetDim(object? a, object? b, int mode, bool fadeOut, bool effect)
     {
         _dim = (a, b, mode);
@@ -1521,6 +1558,7 @@ public sealed class KomaEdit
         _dimDown = !fadeOut;
         _dimHold = false;
         _dimLevel = fadeOut ? 4 : 8;
+        if (effect) _game.Fade2.Start(fadeOut ? 0x11 : 0x12, 0, 8);
     }
 
     private void DimStep()
@@ -1583,17 +1621,22 @@ public sealed class KomaEdit
         if (_skinT < 4)
         {
             _skinT++;
-            _skinX = _skinFromX + (_skinTargetX - _skinFromX) * _skinT / 4;
-            _skinY = _skinFromY + (_skinTargetY - _skinFromY) * _skinT / 4;
+            _skinX = _skinFromX + ((_skinTargetX - _skinFromX) * _skinT >> 2);   // LI on 20.12, whole pixels by >> 12
+            _skinY = _skinFromY + ((_skinTargetY - _skinFromY) * _skinT >> 2);
         }
         if (_selectVisible) _selectSprite.Update();
+        _dirPulse.Update();
+        if (_answerOn >= 0) _answerGlow[_answerOn].Update();
     }
 
     // ------------------------------------------------------------------ drawing
 
     public void Draw(IScreen screen)
     {
+        screen.Clear(0xFF000000);
         _editBg.DrawAt(screen, 0, _bgY);
+        if ((_game.Fade2.Sub.Mask & 8) != 0) LayerFade.Shade(screen, _game.Fade2.Sub.Value);
+        _grid.Y = _bgY;
         if (_rebuild)
         {
             var battleDeck = new BattleDeck(_deck);
@@ -1602,7 +1645,7 @@ public sealed class KomaEdit
             _deckObjs = new Stage();
             var objs = new ComicDeckDispObjs(_game.Platform.Assets, _deckObjs, _deck, battleDeck, _abilities,
                 _game.Tables!.ReadRange(0x02092E34, 8), _game.Tables.ReadRange(0x02092E3C, 8), 0x60);
-            objs.Node.SetPixelPosition(0, 0);
+            _deckObjNode = objs.Node;
             _rebuild = false;
         }
         if (_display is { } display)
@@ -1619,9 +1662,14 @@ public sealed class KomaEdit
                 }
                 tex.Refresh();
             }
-            display.Draw(screen);
+            display.Draw(screen, _bgY);
         }
-        if (!_objsHidden) { _deckObjs?.Update(); _deckObjs?.Draw(screen); }
+        if (!_objsHidden)
+        {
+            _deckObjs?.Update();
+            _deckObjNode?.SetPixelPosition(0, _bgY);
+            _deckObjs?.Draw(screen);
+        }
         DrawHeld(screen);
         for (int i = 0; i < 6; i++)
             if (_stockSprites[i] is { } s) { var (x, y) = Abs(_reserve[i + 1]); s.X = x; s.Y = y; s.Draw(screen); }
@@ -1641,8 +1689,8 @@ public sealed class KomaEdit
         if (_dir.Visible)
             for (int i = 0; i < 4; i++)
                 if (_dirEnabled[i]) { var (x, y) = Abs(_dirW[i]); _dirSprites[i].X = x; _dirSprites[i].Y = y; _dirSprites[i].Draw(screen); }
-        if (_skinOn is not null && Leaf is { } sl && Skinned(sl.G)) { _skin.X = _skinX - 4; _skin.Y = _skinY; _skin.Draw(screen); }
-        if (_heldStockVisible) { _heldStock.X = _skinX; _heldStock.Y = _skinY; _heldStock.Draw(screen); }
+        if (_skinOn is not null && Leaf is { } sl && Skinned(sl.G)) { _skin.X = _skinX - 4; _skin.Y = _skinY + (sl.G == _grid ? _bgY : 0); _skin.Draw(screen); }
+        if (_heldStockVisible) { _heldStock.X = _skinX; _heldStock.Y = _skinY + _bgY; _heldStock.Draw(screen); }
         if (_sealCursorVisible) { _sealCursor.X = _skinX - 4; _sealCursor.Y = _skinY - 4; _sealCursor.Draw(screen); }
         if (_flashVisible) _flash.Draw(screen);
         if (_wordsVisible)
@@ -1668,7 +1716,7 @@ public sealed class KomaEdit
         }
         var shape = _shapes.For(k).Cells;
         int block = 0;
-        int ox = _skinX + _grabX * 48 - 27, oy = _skinY + _grabY * 48 - 27;
+        int ox = _skinX + _grabX * 48 - 27, oy = _skinY + _grabY * 48 - 27 + _bgY;
         for (int i = 0; i < 20 && block < _previewBank!.Blocks.Count; i++)
         {
             if (shape[i] == 0) continue;

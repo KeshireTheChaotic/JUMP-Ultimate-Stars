@@ -164,8 +164,8 @@ public sealed class BattleMapMoveFloors
     /// (FUN_020862E8), set by FUN_020802D0 when a character lands on it (<see cref="BattleMapFloorCollision"/>
     /// installs this); the default is false.</summary>
     public Func<BattleMoveFloor, bool> TopContact { get; set; } = _ => false;
-    /// <summary>The floor sprite's motion has ended (mode 1 tests the motion's vfunc 0x68). Not translated
-    /// here (the floor sprites are not played yet); the default is false.</summary>
+    /// <summary>The floor sprite's motion has ended (mode 1 tests the motion's vfunc 0x68); set by
+    /// <see cref="BattleMapFloorSprites"/>, false without sprites.</summary>
     public Func<BattleMoveFloor, bool> MotionEnded { get; set; } = _ => false;
 
     /// <param name="speeds">The move-floor speed table (arm9 0x02092EA8, s16; a JUS table export).</param>

@@ -102,6 +102,9 @@ public interface IPlatform
     TimeSpan Clock => TimeSpan.FromMilliseconds(Environment.TickCount64);
     /// <summary>The console's clock (RTC, FUN_02056048).</summary>
     DateTime Now => DateTime.Now;
+    /// <summary>The owner's name in the console's settings (FUN_0205542C reads it from 0x027FFC86, 10 characters). Null = not
+    /// set: the name in the save stays (<see cref="Scenes.NewGame.SetOwnerName"/>).</summary>
+    string? OwnerName => null;
     void Log(string message);
 }
 

@@ -200,7 +200,10 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
     }
 
     /// <summary>The panel layer (bottom BG0): colour 0 is transparent, so the caller clears to the backdrop first.</summary>
-    public void Draw(IScreen screen)
+    public void Draw(IScreen screen) => Draw(screen, 0);
+
+    /// <summary><see cref="Draw(IScreen)"/> with the layer's node (+0xC8, FUN_02079034) at y.</summary>
+    public void Draw(IScreen screen, int y)
     {
         if (!Visible) return;
         foreach (var a in _arts)
@@ -210,11 +213,11 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
             for (int i = 0; i < n; i++) _scratch[i] = DsigImage.Bgr555(pal[i]);
             for (int p = 0; p < 20; p++)
                 if (_cells[p] is { } c && c.Koma == a)
-                    DstxBgBlock.Draw(screen, a.Bank, c.BoundsIndex, DstxBgBlock.ReadEntry(a.Raw, c.BoundsIndex), c.X, c.Y, _scratch.AsSpan(0, n));
+                    DstxBgBlock.Draw(screen, a.Bank, c.BoundsIndex, DstxBgBlock.ReadEntry(a.Raw, c.BoundsIndex), c.X, c.Y + y, _scratch.AsSpan(0, n));
         }
         if (_empty is null || _emptyRaw is null) return;
         for (int p = 0; p < 20; p++)
             if (_cells[p] is { Koma: null } c)
-                DstxBgBlock.Draw(screen, _empty, 0, DstxBgBlock.ReadEntry(_emptyRaw, 0), c.X, c.Y, _empty.Texture.Palette);
+                DstxBgBlock.Draw(screen, _empty, 0, DstxBgBlock.ReadEntry(_emptyRaw, 0), c.X, c.Y + y, _empty.Texture.Palette);
     }
 }

@@ -17,7 +17,7 @@ namespace Jus.Game.Scenes.Ov00;
 ///   BG1 info/win (starts at y −120), BG3 the character portrait info/chr/&lt;code&gt;.dig/.atm (FUN_021BDBD8,
 ///   a child of the window), BG0 three text lines (ALTextDS 0xE0×0x10 at (0x10, 0x80 + 16·i), palette 0).
 /// - Sprites: info/icon.aar 0x700000 + icon at (−128, 24) sliding right 21 px per frame to x = 10
-///   (0x021BDA2C); info/mess.aar 0x701000 at (8, 12).
+///   (0x021BDA2C); info/mess.aar 0x701000 at (128, 192), 0x021BCF1C (its cell is 256x96 around x).
 /// - Slide-in task 0x021BD800: window y += 15, mess y −= 12 per frame until the window is below 0, then
 ///   window y = 0, mess y = 96 and the message task 0x021BD8B8 starts.
 /// - Message task 0x021BD8B8: a new icon is placed and slid in; a new message (FUN_021BD730) first clears
@@ -314,7 +314,7 @@ public sealed class CommonInfo
         int wy = _winY >> 12;
         _win.DrawAt(screen, 0, wy);
         _portrait?.DrawAt(screen, 0, wy);
-        _mess.X = 8;
+        _mess.X = 0x80000 >> 12;
         _mess.Y = _messY >> 12;
         _mess.Draw(screen);
         for (int i = 0; i < 3; i++)

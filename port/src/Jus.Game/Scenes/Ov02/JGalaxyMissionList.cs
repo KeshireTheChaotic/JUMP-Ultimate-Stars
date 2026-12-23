@@ -99,7 +99,8 @@ namespace Jus.Game.Scenes.Ov02;
 ///   the list; FUN_021507B0 puts the node at (0x74, −0x14), DrawPrio 0xC8, sprites 0x1200E at y 8 and 0x12010 at y
 ///   0x77 (priority 0x61). The same update's FUN_021B619C runs vfunc 0x178 = 0x021AD944, which (list +0x143 = 1 from
 ///   vfunc 0x1A8(1) = 0x021ADE70) shows them only when the item count is above the visible rows (FUN_021AD38C =
-///   height / row height); arrows +0xB0 is 0 (ctor 0x021B8DF4), so nothing else changes them.
+///   height / row height). The bar has no thumb (+0xB0 = 0, ctor 0x021B8DF4), so only its arrows take taps: margin 0x10,
+///   box (−0x14, 0)–(0x14, 0x7F) (<see cref="ScrollBar"/>); it lies in front of the rows.
 /// - Names (the second ALControllerImp::Create, FUN_0214FD34, main display = top): two texts (font 0, vfunc 0xA4(1))
 ///   in the text layer +0x68 (FUN_0203687C(0x20, 0x20) on main BG1, under the root): the stage name (stage record +0)
 ///   with palette 2 at 0x0215BF0C = (0x18, 0xA), DrawPrio 0x20; the planet name (work +0x34 + stage +0x2C·0x48, the
@@ -109,11 +110,8 @@ namespace Jus.Game.Scenes.Ov02;
 ///   name and the plate each get a "Position" jus_TagIPMV ('LI', from the current position to x + 0x100, 8 frames,
 ///   flags 0xB) behind a jus_TagDLST of 0x78 frames: they slide out to the right after two seconds.
 ///
-/// Not translated (unknown here): the top screen's galaxy background (JGalaxyBack_Create 0x021566E0 under node
-/// +0xC at (−planet x, −planet y): how that node's position reaches the affine BG3 is not traced for this
-/// parent); JGalaxyMenu (FUN_02156280, the Y button); touching the scroll arrows (their ALCollision box (−0x14, 0)–
-/// (0x14, 0x7F), jus_Class_0215bde0, overlaps the list; what the arrow widget does with a touch, vfunc 0x134
-/// 0x021B8ED4, is not traced, so the port gives such touches to the list); whether the touch dispatcher skips a
+/// The top screen's galaxy background is <see cref="JGalaxyBackground"/>, the Y button's menu <see cref="JGalaxyMenu"/>.
+/// Not known: whether the touch dispatcher skips a
 /// disabled widget (FUN_021B6FE4 / FUN_021B6244 do not test flag 8; the dispatcher above them is not found), so the
 /// port does not dispatch touches to the disabled Y button; the 2-frame press lock DAT_021D5160 of a press without
 /// +0xB1 (only the list's A press, after which the scene leaves). The layering of the list text against BG0 and of
@@ -162,15 +160,20 @@ public sealed class JGalaxyMissionList
     private readonly Widget _listNode = new(), _focus = new(), _arrows = new();
     private readonly PaletteAnimation _focusGlow;
     private bool _arrowsCreated;
+    private readonly ScrollBar _bar = new(0x7F, 0x10, 0) { Box = (-0x14, 0, 0x14, 0x7F) };
     // B / Y buttons under node +0x14
     private readonly Widget _buttonGroup = new();
-    private readonly List<(SpriteWidget W, int Key)> _buttons = [];
+    private readonly JGalaxyButtons _buttons;
+    private readonly JGalaxyMenu _menu;
+    private readonly JGalaxyBackground _background;       // top: JGalaxyBack_Create under +0xC
+    private readonly (int X, int Y) _backgroundNode;
     private readonly PadRepeat _pad = new();
     private uint _repeat;
     private bool _repeatSampled;
     private bool _locked = true;                            // container +0x10 +0xA8 (JGalaxyBattle_Create)
     private bool _listFocused;                              // list +0x90 bits 1 and 2
     private bool _back;                                     // FUN_02150910 ran
+    private bool _menuLock;                                 // +0x14 and the list locked while the menu is open
     // top: names, plate and their delayed slides (jus_TagDLST → jus_TagIPMV)
     private readonly List<(int Sleep, Widget Target, Tween Tween)> _sleeping = [];
 
@@ -272,9 +275,15 @@ public sealed class JGalaxyMissionList
         // B / Y buttons: FUN_0214DA4C with the records 0x0215C1D8 under +0x14 (DrawPrio 0x4C, not under the root)
         _bottom.Add(_buttonGroup);
         _buttonGroup.DrawPrio = 0x4C << 12;
-        BuildButtons(res, tables);
+        _buttons = new JGalaxyButtons(game, res, tables, _buttonGroup, 0x4C, OnB, OnY);
+        // FUN_02150AD4: focus +0x10 and the list, unlock +0x14 and the list
+        _menu = new JGalaxyMenu(game, res, waits: true, () => { _menuLock = false; _listFocused = true; });
 
         // ---- top ----
+        // JGalaxyBattle_Create: node +0xC under +8 (0, 0) at minus the planet's map position
+        var home = d.Planets[stage[0x2C]].Raw;
+        _backgroundNode = (-BitConverter.ToInt16(home, 0x2C) << 12, -BitConverter.ToInt16(home, 0x2E) << 12);
+        _background = new JGalaxyBackground(res, tables, rules.Galaxy);
         _top.Add(_topRoot);
         _topRoot.X = 0x100000;
         _top.Add(_bob);                                                               // linked to +8 at (0, 0)
@@ -356,42 +365,6 @@ public sealed class JGalaxyMissionList
     private void Slide(Widget w)
         => _sleeping.Add((0x78, w, Tween.Position(w, w.X + 0x100000, w.Y, 8, 0xB, false)));
 
-    /// <summary>FUN_0214DA4C for the two records 0x0215C1D8 (B, Y).</summary>
-    private void BuildButtons(ResourceManager res, JGalaxyTables tables)
-    {
-        if (tables.MissionButtons.Length < 2)
-            throw new InvalidDataException("jus/arm9tables.json has no J Galaxy mission buttons: re-run `jus extract`");
-        // positions and boxes: the static initializer 0x0215B688; keys: func_0x021B77A8 in 0x0215001C
-        (int X, int Y, int Key, Action Handler)[] layout = [(0x100, 0xC0, 0x20, OnB), (0xCE, 0xC0, 0x80, OnY)];
-        for (int i = 0; i < 2; i++)
-        {
-            var r = tables.MissionButtons[i];
-            int idle = r[0], pressed = r[1], disabled = r[2], bank = r[3];
-            var w = new SpriteWidget(new DstxBank(res.Read(bank, (byte)'@')), new AlmtMotionSet(res.Read(bank, (byte)'A')), idle)
-            {
-                DrawPrio = 0x4C << 12,
-                TouchBox = (-0x30, -0x10, -1, -1),                                   // (−0x30, −0x10)–(0, 0), x1/y1 exclusive
-            };
-            w.SetPixelPosition(layout[i].X, layout[i].Y);
-            w.State.LockAllOnPress = true;                                            // +0xB1 = 1
-            w.State.SetIdleMotion(idle);                                              // FUN_021B3F78
-            w.State.SetPressedMotion(pressed);                                        // FUN_021B3FC4
-            w.State.SetStateMotion(3, idle);                                          // FUN_021B3FB0
-            w.State.SetStateMotion(8, disabled);                                      // FUN_021B400C
-            w.State.SetStateMotion(10, disabled);
-            var handler = layout[i].Handler;
-            w.State.OnEnd(4, handler);                                                // FUN_021B6760(…, 4, …)
-            _buttonGroup.Add(w);
-            if (i == 0) w.State.SetState(w, 1);                                       // AddChild 0x021B7A58: first child
-            _buttons.Add((w, layout[i].Key));
-        }
-        if ((_game.Globals.Save.ProgressFlags & 0x10) == 0)                           // DAT_020B0B90 & 0x10
-        {
-            var y = _buttons[1].W;
-            y.State.SetState(y, 8);                                                   // vfunc 0x148(8), motion 0x510013
-        }
-    }
-
     /// <summary>FUN_02150910: unlock (FUN_021B65CC), SE 0x78/1, mode 1.</summary>
     private void OnB()
     {
@@ -400,12 +373,12 @@ public sealed class JGalaxyMissionList
         _back = true;
     }
 
-    /// <summary>FUN_0215093C: unlock (FUN_021B65CC), then lock +0x14 and the list and open JGalaxyMenu
-    /// (FUN_02156280) — the menu is not translated, so only the unlock runs.</summary>
+    /// <summary>FUN_0215093C: unlock (FUN_021B65CC), lock +0x14 and the list, open the menu.</summary>
     private void OnY()
     {
         AlWidgetState.InputLockAll = false;
-        _game.Platform.Log("JGalaxyMissionList: Y → JGalaxyMenu (FUN_02156280) is not translated");
+        _menuLock = true;
+        _menu.Open();
     }
 
     /// <summary>0x0215CBA4 as written by FUN_0215B0A0 (see <see cref="JGalaxyCountHeader"/>).</summary>
@@ -478,7 +451,9 @@ public sealed class JGalaxyMissionList
     /// <summary>The scroll arrow node (FUN_021507B0).</summary>
     public Widget Arrows => _arrows;
     /// <summary>The B (0) and Y (1) buttons.</summary>
-    public IReadOnlyList<SpriteWidget> Buttons => [.. _buttons.Select(b => b.W)];
+    public IReadOnlyList<SpriteWidget> Buttons => _buttons.Widgets;
+    public JGalaxyMenu Menu => _menu;
+    public JGalaxyBackground Background => _background;
     /// <summary>The planet name text (FUN_0214FD34) and the plate 0x10002 (FUN_0214F264).</summary>
     public Widget PlanetNameText { get; private set; } = null!;
     public SpriteWidget Plate { get; private set; } = null!;
@@ -501,7 +476,7 @@ public sealed class JGalaxyMissionList
         return b;
     }
 
-    private bool Blocked => _locked || AlWidgetState.InputLockAll;                    // FUN_021B712C
+    private bool Blocked => _locked || _menuLock || AlWidgetState.InputLockAll;                    // FUN_021B712C
 
     /// <summary>The pad repeat bits of this frame (FUN_02028F98, sampled once per frame).</summary>
     private uint Repeat()
@@ -518,26 +493,22 @@ public sealed class JGalaxyMissionList
     {
         var input = _game.Platform.Input;
         uint trg = (uint)input.Trigger, trgOrRepeat = trg | Repeat();
+        var bar = TouchBar(input);
+        if (_menu.Active) { _menu.HandleInput(); return 0; }
         if (Blocked) return 0;
-        // the buttons' shortcut keys (update 0x021B54C4: key trigger, not disabled, +0xA8 clear; +0xAA → vfunc 0x15C)
-        foreach (var (w, key) in _buttons)
+        if (_buttons.Key(trg)) return 0;
+        if (bar.Hit)
         {
-            if (((uint)key & trg) != (uint)key || (w.State.Flags & 8) != 0) continue;
-            PressButton(w);
-            if (Blocked) return 0;
-        }
-        if (input.TouchEdge())
-        {
-            foreach (var (w, _) in _buttons)
+            if (bar.Command == ScrollCommand.Row)                                     // vfunc_31 0x021AC85C
             {
-                if (!w.Contains(input.TouchX, input.TouchY) || (w.State.Flags & 8) != 0) continue;
-                // FUN_021B6FE4 (+0xAC = 1, +0xAA = 1, +0xAB = 1): FUN_021B7714(0x20000) has no sound registered;
-                // the button takes the focus (its container +0x14 too, so the list loses flag 1), then the press
-                w.State.SetState(w, 1);
-                _listFocused = false;
-                PressButton(w);
-                return 0;
+                KeySound();
+                SetScroll(ScrollRow + bar.Value, wrap: true);
             }
+        }
+        else if (input.TouchEdge())
+        {
+            // the button takes the focus (its container +0x14 too, so the list loses flag 1), then the press
+            if (_buttons.Touch(input.TouchX, input.TouchY)) { _listFocused = false; return 0; }
             int r = ListTouch(input.TouchX, input.TouchY);                             // vfunc 0x134 = FUN_021ADD64
             if (r != 0) return r;
         }
@@ -562,11 +533,12 @@ public sealed class JGalaxyMissionList
         return 0;
     }
 
-    /// <summary>vfunc 0x15C = FUN_021B6244 on a button: state 4 (+0xB1 locks all input), the pressed motion.</summary>
-    private static void PressButton(SpriteWidget w)
+    private (bool Hit, ScrollCommand Command, int Value) TouchBar(InputState input)
     {
-        if ((w.State.Flags & 0x24) != 0) return;
-        w.State.SetState(w, 4);
+        var (x, y) = _arrows.WorldPosition;
+        (_bar.X, _bar.Y) = (x >> 12, y >> 12);
+        _bar.Place(ScrollRow, _entries.Count, VisibleRows);
+        return _bar.Touch(input, _menu.Active || Blocked || !_arrows.Visible);
     }
 
     /// <summary>FUN_021ADD64 (+0xA5 = 0: touch-down; +0xAA = 0, +0xAB = 1).</summary>
@@ -619,10 +591,9 @@ public sealed class JGalaxyMissionList
         PlaceFocus();                                                                 // vfunc 0x168
     }
 
-    private void SetScroll(int row)
+    private void SetScroll(int row, bool wrap = false)
     {
-        if (row < 0 || _entries.Count < VisibleRows) row = 0;
-        else if (_entries.Count - VisibleRows < row) row = _entries.Count - VisibleRows;
+        row = ScrollBar.Target(row, _entries.Count, VisibleRows, wrap);
         int scroll = row * RowHeight;
         if (scroll == Scroll) return;
         Scroll = scroll;
@@ -701,8 +672,10 @@ public sealed class JGalaxyMissionList
             target.Attach(tween);
             _sleeping.RemoveAt(i);
         }
+        _menu.Update();                                                               // before the button that opens it
         _bottom.Update();
         _top.Update();
+        _background.Update();
         _starFrame = (_starFrame + 1) % 0x400;
         _markerAnim.Update();
         _focusGlow.Update();
@@ -742,7 +715,7 @@ public sealed class JGalaxyMissionList
         for (int oy = -256; oy <= 256; oy += 256)
             for (int ox = -256; ox <= 256; ox += 256)
                 _stars.DrawAt(screen, ox + (sx & 255), oy + (sy & 255));
-        _sel00.DrawAt(screen, rx, 0x30, 0x30, 0x98);                                  // BG2 inside window 0
+        _sel00.DrawAt(screen, rx, 0x30, 0x30, 0x98);                                  // BG2 inside window 1
         _sel01.DrawAt(screen, rx, 0);                                                 // BG0
         // the list rows' text
         int first = ScrollRow;
@@ -754,12 +727,13 @@ public sealed class JGalaxyMissionList
             _row.DrawClipped(screen, x, y, 0, 0x30, 255, 0x98);
         }
         _bottom.Draw(screen);
+        _menu.Draw(screen);                                                           // BG1 and its darkening
     }
 
     /// <summary>The top screen (main engine).</summary>
     public void DrawTop(IScreen screen)
     {
-        screen.Clear(0xFF000000);
+        _background.Draw(screen, _backgroundNode, (0, 0), _backgroundNode, 0x1000, (0, 0), blend: true);
         _top.Draw(screen);
     }
 }

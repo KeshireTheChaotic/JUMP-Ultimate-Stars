@@ -77,6 +77,7 @@ public sealed class ArenaTournamentResultTests
         var job=Assert.IsType<JArenaRankResultsJob>(host.CurrentJob);
         Assert.Equal(1,g.Globals.ArenaTournamentStatus[1]);Assert.Equal(1,job.Group);
         for(int i=0;i<100;i++)host.Update();
+        CommuFriendPagesTests.Snapshot(p,"rankall");
         Assert.True(job.Ready);Assert.True(job.Scroll>0);
         Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>16);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count()>16);
@@ -89,6 +90,10 @@ public sealed class ArenaTournamentResultTests
         int initial=personal.Row;
         p.Input=InputState.Next(default,initial==19?PadButtons.Up:PadButtons.Down,false,0,0);host.Update();p.Input=default;
         Assert.NotEqual(initial,personal.Row);
+        CommuFriendPagesTests.Snapshot(p,"personal");
+        int top=personal.ScrollRow,to=top==0?15:top-1;             // the upper arrow, which goes round
+        p.Input=InputState.Next(default,0,true,personal.ListBar.X+8,personal.ListBar.Y+4);host.Update();p.Input=default;host.Update();
+        Assert.Equal(to,personal.ScrollRow);
         p.Input=InputState.Next(default,PadButtons.A,false,0,0);host.Update();p.Input=default;
         for(int i=0;i<60&&!host.Finished;i++)host.Update();
         Assert.True(host.Finished);Assert.Equal(0x10000E,g.Globals.Director.ExitCode);

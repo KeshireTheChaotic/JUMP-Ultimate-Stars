@@ -1,4 +1,5 @@
 ﻿using System.Buffers.Binary;
+using System.Text;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov05;
@@ -88,9 +89,19 @@ public sealed class JArenaRankingListScene : ISceneTask
     private readonly JusTables _tables;
     private readonly SpriteActor _focus;
     private readonly PaletteAnimation _pulse;
-    private int _phase,_frame,_scroll;
+    private int _phase,_frame;
+    /// <summary>The list 0x02154D50 at (4, 0x2C): rows of 0xE8 x 0x20, wraps, pages overlap by one row.</summary>
+    private const int ListX=4,ListY=0x2C,RowHeight=0x20,VisibleRows=4;
+    private readonly ListCursor _list=new(VisibleRows){Overlap=1,Count=20};
+    /// <summary>0x02156364; always there.</summary>
+    private readonly ScrollBar _bar=new(VisibleRows*RowHeight-1,10,0x20)
+        {X=ListX+0xE8+1,Y=ListY-3,AutoHide=false,Box=(0,0,0x10,VisibleRows*RowHeight-1),ThumbBox=(0,0,0x10,0x20)};
+    /// <summary>The widths of the tabs' touch boxes 0x0216C1F0 (0x0216A3B8); the tabs stand one pixel apart from x = 0x14.</summary>
+    private static readonly int[] TabWidths=[0x2B,0x32,0x2F,0x3A];
     public ArenaRankingData Data{get;}
-    public int Row{get;private set;}
+    public int Row=>_list.Row;
+    public int ScrollRow=>_list.Top;
+    public ScrollBar ListBar=>_bar;
     public int Group{get;private set;}
     public bool PersonalView{get;private set;}
     public bool Finished{get;private set;}
@@ -100,9 +111,9 @@ public sealed class JArenaRankingListScene : ISceneTask
     public JArenaRankingListScene(JusGame game,int arg)
     {
         _game=game;Data=new(game.Globals);
-        Row=Math.Clamp(arg&255,0,19);Group=Math.Clamp(arg>>8&255,0,3);
+        _list.Start(Math.Clamp(arg&255,0,19));Group=Math.Clamp(arg>>8&255,0,3);
         if(Group==3&&(game.Globals.Save.ProgressFlags&0x40)==0)Group=0;
-        _scroll=Math.Clamp(Row-1,0,16);
+        _bar.Place(_list.Top,_list.Count,VisibleRows);
         var assets=game.Platform.Assets;
         var r=new ResourceManager(assets);
         foreach(var path in new[]{"JArena/JArena.aar","JArena/ranking_obj_2d.aar","JArena/ranking_obj_3d.aar","JArena/ranking_list_obj_3d.aar","Common/button.aar","deckselect/deckselect.aar","database/database.aar","database/personal_obj.aar"})r.Mount(path);
@@ -121,6 +132,7 @@ public sealed class JArenaRankingListScene : ISceneTask
         _focus=new(_art.Bank,_art.Motions,0x85000C);
         _pulse=new(_art.Bank.Texture,0x31,0xF,5){P16=0x8DF,P1A=0x1E,Flags1C=3};
         _window=new(game,CommWinMessages.Load(assets),_font);
+        _list.Moved=Refresh;_list.KeySound=()=>_game.Platform.Sound.PlayEffect(0x78,3);
         Refresh();game.PlayMusic(0x34,0);game.Fade.Start(FadeKind.FromBlack,1);
     }
     private void Refresh()
@@ -130,33 +142,61 @@ public sealed class JArenaRankingListScene : ISceneTask
         int motion=Data.Revealed(Group)&&Selected.Rank<3?0x850038:0x85000C;
         if(_focus.MotionId!=motion)_focus.SetMotion(motion);
     }
-    private void Move(int row,int group)
+    private int Groups=>(_game.Globals.Save.ProgressFlags&0x40)!=0?4:3;
+    private void ShowGroup(int group)
     {
-        int max=(_game.Globals.Save.ProgressFlags&0x40)!=0?4:3;
-        group=(group+max)%max;row=Math.Clamp(row,0,19);
-        if(row==Row&&group==Group)return;
-        Row=row;Group=group;
-        _scroll=Math.Clamp(_scroll,Math.Max(0,Row-2),Math.Min(Row,16));
+        group=(group+Groups)%Groups;
+        if(group==Group)return;
+        Group=group;
         Refresh();_game.Platform.Sound.PlayEffect(0x78,3);
+    }
+    private void Press(PadButtons button)
+    {
+        var sound=_game.Platform.Sound;
+        if(button==PadButtons.B){_phase=3;_game.Fade.Start(FadeKind.ToBlack,1);sound.PlayEffect(0x78,1);}
+        else if(button==PadButtons.X)
+        {
+            if(!Data.CanToggle(Group,Selected.Participant))return;
+            _window.Show(Data.Flag(Group,Selected.Participant)?0x5F:0x5E);_phase=2;
+        }
+        else{PersonalView=!PersonalView;Refresh();sound.PlayEffect(0x78,0);}
+    }
+    /// <summary>The buttons (boxes 0x0216C1E8 from their lower right corners), the tabs and the rows (box 0x0216C1E0).</summary>
+    private void Touch(int x,int y)
+    {
+        if(y>=0xB0)
+        {
+            if(x>=0xD0)Press(PadButtons.B);
+            else if(x>=0xA0)Press(PadButtons.X);
+            else if(x>=0x70)Press(PadButtons.Y);
+            return;
+        }
+        if(y>=0x18&&y<0x24)
+        {
+            int left=0x14;
+            for(int g=0;g<4;left+=TabWidths[g++]+1)
+                if(x>=left&&x<left+TabWidths[g]){if(g<Groups)ShowGroup(g);return;}
+        }
+        int row=(y-ListY)/RowHeight;
+        if(x<ListX||x>=ListX+0xE2||y<ListY||row>=VisibleRows||_list.Top+row==Row)return;
+        _list.KeySound!();_list.SetRow(_list.Top+row);
     }
     public void Update()
     {
         if(Finished)return;
         ++_frame;
-        var p=_game.Platform;var input=p.Input;uint keys=(uint)input.Trigger|_repeat.Update((uint)input.Held);
+        var p=_game.Platform;var input=p.Input;var bar=_bar.Touch(input,_phase!=1);uint keys=(uint)input.Trigger|_repeat.Update((uint)input.Held);
         if(_phase==0){if(_game.Fade.Step())_phase=1;}
         else if(_phase==1)
         {
-            if((keys&(uint)PadButtons.Up)!=0)Move(Row-1,Group);
-            else if((keys&(uint)PadButtons.Down)!=0)Move(Row+1,Group);
-            if((input.Trigger&PadButtons.L)!=0)Move(Row,Group-1);
-            else if((input.Trigger&PadButtons.R)!=0)Move(Row,Group+1);
-            if((input.Trigger&PadButtons.B)!=0){_phase=3;_game.Fade.Start(FadeKind.ToBlack,1);p.Sound.PlayEffect(0x78,1);}
-            else if((input.Trigger&PadButtons.X)!=0&&Data.CanToggle(Group,Selected.Participant))
-            {
-                _window.Show(Data.Flag(Group,Selected.Participant)?0x5F:0x5E);_phase=2;
-            }
-            else if((input.Trigger&PadButtons.Y)!=0){PersonalView=!PersonalView;Refresh();p.Sound.PlayEffect(0x78,0);}
+            _list.Keys(keys);
+            if((input.Trigger&PadButtons.L)!=0)ShowGroup(Group-1);
+            else if((input.Trigger&PadButtons.R)!=0)ShowGroup(Group+1);
+            if((input.Trigger&PadButtons.B)!=0)Press(PadButtons.B);
+            else if((input.Trigger&PadButtons.X)!=0)Press(PadButtons.X);
+            else if((input.Trigger&PadButtons.Y)!=0)Press(PadButtons.Y);
+            else if(bar.Hit)_list.Scrolled(bar.Command,bar.Value);
+            else if(input.TouchTrigger)Touch(input.TouchX,input.TouchY);
         }
         else if(_phase==2)
         {
@@ -167,6 +207,7 @@ public sealed class JArenaRankingListScene : ISceneTask
         {
             Data.Commit();_game.Globals.Director.ExitCode=Row|(Group<<8);Finished=true;return;
         }
+        _bar.Place(_list.Top,_list.Count,VisibleRows);
         _deckDisplay.Update();_deckStage.Update();_pulse.Update();_focus.Update();Draw();
     }
     private byte[] Lookup(byte[] data,int id,int stride)
@@ -182,7 +223,7 @@ public sealed class JArenaRankingListScene : ISceneTask
         _personalBg.Draw(screen);VsSceneArt.Draw(_personalArt,0x800001,128,0,screen);
         if(!Data.Revealed(Group))return;
         var rec=Data.Personal(Group,Selected.Participant);
-        VsSceneArt.Text(_smallFont,rec[..0x14].ToArray(),screen,112,49,0);
+        VsSceneArt.TextWide(_smallFont,rec[..0x14],screen,112,49,0);
         VsSceneArt.Text(_font,Lookup(_names,rec[0x34],4),screen,112,65,6);
         VsSceneArt.Text(_font,Lookup(_locations,rec[0x35],8),screen,48,89,0);
         VsSceneArt.Text(_font,rec.Slice(0x14,0x20).ToArray(),screen,48,105,0);
@@ -203,10 +244,12 @@ public sealed class JArenaRankingListScene : ISceneTask
         int[] tabX=[42,89,139,192];
         for(int g=0;g<4;g++)VsSceneArt.Draw(_tabs,0x851000+(g==3&&(_game.Globals.Save.ProgressFlags&0x40)==0?0x15:0x0D+2*g+(g==Group?1:0)),tabX[g],36,s);
         bool revealed=Data.Revealed(Group);
-        for(int i=_scroll;i<Math.Min(_scroll+4,20);i++)
+        for(int i=_list.Top;i<Math.Min(_list.Top+VisibleRows,20);i++)
         {
-            int y=44+32*(i-_scroll);var e=Data.Entries(Group)[i];var rec=Data.Personal(Group,e.Participant);
+            int y=ListY+RowHeight*(i-_list.Top);var e=Data.Entries(Group)[i];var rec=Data.Personal(Group,e.Participant);
             VsSceneArt.Draw(_rows,0x8B0000,111,y+16,s);
+            // back to front by DrawPrio (0x02154D50): row 0xFE, player 0x83, focus 0x82, the rest 0x81, medal 0x61
+            if(revealed&&e.Player)VsSceneArt.Draw(_art,0x85000B,119,y+16,s);
             if(i==Row){_focus.X=119;_focus.Y=y+16;_focus.Draw(s);}
             if(revealed)
             {
@@ -218,15 +261,17 @@ public sealed class JArenaRankingListScene : ISceneTask
                     VsSceneArt.Draw(_art,0x85001B+rank%10,rank>=10?26:21,y+16,s);
                 }
                 if(Data.Flag(Group,e.Participant))VsSceneArt.Draw(_art,0x850025,156,y+24,s);
-                if(e.Player)VsSceneArt.Draw(_art,0x85000B,119,y+16,s);
-                VsSceneArt.Draw(_art,0x850026+Math.Min(rec[0x36],(byte)6),39,y+16,s);
+                VsSceneArt.Draw(_art,0x850026+Math.Min(rec[0x36],(byte)6),183,y+16,s);        // table 0x02169D2C
             }
-            VsSceneArt.Text(_smallFont,revealed?rec[..0x14].ToArray():new byte[]{0x3F,0,0},s,36,y+16,0);
-            VsSceneArt.Text(_font,revealed?Lookup(_names,rec[0x34],4):new byte[]{0x3F,0,0},s,36,y+3,0);
+            VsSceneArt.TextWide(_smallFont,revealed?rec[..0x14]:Encoding.Unicode.GetBytes("???"),s,36,y+16,0);   // 0x02169D34
+            VsSceneArt.Text(_font,revealed?Lookup(_names,rec[0x34],4):[0x81,0x48,0x81,0x48,0x81,0x48],s,36,y+3,0);   // *0x0216C1A8
             int score=revealed?e.Score:0;
             string digits=score.ToString();int x=score>=100?207:score>=10?211:215;
             foreach(char d in digits){VsSceneArt.Draw(_art,0x85002D+d-'0',x,y+12,s);x+=8;}
         }
+        VsSceneArt.Draw(_tabs,0x851005,_bar.X+8,_bar.Y+10,s);
+        VsSceneArt.Draw(_tabs,0x851009,_bar.X+8,_bar.Y+_bar.Length-10,s);
+        VsSceneArt.Draw(_tabs,0x851007,_bar.X+9,_bar.ThumbY,s);
         VsSceneArt.Draw(_buttons,0x510000,256,192,s);
         VsSceneArt.Draw(_buttons,Data.CanToggle(Group,Selected.Participant)?0x510017:0x51002B,208,192,s);
         VsSceneArt.Draw(_buttons,0x510025,160,192,s);

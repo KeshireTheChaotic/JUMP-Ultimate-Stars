@@ -94,8 +94,8 @@ public sealed class DeckSelectScene : ISceneTask
     private readonly JusGame _game;
     private readonly AlftFont _font,_smallFont;
     private readonly ResourceManager _deckResources;
-    private readonly TileBackground _personalBg,_passwordBg,_passwordRows;
-    private readonly (DstxBank Bank, AlmtMotionSet Motions) _personalArt,_passwordArt;
+    private readonly TileBackground _personalBg;
+    private readonly (DstxBank Bank, AlmtMotionSet Motions) _personalArt;
     private readonly byte[] _personalNames,_locations;
     private bool _personalView;
     /// <summary>DeckSelect_PersonalCreate's first argument (0x0215754C switch on +0x310: 5/6 → 0, 1/4 → 1, the rest → 2).</summary>
@@ -107,13 +107,16 @@ public sealed class DeckSelectScene : ISceneTask
     /// <summary>The four text fields (+0x28..+0x34) as task 0x0215EE38 last set them (initially "", 0x0216CB8C); they
     /// are only rewritten while +0xC is set, so a null record keeps them.</summary>
     private readonly byte[][] _panelTexts=[[],[],[],[]];
-    private byte[]? _password;
-    private int _passwordScroll,_passwordSlide;
+    private readonly byte[] _deckSuffix;                                // 0x02169D6C
+    private readonly DeckPasswordPage? _passwordPage;                   // mode 10: +0x2E8
     public bool PersonalView=>_personalView;
     /// <summary>The record the personal panel shows (DeckSelectPersonal +0xC), null = digits hidden.</summary>
     public byte[]? PanelRecord=>_panelRecord;
-    public byte[]? Password=>_password?.ToArray();
-    public int PasswordScroll=>_passwordScroll;
+    public byte[]? Password=>_passwordPage?.Password?.ToArray();
+    public int PasswordScroll=>-(_passwordPage?.Y??0);
+    public (int X,int Y) TabPosition(int i)=>(_tabs[i].WorldPosition.X>>12,_tabs[i].WorldPosition.Y>>12);
+    /// <summary>The password page's thumb y, and whether it takes input.</summary>
+    public (int Thumb,bool Ready) PasswordPage=>(_passwordPage?.ThumbY??0,_passwordPage?.Ready??false);
     private readonly List<DeckEntry>[] _pages = [[], [], []];
     private readonly int _mode;
     /// <summary>The entry of 0x020AFEB0 / 0x020AFEB4 the choice goes to.</summary>
@@ -163,6 +166,11 @@ public sealed class DeckSelectScene : ISceneTask
     private readonly PadRepeat _repeat = new();
     private readonly DynamicMotionSet _show = new();
     private int _tab, _cursor, _scroll, _exitCode = -1;
+    /// <summary>FUN_02158FC0: the scroll bar at (0xF6, −0xC) of the list, margin 0xC, thumb 0x0215911C; its press callback
+    /// 0x021591B8 does nothing.</summary>
+    private readonly ScrollBar _scrollBar = new(0x88, 0xC, 0x20)
+        { X = ListX + 0xF6, Y = ListY - 0xC, Box = (-16, 0, 0, 0x88), ThumbBox = (-13, 0, 0, 0x20) };
+    private (bool Hit, ScrollCommand Command, int Value) _scrollTouch;
     private Phase _phase = Phase.FadeIn;
 
     public DeckSelectScene(JusGame game, int mode)
@@ -211,9 +219,6 @@ public sealed class DeckSelectScene : ISceneTask
         res.Mount("deckselect/password_obj.aar");
         res.Mount("Common/button.aar");
         _buttonArt=VsSceneArt.Bank(res,0x510000);
-        _passwordBg=VsSceneArt.Background(res,"deckselect/password_00");
-        _passwordRows=VsSceneArt.Background(res,"deckselect/password_01");
-        _passwordArt=VsSceneArt.Bank(res,0x883000);
         var personalRes=new ResourceManager(p.Assets);
         personalRes.Mount("database/database.aar");personalRes.Mount("database/personal_obj.aar");
         _personalBg=VsSceneArt.Background(personalRes,"database/personal_bg2");
@@ -222,6 +227,7 @@ public sealed class DeckSelectScene : ISceneTask
         _personalNames=Dscp.Unpack(p.Assets.Read("bin/pname.bin"));
         _locations=Dscp.Unpack(p.Assets.Read("bin/location.bin"));
         _personalLayout=tables.ReadRange(0x02169DE0,0x48);
+        _deckSuffix = tables.ReadRange(0x02169D6C, 6) ?? throw new InvalidDataException("0x02169D6C not exported (re-run jus extract)");
         var sel00 = DsigImage.Load(res, "deckselect/deck_sel00.dig");
         var info = DsigImage.Load(res, "info/bg.dig");
         int header;
@@ -266,7 +272,7 @@ public sealed class DeckSelectScene : ISceneTask
         // buttons 0x0216C5B0 (FUN_02158DC8)
         var b0 = tables.ReadRange(0x0216C5B0, 7 * 0x28);
         int B(int i, int f) => BinaryPrimitives.ReadInt32LittleEndian(b0.AsSpan(i * 0x28 + f * 4));
-        Widget Button(int i, Action? endHandler, Action? startHandler)
+        Widget Build(int i)
         {
             Widget w;
             if (B(i, 2) != 0)
@@ -283,11 +289,18 @@ public sealed class DeckSelectScene : ISceneTask
             }
             else w = new Widget { DrawPrio = 0x40000 };
             w.SetPixelPosition(B(i, 0), B(i, 1));
+            w.TouchBox = i < 4 ? (-0x30, -0x10, 0, 0) : i < 6 ? (-0x1C, -0x10, 0x1C, 0) : (-0x25, -0x10, 0x25, 0);   // record +0x20, FUN_0216A460
             if (B(i, 7) != 0) w.State.LockAllOnPress = true;            // +0xB1 = 1 with a key
+            return w;
+        }
+        Widget Button(int i, Action? endHandler, Action? startHandler)
+        {
+            var w = Build(i);
             if (endHandler is not null) w.State.OnEnd(4, endHandler);   // 0x021B6760 (records 0–3)
             if (startHandler is not null) w.State.OnStart(4, startHandler);   // 0x021B65E8 (records 4–6)
             return _group64.Add(w);
         }
+        if (_mode == 10) _passwordPage = new DeckPasswordPage(game, res, _font, (SpriteWidget)Build(0));   // FUN_0215D724
         _bButton = (SpriteWidget)Button(0, Back, null);                 // 0x0215A274
         _startButton = (SpriteWidget)Button(1, StartButton, null);      // 0x0215A298
         _y1Button = (SpriteWidget)Button(2, ToggleBoard, null);         // 0x0215A30C
@@ -306,7 +319,7 @@ public sealed class DeckSelectScene : ISceneTask
         // node (FUN_020152D4) holding a bank-0x880000 sprite (FUN_02158CA4(motion, 0x880000, 0x0203B3F4, 0x68)), or the
         // sprite itself for 0xF380 / 0xF390, or an empty node for 0xF0A0 / 0xF0A1; boxes from FUN_0214DC98. The DSFont
         // registrations (0xF3A0+ / 0xF3B0+, and the copies of 0xF080+ / 0xF090+ / 0xF0A0 / 0xF0A1 / 0xF380) serve the
-        // communication tab's text (FUN_0215B22C), which is not translated.
+        // rows of the received decks (FUN_0215B22C).
         if (!banks.TryGetValue(0x880000, out _glyphBank)) banks[0x880000] = _glyphBank = (new DstxBank(res.Read(0x880000, (byte)'@')), new AlmtMotionSet(res.Read(0x880000, (byte)'A')));
         for (int i = 0; i < 10; i++) _font.RegisterInlineGlyph(0xF080 + i, new RowGlyph(0x88001B + i, 0), 0, -12, 7, 8);
         for (int i = 0; i < 10; i++) _font.RegisterInlineGlyph(0xF090 + i, new RowGlyph(0x880025 + i, 0), 0, -12, 7, 8);
@@ -318,6 +331,13 @@ public sealed class DeckSelectScene : ISceneTask
         _font.RegisterInlineGlyph(0xF3C0, new RowGlyph(0x880019, -0x18), 0, -15, 0, 8);   // sprite x = −0x18000 (FUN_0214F764)
         _font.RegisterInlineGlyph(0xF380, new RowGlyph(0x880019, 0), -2, -15, 24, 8);
         _font.RegisterInlineGlyph(0xF390, new RowGlyph(0x88001A, 0), -2, -15, 24, 8);
+        for (int i = 0; i < 10; i++) _smallFont.RegisterInlineGlyph(0xF080 + i, new RowGlyph(0x88001B + i, 0), 0, -12, 7, 8);
+        for (int i = 0; i < 10; i++) _smallFont.RegisterInlineGlyph(0xF090 + i, new RowGlyph(0x880025 + i, 0), 0, -12, 7, 8);
+        _smallFont.RegisterInlineGlyph(0xF0A0, null, 0, 0, 4, 8);
+        _smallFont.RegisterInlineGlyph(0xF0A1, null, 0, 0, 3, 8);
+        for (int i = 0; i < 5; i++) _smallFont.RegisterInlineGlyph(0xF3A0 + i, new RowGlyph(0x880059 + i, 0), -23, -8, 24, 8);
+        for (int i = 0; i < 3; i++) _smallFont.RegisterInlineGlyph(0xF3B0 + i, new RowGlyph(0x88005E + i, 0), -7, -8, 10, 8);
+        _smallFont.RegisterInlineGlyph(0xF380, new RowGlyph(0x880019, 0), -2, -15, 24, 8);
 
         // the mode's set-up (table 0x02169D8C)
         if (_mode is 1 or 5)                                         // both point to 0x0215C4D0 in 0x02169D8C
@@ -492,6 +512,7 @@ public sealed class DeckSelectScene : ISceneTask
     public int Tab => _tab;
     public int Cursor => _cursor;
     public int ScrollRow => _scroll;
+    public ScrollBar ListBar => _scrollBar;
     public int UserDeckCount => _pages[0].Count;
     public int VisibleEntryCount=>ListCount;
     public IReadOnlyList<DeckEntry> CurrentEntries => _pages[_tab];
@@ -524,6 +545,7 @@ public sealed class DeckSelectScene : ISceneTask
             if (_timeUpTask is { } t && !t.MoveNext()) _timeUpTask = null;
             if (_atBarrier) PassBarrier();
         }
+        _scrollTouch = _scrollBar.Touch(input, _phase != Phase.Browse || AlWidgetState.InputLockAll || _locked || ManagementOpen);
         switch (_phase)
         {
             case Phase.FadeIn:
@@ -548,7 +570,8 @@ public sealed class DeckSelectScene : ISceneTask
                 }              // 0x0215A664's wait loop
                 break;
             case Phase.Password:
-                PasswordInput(input,(uint)input.Trigger|repeat);
+                _passwordPage!.Update(input, (uint)input.Trigger | repeat);
+                if (!_passwordPage.Active) _phase = Phase.Browse;
                 break;
             case Phase.FadeOut:
                 if (_game.Fade.Step())
@@ -568,6 +591,7 @@ public sealed class DeckSelectScene : ISceneTask
             _bButton.Visible = true;                                    // "Disp" keys at frame 8 (0x02158AA0)
             _startButton.Visible = _mode is 1 or 4 or 5;
         }
+        _scrollBar.Place(_scroll, ListCount, VisibleRows);              // vfunc 0x178 = 0x021AEAE8
         _disp.Update();
         _sub.Update();
         _main.Update();
@@ -579,11 +603,6 @@ public sealed class DeckSelectScene : ISceneTask
         if (AlWidgetState.InputLockAll || _locked) return;
         uint trg = (uint)input.Trigger;
         if(ManagementOpen){ManageInput(input,trgOrRepeat);return;}
-        if(_mode==7)
-        {
-            if(SwapPending&&(input.Trigger&PadButtons.B)!=0)
-            {int previous=_swapSource;_swapSource=-1;SetCursor(previous);return;}
-        }
         // the buttons' shortcut keys (FUN_021B6470 on 0x80000002)
         if ((trgOrRepeat & (uint)PadButtons.B) != 0 && Pressable(_bButton)) { Press(_bButton); return; }
         if ((trgOrRepeat & (uint)PadButtons.Start) != 0 && Pressable(_startButton)) { Press(_startButton); return; }
@@ -603,17 +622,20 @@ public sealed class DeckSelectScene : ISceneTask
             }
         // the list (0x021AE8DC)
         int n = ListCount;
+        if (_scrollTouch.Hit) { Scrolled(_scrollTouch.Command, _scrollTouch.Value); return; }
         if(input.TouchEdge())
         {
             int x=input.TouchX,y=input.TouchY;
-            if(y>=168&&x>=232&&Pressable(_bButton)){Press(_bButton);return;}
-            if(y>=168&&x>=182&&_y2Button.Visible&&Pressable(_y2Button)){Press(_y2Button);return;}
-            if(y>=168&&x>=182&&Group&&Pressable(_y1Button)){Press(_y1Button);return;}
-            if(y>=168&&x>=132&&x<182&&_startButton.Visible&&Pressable(_startButton)){Press(_startButton);return;}
-            if(x>=234&&y>=ListY&&y<ListY+120&&n>VisibleRows)
-            {
-                int target=Math.Clamp((y-ListY)*(n-1)/119,0,n-1);Move(target);return;
-            }
+            foreach(var w in new Widget[]{_bButton,_startButton,_y1Button,_y2Button})   // +0xAA = 1: pressed at once
+                if(w.WorldVisible&&w.Contains(x,y)){if(Pressable(w))Press(w);return;}
+            for(int i=0;i<3;i++)
+                if(_tabShown[i]&&_tabs[i].WorldVisible&&_tabs[i].Contains(x,y))
+                {
+                    if(!Pressable(_tabs[i]))return;
+                    Press(_tabs[i]);
+                    _tabs[i].State.ForceEnd(_tabs[i]);
+                    return;
+                }
             if(y>=ListY&&y<ListY+VisibleRows*RowHeight&&x>=ListX&&x<ListX+224)
             {
                 int row=_scroll+(y-ListY)/RowHeight;
@@ -631,6 +653,27 @@ public sealed class DeckSelectScene : ISceneTask
         if ((trgOrRepeat & (uint)PadButtons.Up) != 0) Move(_cursor < 1 ? n - 1 : _cursor - 1);
         if ((trgOrRepeat & (uint)PadButtons.Right) != 0 && Page(1)) KeySound();
         if ((trgOrRepeat & (uint)PadButtons.Left) != 0 && Page(-1)) KeySound();
+    }
+
+    /// <summary>The list's message handler vfunc_31 0x021AC85C; every message sounds (FUN_021B7714 with 0x10000).</summary>
+    private void Scrolled(ScrollCommand command, int value)
+    {
+        if (command == ScrollCommand.Row) { KeySound(); SetScroll(ScrollBar.Target(_scroll + value, ListCount, VisibleRows, wrap: true)); }
+        else if (command == ScrollCommand.Page) { KeySound(); Page(value); }
+        else if (command == ScrollCommand.To && value != _scroll)
+        {
+            KeySound();
+            SetScroll(ScrollBar.Target(value, ListCount, VisibleRows, wrap: false));
+        }
+    }
+
+    /// <summary>vfunc 0x1A0 = 0x021AEBD4: the cursor stays one row (+0x13C) inside the view.</summary>
+    private void SetScroll(int row)
+    {
+        if (row == _scroll) return;
+        _scroll = row;
+        if (_cursor < row + 1) SetCursor(row + 1);
+        else if (row - 1 + VisibleRows - 1 < _cursor) SetCursor(row - 1 + VisibleRows - 1);
     }
 
     private static bool Pressable(Widget w) => (w.State.Flags & (4 | 8)) == 0;
@@ -652,8 +695,17 @@ public sealed class DeckSelectScene : ISceneTask
         int n = ListCount;
         while (_cursor + 1 >= _scroll + VisibleRows && _scroll + VisibleRows < n) _scroll++;
         while (_cursor - 1 < _scroll && _scroll > 0) _scroll--;
-        if (_tab == 0 && _mode != 7) RowPalettes();                     // 0x0215A5DC → 0x02159AEC
+        if (SwapPending) RowPalettesSwap();                             // 0x0215BB2C → 0x0215BB60
+        else if (_tab == 0 && _mode != 7) RowPalettes();                // 0x0215A5DC → 0x02159AEC
+        MarkReceivedRows();                                             // 0x0215AB48
         ShowDeck();                                                     // 0x0215A778
+    }
+
+    /// <summary>0x0215AB48 reads the shown rows of tab 2 through FUN_02072050, which marks them as changed.</summary>
+    private void MarkReceivedRows()
+    {
+        if (_tab != 2) return;
+        for (int row = _scroll; row < Math.Min(_scroll + VisibleRows, _pages[2].Count); row++) ReceivedDecks.Record(_game, _pages[2][row].Index);
     }
 
     /// <summary>vfunc 0x1A4 = FUN_021ADB60 (+0x140 wrap, +0x144 = 0), as KomaList ports it.</summary>
@@ -772,6 +824,13 @@ public sealed class DeckSelectScene : ISceneTask
             }
             for (int x = 0; x < 0x20; x++) for (int k = 0; k < 3; k++) SetPalette(x, y + k, ok ? 0xB : 10);
         }
+    }
+
+    /// <summary>0x0215BB60, while a deck to swap with is chosen: palette 0xB for the other decks' rows, 10 for the rest.</summary>
+    private void RowPalettesSwap()
+    {
+        for (int y = 5, row = _scroll; y < 0x20; y += 3, row++)
+            for (int x = 0; x < 0x20; x++) for (int k = 0; k < 3; k++) SetPalette(x, y + k, row < _pages[_tab].Count && row != _swapSource ? 0xB : 10);
     }
 
     /// <summary>0x02159BF4: rows past the list (count − scroll) get palette 10.</summary>
@@ -1074,7 +1133,9 @@ public sealed class DeckSelectScene : ISceneTask
             case 2: Ask(2, 0x56); break;                                // 0x0215BDCC
             case 3:                                                     // 0x0215C16C
                 _actionCursor = -1;
-                _swapSource = _cursor;
+                _swapSource = _cursor;                                  // +0x312, +0x314 = 1 (0x02159790)
+                RowPalettesAll();
+                RowPalettesSwap();
                 break;
             case 0: LeaveWithDeck(4); break;                            // edit 0x0215BCCC
             case 1: LeaveWithDeck(3); break;                            // rename 0x0215BD4C
@@ -1240,14 +1301,11 @@ public sealed class DeckSelectScene : ISceneTask
         for(int f=0;f<4;f++)                                           // text fields 0x02169DEC: {font, x, y, palette}
         {
             int t=0xC+f*4;
-            if(f==0)                                                   // the name: UTF-16, vfunc 0x6C
-            {
-                var name=new TextCanvas(_personalLayout[t]==0?_font:_smallFont,224,16){PaletteIndex=_personalLayout[t+3]};
-                name.PrintWide(_panelTexts[f]);
-                name.Draw(screen,_personalLayout[t+1],_personalLayout[t+2]);
-                continue;
-            }
-            VsSceneArt.Text(_personalLayout[t]==0?_font:_smallFont,_panelTexts[f],screen,_personalLayout[t+1],_personalLayout[t+2],_personalLayout[t+3]);
+            bool small=_personalLayout[t]!=0;                          // DSFont, coloured (0, 0, 0, 0x1000) by vfunc 0x100
+            var text=new TextCanvas(small?_smallFont:_font,224,16){PaletteIndex=_personalLayout[t+3],Ink=small?0xFF000000:null};
+            if(f==0)text.PrintWide(_panelTexts[f]);                    // the name: UTF-16, vfunc 0x6C
+            else text.Print(_panelTexts[f]);
+            text.Draw(screen,_personalLayout[t+1],_personalLayout[t+2]);
         }
         if(_panelRecord is not byte[] r)return;                        // FUN_0215F124(0)
         for(int k=0;k<2;k++)                                           // digit fields 0x02169DE0: {count, x, y, base, zeros}
@@ -1270,40 +1328,8 @@ public sealed class DeckSelectScene : ISceneTask
     {
         var payload=new byte[128];_game.Globals.Save.Image.Data.AsSpan(0xAB8,64).CopyTo(payload);
         _pages[0][_cursor].Record.AsSpan(0,64).CopyTo(payload.AsSpan(64));
-        _password=DeckPassword.Encode(payload);_passwordScroll=0;_passwordSlide=8;_phase=Phase.Password;
-    }
-    private void PasswordInput(InputState input,uint keys)
-    {
-        if(_passwordSlide>0){_passwordSlide--;return;}
-        if((input.Trigger&PadButtons.B)!=0){_password=null;_phase=Phase.Browse;_game.Platform.Sound.PlayEffect(0x78,1);return;}
-        int old=_passwordScroll;
-        if((keys&(uint)PadButtons.Up)!=0)_passwordScroll=Math.Max(0,_passwordScroll-8);
-        if((keys&(uint)PadButtons.Down)!=0)_passwordScroll=Math.Min(96,_passwordScroll+8);
-        if(input.Touching&&input.TouchX>=233&&input.TouchY>=40&&input.TouchY<=158)
-            _passwordScroll=Math.Clamp((input.TouchY-56)*96/86,0,96);
-        if(old!=_passwordScroll)KeySound();
-    }
-    private void DrawPassword(IScreen screen)
-    {
-        _info.Draw(screen);int x=-_passwordSlide*32;
-        _passwordBg.DrawAt(screen,x,0);_passwordRows.DrawAt(screen,x,0);
-        VsSceneArt.Draw(_passwordArt,0x883000,128+x,0,screen);
-        VsSceneArt.Draw(_passwordArt,0x883001,44+x,25,screen);
-        // 0215D724: eight rows, 16 glyphs per row, four groups, pitch 24.
-        var rows=new TextCanvas(_font,224,192);
-        for(int row=0;row<8;row++)
-        {
-            rows.CursorY=row*24;
-            for(int group=0;group<4;group++)
-            {
-                rows.CursorX=group*56;rows.Print(_password!.AsSpan(row*32+group*8,8));
-            }
-        }
-        rows.DrawClipped(screen,16+x,40-_passwordScroll,0,40,232,160);
-        VsSceneArt.Draw(_passwordArt,0x883002,243+x,40,screen);
-        VsSceneArt.Draw(_passwordArt,0x883005,243+x,56+86*_passwordScroll/96,screen);
-        VsSceneArt.Draw(_passwordArt,0x883007,243+x,158,screen);
-        VsSceneArt.Draw(_buttonArt,0x510000,256,192,screen);
+        _passwordPage!.Open(DeckPassword.Encode(payload));
+        _phase=Phase.Password;
     }
 
     /// <summary>0x0215A274; in a group 0x0215CB00.</summary>
@@ -1311,6 +1337,17 @@ public sealed class DeckSelectScene : ISceneTask
     {
         if (_timedOut) return;
         _game.Platform.Sound.PlayEffect(0x78, 1);
+        if (SwapPending)                                                // the button's handler is 0x0215C454 then
+        {
+            _bButton.State.ForceEnd(_bButton);                          // func_0x021B7170
+            int source = _swapSource;
+            _swapSource = -1;
+            RowPalettesAll();                                           // 0x02159790(0)
+            RowPalettesPast();
+            SetCursor(source);
+            AlWidgetState.InputLockAll = false;                         // func_0x021B65CC
+            return;
+        }
         if (_disconnect is not null) _disconnect.Ask();
         else Leave(1);
     }
@@ -1348,11 +1385,17 @@ public sealed class DeckSelectScene : ISceneTask
         else{_base.Draw(top);_disp.Draw(top);_main.Draw(top);}
         _board?.Draw(top);
         _newComer?.Draw(top);
-        if(_phase==Phase.Password){DrawPassword(bottom);return;}
         // bottom (sub engine): info/bg (BG3), deck_sel01 (BG2, y = 8), deck_sel00 (BG1), the rows, then the OBJs
         _info.ScrollX = -(_infoNode.X >> 12);
         _info.ScrollY = -(_infoNode.Y >> 12);
         _info.Draw(bottom);
+        if (_passwordPage is { Shown: true } page) page.Draw(bottom);
+        else DrawList(bottom);
+        if (_phase == Phase.Password) LayerFade.Shade(bottom, _game.Fade2.Sub.Value);
+    }
+
+    private void DrawList(IScreen bottom)
+    {
         int gx = _group60.X >> 12;
         _sel01.ScrollX = -gx;
         _sel01.ScrollY = -8;
@@ -1362,11 +1405,12 @@ public sealed class DeckSelectScene : ISceneTask
         _sel00.DrawOver(bottom);
         if(ListCount>0)VsSceneArt.Draw(_glyphBank,0x880004,122+gx,ListY+(_cursor-_scroll)*24+12,bottom);
         DrawRows(bottom, gx);
-        if(ListCount>VisibleRows)
+        if (_scrollBar.Visible)
         {
-            VsSceneArt.Draw(_glyphBank,0x88000E,246+gx,48,bottom);
-            VsSceneArt.Draw(_glyphBank,0x880012,246+gx,152,bottom);
-            VsSceneArt.Draw(_glyphBank,0x880010,236+gx,48+_scroll*72/(ListCount-VisibleRows),bottom);
+            int bx = _scrollBar.X + gx;
+            VsSceneArt.Draw(_glyphBank, 0x88000E, bx - 9, _scrollBar.Y + 0xC, bottom);
+            VsSceneArt.Draw(_glyphBank, 0x880012, bx - 9, _scrollBar.Y + 0x7C, bottom);
+            VsSceneArt.Draw(_glyphBank, 0x880010, bx - 10, _scrollBar.ThumbY, bottom);
         }
         _bar?.Draw(bottom);
         _sub.Draw(bottom);
@@ -1384,7 +1428,9 @@ public sealed class DeckSelectScene : ISceneTask
     /// (FUN_0215B11C), its motion stopped, cleared (vfunc 0xC4), given the font (FUN_0215B20C: vfunc 0x60), the palette
     /// (vfunc 0xA8) and the text (vfunc 0x68), and shown. The node has no own position, so the text starts at the row's
     /// origin (drawn from its top-left, as <see cref="TextWidget"/>).</para>
-    /// Stored rows use the paired personal-record name and DSFont; virtual new rows do not occupy a save slot.</summary>
+    /// Tab 2 (<see cref="ReceivedRowText"/>) goes through FUN_0215B22C: DSFont, UTF-16, palette 0. The row after the last deck
+    /// (tab 0 in mode 7, tab 2 in mode 10, below 50 decks) has the number and 0xF380; while a deck to swap with is chosen
+    /// (+0x314) that row has 0xF390 and palette 0xC, and so has the deck chosen first (+0x312) with the grey digits.</summary>
     private void DrawRows(IScreen screen, int gx)
     {
         int n = ListCount;
@@ -1399,31 +1445,24 @@ public sealed class DeckSelectScene : ISceneTask
             {
                 int nrow=row+1,tens=nrow/10;
                 var glyphs=new List<byte>();
-                void Code(int v){glyphs.Add((byte)(v>>8));glyphs.Add((byte)v);}
+                void Code(int v){glyphs.Add((byte)(_tab==2?v:v>>8));glyphs.Add((byte)(_tab==2?v>>8:v));}   // FUN_02159DE8's last argument
                 Code(tens==0?0xF0A0:0xF080+tens);Code(0xF080+nrow%10);
-                if(nrow<10)Code(0xF0A1);Code(_mode==10?0xF390:0xF380);text=glyphs.ToArray();
+                if(nrow<10)Code(0xF0A1);Code(SwapPending?0xF390:0xF380);text=glyphs.ToArray();
+                if(SwapPending)pal=0xC;
             }
             else if (_tab == 0 || _tab == 1)
             {
                 int digits = 0xF080, counts = 0xF180;
                 _rowDeck.Load(e!.Record);                                // FUN_020769CC (FUN_02159CAC loads it again)
-                if (_tab == 0 && _mode!=7 && (_rowDeck.Validity() & 0x1F) != 0) { digits = 0xF090; counts = 0xF280; pal = 0xC; }
+                if (_tab == 0 && (_mode == 7 ? row == _swapSource : (_rowDeck.Validity() & 0x1F) != 0)) { digits = 0xF090; counts = 0xF280; pal = 0xC; }
                 text = RowText(e!, row, digits, counts);
             }
-            else
-            {
-                if (_tab == 0)
-                {
-                    _rowDeck.Load(e!.Record);
-                    if ((_rowDeck.Validity() & 0x1F) != 0) pal = 0xC;
-                }
-                text = PersonalRecord(e!).AsSpan(0,0x14).ToArray();
-            }
+            else text = ReceivedRowText(e!, row);
             var c = _rowText[r] ??= new TextCanvas(_font, 0xE0, RowHeight);
-            c.Font=_tab==2&&!newRow?_smallFont:_font;
+            c.Font = _tab == 2 ? _smallFont : _font;                    // +0x148 / +0x144
             c.Clear();                                                  // vfunc 0xC4
             c.PaletteIndex = pal;                                       // vfunc 0xA8
-            if (_tab == 2 && !newRow) c.PrintWide(text);                // FUN_0215B22C: vfunc 0x6C, UTF-16
+            if (_tab == 2) c.PrintWide(text);                           // FUN_0215B22C: vfunc 0x6C, UTF-16
             else c.Print(text);                                         // vfunc 0x68
             int x = ListX + gx, y = ListY + r * RowHeight;
             c.Draw(screen, x, y);
@@ -1462,6 +1501,30 @@ public sealed class DeckSelectScene : ISceneTask
         Code(counts + (sbyte)_rowDeck.BattleCount);                     // +0x5E0
         Code(counts + (sbyte)_rowDeck.SupportCount);                    // +0x5E1
         Code(counts + (sbyte)_rowDeck.HelpCount);                       // +0x5E2
+        return [.. b];
+    }
+
+    /// <summary>The tab-2 part of 0x0215AB48, UTF-16: the row number as in <see cref="RowText"/>, the owner's name (up to 10
+    /// characters) + the text 0x02169D6C, padded with U+3000 to 13 characters, then 0xF3A0 + (u8)(record +0x36 − 2) and
+    /// 0xF3B0 + (2 without friend data 0x021A2254, 1 when on the friend list 0x021A2270, else 0). FUN_02072050 marks the
+    /// record as changed (<see cref="MarkReceivedRows"/>).</summary>
+    private byte[] ReceivedRowText(DeckEntry e, int row)
+    {
+        var record = _game.Globals.Save.Image.Data.AsSpan(0x1CFC + e.Index * 0x4C, 0x4C);   // marked by MarkReceivedRows
+        var b = new List<byte>();
+        void Code(int c) { b.Add((byte)c); b.Add((byte)(c >> 8)); }
+        int n = row + 1;
+        Code(n < 10 ? 0xF0A0 : 0xF080 + n / 10);
+        Code(0xF080 + n % 10);
+        if (n < 10) Code(0xF0A1);
+        var name = new List<ushort>();
+        for (int i = 0; i < 10 && BinaryPrimitives.ReadUInt16LittleEndian(record[(2 * i)..]) is not 0 and var c; i++) name.Add(c);
+        for (int i = 0; i < 3; i++) name.Add(BinaryPrimitives.ReadUInt16LittleEndian(_deckSuffix.AsSpan(2 * i)));
+        while (name.Count < 13) name.Add(0x3000);
+        foreach (ushort c in name) Code(c);
+        Code(0xF3A0 + (byte)(record[0x36] - 2));
+        Memory<byte> copy = record.ToArray();
+        Code(0xF3B0 + (!WiFiGame.HasFriendData(copy) ? 2 : WiFiGame.IsOnList(_game, copy) ? 1 : 0));
         return [.. b];
     }
 

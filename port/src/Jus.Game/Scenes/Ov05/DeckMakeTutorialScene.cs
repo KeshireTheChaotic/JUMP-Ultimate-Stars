@@ -55,8 +55,7 @@ namespace Jus.Game.Scenes.Ov05;
 ///   deck is not stored anywhere); progress flags 4 and 0x10 with the save-changed flag (FUN_0207120C(…, 1));
 ///   scene sound data released (FUN_020735E4); input unlocked (func_0x021B65CC); the scene task ends.
 ///
-/// Not translated: the ov12 object func_0x021BA49C(1, 0, 0) (+4, destroyed by func_0x021BAB64); the screen effects
-/// FUN_02073800 (on entering KomaEdit) and FUN_02073EF0(0xF, 0) (on leaving it); the task-group bookkeeping at the
+/// Not translated: the ov12 object func_0x021BA49C(1, 0, 0) (+4, destroyed by func_0x021BAB64); the task-group bookkeeping at the
 /// start (FUN_02041F7C, DAT_02093C04 / 0x020A16C0, FUN_020314A0); the engine frames the steps run inline
 /// (DAT_020A0E18). The run order of the scene task, the tutorial task and the widget tasks within a frame is not
 /// read: the port latches the devices, runs the scene step, the list / KomaEdit, then the tutorial script.
@@ -144,9 +143,9 @@ public sealed class DeckMakeTutorialScene : ISceneTask
         _step = WaitFadeIn;
     }
 
-    private void OpenList(int select)
+    private void OpenList(int select, bool fadeIn = false)
     {
-        _list = new KomaList(_game, Deck, _names, _font, 0, select, _game.Globals.Session, _res, KomaBits);
+        _list = new KomaList(_game, Deck, _names, _font, 0, select, _game.Globals.Session, _res, KomaBits, fadeIn: fadeIn);
         _panels = new KomaListPanels(_game, _list, _res, _font, 0);
         _list.SetCallback(ListEvent);                                        // FUN_0214FDB0(list, FUN_02161840, work)
     }
@@ -230,6 +229,7 @@ public sealed class DeckMakeTutorialScene : ISceneTask
             _editor.SetCallback(EditEvent);                                  // FUN_02159088(edit, FUN_021618B4, work)
             _editor.Hold(_entry);                                            // FUN_0215A6A8(edit, +0x14, −0x10, 0)
             _entry = null;
+            _game.Fade2.Reset(main: false);                                  // FUN_02073800
             _game.Platform.Sound.PlayEffect(0x78, 6);
             _step = null;                                                    // FUN_02161C48 → FUN_02161984
         };
@@ -257,11 +257,12 @@ public sealed class DeckMakeTutorialScene : ISceneTask
         edit.TransferStock(_game.Globals.Session.EditorStock);               // FUN_0215B0FC(edit, FUN_02070690())
         _cell = edit.Cell;                                                   // FUN_02159434(edit, +0x4C, +0x4D)
         _editor = null;                                                      // FUN_02158E20
+        _game.Fade2.Start(0xF, 0);                                           // FUN_02073EF0(0xF, 0)
         int frames = 2;                                                      // DAT_020A0E18 twice
         _step = () =>
         {
             if (--frames > 0) return;
-            OpenList(_selected);                                             // KomaList_Create(0, deck, +0x40, …, 1)
+            OpenList(_selected, fadeIn: true);                               // KomaList_Create(0, deck, +0x40, …, 1)
             _step = () => { _list?.Enable(); _step = null; };                // FUN_02161D40: FUN_0214FE78
         };
     }
@@ -364,6 +365,7 @@ public sealed class DeckMakeTutorialScene : ISceneTask
             if (_listBg is { } bg && _list is { } list) list.DrawRowsBackground(bg, p.BottomScreen);
             _list?.Draw(p.BottomScreen, _panels?.Mode == 0);
             _panels?.Draw(p.BottomScreen);
+            if (_game.Fade2.Sub is { Mask: 0x3F } sub) LayerFade.Shade(p.BottomScreen, sub.Value);   // kinds 0xF / 0x10
         }
         _arrow.Draw(p.BottomScreen, _arrowPos.X, _arrowPos.Y);
     }

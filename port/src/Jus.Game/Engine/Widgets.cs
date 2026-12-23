@@ -440,7 +440,9 @@ public sealed class DynamicMotionSet : IAlMotion
 
     public int CurrentId => _bound?.Id ?? -1;
     public bool Ended { get; private set; }
-    public bool Looping => false;
+    public bool Looping => Loop;
+    /// <summary>vfunc 0xAC(1): the motion repeats (the time drops by the length as soon as it reaches it, FUN_02013A3C).</summary>
+    public bool Loop { get; init; }
     public int Time => _frame;
 
     public bool Bind(int id)
@@ -454,10 +456,16 @@ public sealed class DynamicMotionSet : IAlMotion
     public void ClearEnded() => Ended = false;
     public void JumpToEnd() { if (Ended) return; Ended = true; if (_bound is not null) _frame = _bound.Length; }
 
-    /// <summary>FUN_0201BDEC for a non-looping motion.</summary>
+    /// <summary>FUN_0201BDEC.</summary>
     public void Step()
     {
         if (_bound is null || Ended) return;
+        if (Loop)
+        {
+            if (++_frame >= _bound.Length) _frame -= _bound.Length;
+            if (_bound.Length == 0) _frame = 0;
+            return;
+        }
         if (++_frame > _bound.Length) { _frame = _bound.Length; Ended = true; }
     }
 

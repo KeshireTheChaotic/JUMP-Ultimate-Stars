@@ -1,4 +1,3 @@
-using Jus.Game.Assets;
 using Jus.Game.Engine;
 using Jus.Game.Net;
 
@@ -13,17 +12,13 @@ namespace Jus.Game.Scenes.Ov04;
 /// <para>Order of a frame: the answers of the players (0x021548D8), the main task (prio 0x80000), the timer (0x81000), then
 /// the displays.</para>
 /// </summary>
-public sealed class JQuizBattleMain : INetScene
+public sealed class JQuizBattleMain : JQuizQuestions, INetScene
 {
     private enum Step { Wait, Begin, NumberSign, PlateIn, Answer, AnswerSign, TimeUp, Judged, Rolling, NobodyRight, Next, End }
 
-    public const int QuestionFrames = 600, StartFrames = 10, EndFrames = 0x3C;
-    private const int Top = 0, Bottom = 1;                                            // widget layers
+    public const int StartFrames = 10, EndFrames = 0x3C;
 
-    private readonly JusGame _game;
     private readonly JQuizData _data;
-    private readonly JQuizTables _tables;
-    private readonly JQuizWriter _writer;
     [SharedInSnapshots] private readonly short[] _round;
     private readonly int _players, _local;
     private readonly bool _secret;
@@ -35,28 +30,14 @@ public sealed class JQuizBattleMain : INetScene
     private readonly int[] _answer = [-1, -1, -1, -1], _used = new int[4], _score = new int[4];   // JQuizMainBattleInfo 0x0215EEC8
     private bool _timerOn, _timeout;
 
-    private readonly Stage _stage = new();
-    private readonly TileBackground _base, _question;
-    private readonly JQuizTimeGauge _gauge;
-    private readonly JQuizTimePlate _timePlate;
-    private readonly JQuizTimeGlow _glow;
-    private readonly JQuizNumberSign _numberSign;
-    private readonly JQuizResultSign _resultSign;
     private readonly JQuizAnswerSign _answerSign;
     private readonly JQuizMultiScore _multiScore;
-    private readonly JQuizAnswerPlate _plate;
     private readonly JQuizPlayerMarks _marks;
     private readonly SpriteWidget _waitSprite;
-    private JQuizQuestionView? _view;
-    private bool _viewShown, _questionDark;
-    private int? _lightRow;                                                           // the answer mask: this row stays lit, −1 = none
-    private int _counter;
-    [SharedInSnapshots] private readonly Ov06.BattleLayerBuffer _layer = new();
 
     public bool Finished { get; private set; }
     public bool CommunicationError { get; set; }
     public int QuestionIndex { get; private set; }
-    public int TimeLeft { get; private set; } = QuestionFrames;
     /// <summary>Common work +0x1C.</summary>
     public int TotalTime { get; private set; }
     public int ScoreOf(int player) => _score[player];
@@ -67,31 +48,17 @@ public sealed class JQuizBattleMain : INetScene
     public int RightRow => Array.IndexOf(_mix, 0);
 
     public JQuizBattleMain(JusGame game, JQuizData data, JQuizTables tables, JQuizWriter writer, short[] round, int players, int local, bool secret)
+        : base(game, tables, writer)
     {
-        (_game, _data, _tables, _writer, _round, _players, _local, _secret) = (game, data, tables, writer, round, players, local, secret);
+        (_data, _round, _players, _local, _secret) = (data, round, players, local, secret);
         _input = new InputState[players];
-        var res = writer.Resources;
-        _base = JQuizScene.BaseBackground(res);                                       // JQuizCmn_BaseBG_Create 0x0214E204
-        _question = new TileBackground(DsigImage.Load(res, "jquiz/quiz00.dig"), AltmMap.Load(res, "jquiz/quiz00.atm"));
-        var answers = new TileBackground(DsigImage.Load(res, "jquiz/quiz00_b.dig"), AltmMap.Load(res, "jquiz/quiz00_b.atm"));
-        var a = new JQuizBank(res, "jquiz/quiz_obj_a_3d.aar", 0x810000);
-        var b = new JQuizBank(res, "jquiz/quiz_obj_b_2d.aar", 0x820000);
-        var c = new JQuizBank(res, "jquiz/com_quiz_obj_3d.aar", 0x818000);
+        var c = new JQuizBank(writer.Resources, "jquiz/com_quiz_obj_3d.aar", 0x818000);
         var root = _stage.Root;
-        a.Sprite(root, 0x3C, 0xD4, 0x0D, 0x74);
-        _gauge = root.Add(new JQuizTimeGauge(a, tables));
-        _timePlate = root.Add(new JQuizTimePlate(a, tables));
-        _glow = new JQuizTimeGlow(_question.Image);
-        var belt = root.Add(new JQuizBlackBelt(a));
-        _numberSign = root.Add(new JQuizNumberSign(game, a, belt));
-        root.Add(new JQuizNumberSign.Corner(a, _numberSign, plate: true));
-        root.Add(new JQuizNumberSign.Corner(a, _numberSign, plate: false));
-        _resultSign = root.Add(new JQuizResultSign(a));
+        _bankA.Sprite(root, 0x3C, 0xD4, 0x0D, 0x74);
         _answerSign = root.Add(new JQuizAnswerSign(c, tables));
         _multiScore = new JQuizMultiScore(c, tables, players, local, root);
-        _plate = new JQuizAnswerPlate(b, tables, answers, root, Bottom);
-        _marks = new JQuizPlayerMarks(b, local, root, Bottom);
-        _waitSprite = b.Sprite(root, 0xB, 0xC0, 0xB4, 0x20, Bottom, false);
+        _marks = new JQuizPlayerMarks(_bankB, local, root, Bottom);
+        _waitSprite = _bankB.Sprite(root, 0xB, 0xC0, 0xB4, 0x20, Bottom, false);
     }
 
     // ----------------------------------------------------------------- INetScene
@@ -121,8 +88,6 @@ public sealed class JQuizBattleMain : INetScene
     }
 
     // ----------------------------------------------------------------- the tasks
-
-    private int Hundredths => TimeLeft * 100 / 60;
 
     private void Update()
     {
@@ -302,65 +267,9 @@ public sealed class JQuizBattleMain : INetScene
         ShowTime();
     }
 
-    /// <summary>0x0215F8EC.</summary>
-    private void ShowTime()
+    public override void Animate()
     {
-        _gauge.Set(Hundredths);
-        _timePlate.Set(Hundredths);
-        _glow.Set(Hundredths);
-    }
-
-    // ----------------------------------------------------------------- what is shown
-
-    /// <summary>What moves by itself; before the machines run in step the scene calls this and <see cref="Draw"/>.</summary>
-    public void Animate()
-    {
-        _counter++;                                                                   // 0x0214E168
-        _plate.Update();
         _multiScore.Update();
-        _glow.Update();
-        _stage.Update();
-    }
-
-    /// <summary>FUN_0214DCD4: top BG3 the base, BG2 the question's frame, BG1 its text, BG0 the 3D sprites; bottom the same
-    /// with OBJ sprites. The question mask (0x02155410) darkens BG1, BG2 and OBJ inside a window, the answer mask (0x0215561C)
-    /// BG1 and BG2 outside the lit row, both by 8 / 16.</summary>
-    public void Draw()
-    {
-        var top = _game.Platform.TopScreen;
-        var bottom = _game.Platform.BottomScreen;
-        (_base.ScrollX, _base.ScrollY) = (-(_counter >> 2), _counter >> 2);
-        _base.Draw(top);
-        _layer.Clear(0);
-        _question.DrawOver(_layer);
-        if (_viewShown) _view!.DrawTop(_layer);
-        Merge(top, (x, y) => _questionDark && x is >= 9 and < 0xF7 && y is >= 0x1F and < 0x91);
-        _stage.Draw(top, Top);
-        if (_viewShown) _view!.DrawSecret(top);
-
-        _base.Draw(bottom);
-        _layer.Clear(0);
-        _plate.Draw(_layer);
-        if (_viewShown) _view!.DrawBottom(_layer);
-        Merge(bottom, (_, y) => _lightRow is { } row && (row < 0 || y < row * 0x30 || y >= (row + 1) * 0x30));
-        _stage.Draw(bottom, Bottom);
-    }
-
-    private void Merge(IScreen screen, Func<int, int, bool> dark)
-    {
-        var px = screen.Pixels;
-        for (int i = 0; i < _layer.Data.Length; i++)
-        {
-            uint c = _layer.Data[i];
-            if (c == 0) continue;
-            px[i] = dark(i % IScreen.Width, i / IScreen.Width) ? Half(c) : c;
-        }
-    }
-
-    /// <summary>The colour effect "darker" with EVY = 8 on 5-bit channels: c − c · 8 / 16.</summary>
-    private static uint Half(uint c)
-    {
-        uint Ch(int s) { uint v = c >> s + 3 & 0x1F; v -= v * 8 >> 4; return v << 3 | v >> 2; }
-        return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
+        base.Animate();
     }
 }

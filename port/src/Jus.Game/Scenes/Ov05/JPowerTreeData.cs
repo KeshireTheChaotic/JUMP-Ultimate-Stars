@@ -196,21 +196,7 @@ public sealed class JPowerTreeData
         Save.Dirty.Add((BalanceOffset, 0x18));
     }
 
-    /// <summary>Set bit <paramref name="n"/> of the save bit arrays at <paramref name="offsets"/> when the first is
-    /// clear; then 0x020B02AC and FUN_02073114(offset, 4) for each (FUN_02071790 and the other setters).</summary>
-    private bool SetBits(int n, params int[] offsets)
-    {
-        if (Bit(offsets[0], n)) return false;
-        foreach (int off in offsets)
-        {
-            int w = off + (n >> 5) * 4;
-            uint v = BinaryPrimitives.ReadUInt32LittleEndian(Save.Image.Data.AsSpan(w)) | 1u << (n & 31);
-            BinaryPrimitives.WriteUInt32LittleEndian(Save.Image.Data.AsSpan(w), v);
-            Save.Dirty.Add((w, 4));
-        }
-        Save.AutoSaveRequested = true;
-        return true;
-    }
+    private bool SetBits(int n, params ReadOnlySpan<int> offsets) => Save.SetBits(n, offsets);
 
     /// <summary>The save part of FUN_021646F4 (set the node's item as owned), returning the message id it stores
     /// (*param_3), or null for kind 0 / unknown kinds (the original leaves it unset):

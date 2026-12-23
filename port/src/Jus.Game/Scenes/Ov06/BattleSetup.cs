@@ -167,16 +167,22 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
             case 6: game.Platform.Log("Battle: deck source 6 (0x020AFFA8) is not translated"); return;
         }
         if (source is < 0 or > 8) return;                                                  // the switch's default: nothing
-        if (game.Tables is not { } t) { game.Platform.Log("Battle: JUS tables missing, no deck folder for source " + source); return; }
-        if (source is 1 or 7 or 8) FillPlayerRecord(game, rec, t.DeckFolders[source], index);
+        if (source is 1 or 7 or 8 && game.Tables is { } t) FillPlayerRecord(game, rec, t.DeckFolders[source], index);
+        if (ReadDeck(game, source, index) is { } deck) copies[player] = deck;
+    }
+
+    /// <summary>FUN_02070A28(buffer, source, index): a built-in deck, or null (with a log line) when the data is missing.</summary>
+    public static byte[]? ReadDeck(JusGame game, int source, int index)
+    {
+        if (game.Tables is not { } t) { game.Platform.Log("JUS tables missing, no deck folder for source " + source); return null; }
         var path = ("deck/" + t.DeckFolders[source] + "/000.bin").ToCharArray();
         path[12] = (char)('0' + index % 10);                                               // FUN_0200D12C remainders, digits from the right
         path[11] = (char)('0' + index / 10 % 10);
         path[10] = (char)('0' + index / 100 % 10);
         var res = new ResourceManager(game.Platform.Assets);
         res.Mount("deck/Deck.aar");
-        try { copies[player] = res.Read(new string(path)).AsSpan(0, Ov06Deck.Size).ToArray(); }
-        catch (FileNotFoundException) { game.Platform.Log($"Battle: {new string(path)} not found"); }
+        try { return res.Read(new string(path)).AsSpan(0, Ov06Deck.Size).ToArray(); }
+        catch (FileNotFoundException) { game.Platform.Log($"{new string(path)} not found"); return null; }
     }
 
     /// <summary>FUN_02070B5C(record, source, index) for sources 1/7/8: the first 0x40 bytes are cleared (FUN_020517FC), then

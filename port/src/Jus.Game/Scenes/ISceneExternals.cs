@@ -11,8 +11,6 @@ public interface ISceneExternals
 
     /// <summary>FUN_02054b44 + FUN_02030f24(*(0x020A0DA8+4), tick): reseed the game RNG from the clock.</summary>
     void ReseedRandom();
-    /// <summary>FUN_02070518: title-screen "start game" setup; returns 0 when nothing new was unlocked.</summary>
-    int TitleStartGame();
     /// <summary>FUN_020703b8(arg) called by FUN_0206f81c.</summary>
     int Fun020703b8(int arg);
     /// <summary>FUN_020703c8(a, b) — scene 26 exit.</summary>
@@ -23,10 +21,6 @@ public interface ISceneExternals
     int Fun02166ef8(int code);
     /// <summary>FUN_02166f04(code) (overlay 5) — scene 32 exit.</summary>
     int Fun02166f04(int code);
-    /// <summary>FUN_02070e98 / 02070e4c / 02070ec4 / 02070ef4 / 02070e34: option-menu actions 1..5 (scene 34).</summary>
-    void OptionAction(int code);
-    /// <summary>FUN_0207367c(0) — scene 34 exit.</summary>
-    void Fun0207367c(int a);
     /// <summary>Scene 12 (battle) exit bookkeeping calls, by original address:
     /// 0x020727C8, 0x02071818, 0x02071994, 0x020726D8, 0x02072750, 0x02071324(a), 0x02071958(a),
     /// 0x02071A94(a), 0x020719F4(a).</summary>
@@ -41,13 +35,10 @@ public sealed class UntranslatedExternals(Action<string> log) : ISceneExternals
 
     public bool BootedForCommunication => false;
     public void ReseedRandom() => Note("FUN_02054b44/FUN_02030f24 reseed");
-    public int TitleStartGame() => Note("FUN_02070518");
     public int Fun020703b8(int arg) => Note($"FUN_020703b8({arg})");
     public void Fun020703c8(int a, int b) => Note($"FUN_020703c8({a},{b})");
     public void Fun0207231c(int a) => Note($"FUN_0207231c({a})");
     public int Fun02166ef8(int code) => Note($"FUN_02166ef8({code})");
     public int Fun02166f04(int code) => Note($"FUN_02166f04({code})");
-    public void OptionAction(int code) => Note($"option action {code}");
-    public void Fun0207367c(int a) => Note($"FUN_0207367c({a})");
     public void BattleBookkeeping(uint address, int arg = 0) => Note($"FUN_{address:x8}({arg})");
 }

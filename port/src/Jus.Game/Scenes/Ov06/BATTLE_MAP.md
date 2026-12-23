@@ -233,6 +233,9 @@
   → floor callbacks 0x9F000 (FUN_02083F94, list 0 of FUN_02083B74) → move step 0xA1000 → joints 0xA2000 → floor records
   0xA4000 → walls (+0xFC) and the stage contact (+0x104) — the manager task FUN_0207FB60 is at 0xA5000. Kind 6 in the
   stage contact is the conveyor (FUN_02162A1C, map +0x20), not the moving floors.
+- Moving floor sprites (2026-12-23): `BattleMapFloorSprites.cs` (BattleMapMoveFloorInit 0x02085D74 → FUN_02085AAC: stage/<name>_floor.aar,
+  motion 0x401100 + image, DrawPrio 0xA3000). Before, the floors carried characters but were not drawn, and the ones that vanish
+  never switched. The J Galaxy stage preview uses them too.
 - Object manager and shots (2026-11-18, agent A): `BattleObj.cs` (Battle_ObjManCreate 0x02083204: pool, categories
   FUN_02083CD8 / FUN_0208369C, update lists 0x9C000 / 0x9F000, cleanup 0xA3000, FUN_02083810), `BattleObjShot.cs`
   (Battle_ObjShotManCreate 0x0216A7BC, task 0x88000; object shot types 0/15/21/22), wired in `BattleScene.Objects.cs`

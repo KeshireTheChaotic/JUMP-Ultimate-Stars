@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov00;
 using Jus.Game.Scenes.Ov01;
 using Jus.Game.Scenes.Ov05;
 
@@ -14,7 +15,7 @@ public sealed class JArenaRankMenuJob : IJArenaJob
     private readonly JusGame _game;
     private readonly TileBackground _bg,_arena;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _items,_titles,_buttons;
-    private readonly JArenaInfoPanel _info;
+    private readonly CommonInfo _info;
     private readonly Ov05MessageWindow _window;
     private readonly PadRepeat _repeat=new();
     private readonly SpriteActor[] _title;
@@ -43,16 +44,23 @@ public sealed class JArenaRankMenuJob : IJArenaJob
         _titles=VsSceneArt.Bank(r,0x800000);
         _buttons=VsSceneArt.Bank(r,0x510000);
         _title=Enumerable.Range(0,3).Select(k=>new SpriteActor(_titles.Bank,_titles.Motions,0x800001+2*k){X=64,Y=106}).ToArray();
-        _info=new JArenaInfoPanel(_game,2,1,-1);
+        _info=new CommonInfo(_game,2,-1,title: 1);
         ShowInfo();
         _window=new Ov05MessageWindow(_game,CommWinMessages.Load(_game.Platform.Assets),host.Font);
         _game.Fade.Start(FadeKind.FromBlack,1);
     }
 
-    private void ShowInfo()=>_info.SetMessage(Cursor==3?(_fourth?0x30:0x31):0x2D+Cursor);
-    private void Move(int delta)
+    /// <summary>FUN_021502D8: the help message of the focused item (table 0x0215D498); 0x30 for the fourth tournament once
+    /// it is open.</summary>
+    private void ShowInfo()
     {
-        Cursor=(Cursor+delta+5)%5;
+        if(Cursor==3&&_fourth)_info.Show(0x30);
+        else if(JArenaScene.Message(_game,0x0215D498,Cursor) is >=0 and var message)_info.Show(message);
+    }
+    public int Message=>_info.Message;
+    private void Focus(int item)
+    {
+        Cursor=(item+5)%5;
         ShowInfo();
         _game.Platform.Sound.PlayEffect(0x78,3);
     }
@@ -85,13 +93,15 @@ public sealed class JArenaRankMenuJob : IJArenaJob
                 if(_game.Fade.Step()&&_frame>=24)_phase=1;
                 break;
             case 1:
-                if((keys&(uint)PadButtons.Up)!=0)Move(-1);
-                else if((keys&(uint)PadButtons.Down)!=0)Move(1);
-                if((input.Trigger&PadButtons.B)!=0)
+                if((keys&(uint)PadButtons.Up)!=0)Focus(Cursor-1);
+                else if((keys&(uint)PadButtons.Down)!=0)Focus(Cursor+1);
+                if((input.Trigger&PadButtons.B)!=0||JArenaScene.TouchesButton(input))   // box 0x0215DCE0
                 {
                     p.Sound.PlayEffect(0x78,1);Finish(0);
                 }
                 else if((input.Trigger&PadButtons.A)!=0)Confirm();
+                else for(int i=0;i<5;i++)                                             // box 0x0215DCD8
+                    if(JArenaScene.Touches(input,184,42+27*i,(-0x40,-0xC,0x40,0xC))){if(i==Cursor)Confirm();else Focus(i);break;}
                 break;
             case 2:
             case 3:

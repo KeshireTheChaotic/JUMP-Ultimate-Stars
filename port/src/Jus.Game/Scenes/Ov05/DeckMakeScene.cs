@@ -62,6 +62,8 @@ public sealed class DeckMakeScene : ISceneTask
     public KomaEdit? Editor=>_editor;
     public KomaHelp? Help=>_help;
     public int StatePage=>_state.Page;
+    /// <summary>The top page's deck y and +0x469 (its screen change is over).</summary>
+    public (int DeckY,bool Ready) PageChange=>(_state.DeckY,_state.Ready);
     public (int Base,int Effective,int SP,int FaceMotion)? Status=>_state.Status;
     private KomaRecord? _chosen;          // +0xC / +0x34
 
@@ -90,6 +92,7 @@ public sealed class DeckMakeScene : ISceneTask
             game.Platform.Log($"DeckMake: list art unavailable ({e.Message})");
         }
         _state=new KomaStateView(game,_deck,_deck.Shapes,_names,_font,0);
+        _state.SetStock(game.Globals.Session.EditorStock);     // FUN_02155310(state, FUN_02070690())
         _list = new KomaList(game, _deck, _names, _font, 0, 0, game.Globals.Session, _res);
         _panels=new(_game,_list,_res,_font,0);
         _list.SetCallback((ev, arg, entry) => ListEvent(ev, arg, entry));   // FUN_0214fdb0(list, FUN_0214e8e0, work)
@@ -128,10 +131,10 @@ public sealed class DeckMakeScene : ISceneTask
         _window.Update();
         _help?.Update(_game.Platform.Input);
         if(_editor is {} edit){edit.Update(_game.Platform.Input);_state.RefreshDeck();}   // locked while KomaHelp runs (FUN_021590b0)
-        else if(_help is not null){}
+        else if(_help is not null)_list?.AdvanceFocusArt();    // the input is locked, the sprites go on
         else if(_step is not null||_panels?.Update(_game.Platform.Input)!=true)_list?.Update();
+        _state.Update();                                       // all tasks have priority 0x80000: the newest runs first, the scene last
         _step?.Invoke();
-        _state.Update();
         Draw();
     }
 
@@ -187,8 +190,9 @@ public sealed class DeckMakeScene : ISceneTask
                 _editor.Hold(_chosen);                         // FUN_0215a6a8(edit, +0xC, -0x10, 0)
                 _chosen = null;
                 _state.SetMode(1);                             // FUN_02154f78(state)
+                _game.Fade2.Reset(main: false);                // FUN_02073800
                 _game.Platform.Sound.PlayEffect(0x78, 6);
-                _step = null;                                  // FUN_0214f0fc waits on KomaState → FUN_0214eb48
+                _step = () => { if (_state.Ready) _step = null; };   // FUN_0214f0fc → FUN_0214eb48
             });
         };
     }
@@ -231,10 +235,12 @@ public sealed class DeckMakeScene : ISceneTask
         edit.TransferStock(_game.Globals.Session.EditorStock);
         _cell = edit.Cell;
         _editor = null;                                        // FUN_02158e20
+        _state.SetStock(_game.Globals.Session.EditorStock);    // FUN_02155310
         _editing = false;
+        _game.Fade2.Start(0xF, 0);                             // FUN_02073ef0(0xf, 0)
         _step = Frames(2, () =>
         {
-            OpenList(enable: false);
+            OpenList();
             _step = () => { _list?.Enable(); _step = null; };  // FUN_0214f220
         });
     }
@@ -248,21 +254,23 @@ public sealed class DeckMakeScene : ISceneTask
     {
         if (from == 0) _list?.Disable();
         else _editor?.LockInput(true);
-        _step = Frames(2, () =>
+        _state.Close();                                        // FUN_0215502c
+        var open = Frames(2, () =>
         {
             _help = new KomaHelp(_game, from);
             _step = () =>
             {
                 if (_help is not { Finished: true }) return;
-                if (from == 1) _editor?.ShowSelect(true);      // FUN_02150128(list, 1) is not translated
+                if (from == 1) _editor?.ShowSelect(true); else _list?.ShowSelect(true);
                 _step = Frames(10, () =>
                 {
-                    if (from == 1) _editor?.ShowSelect(false);
+                    if (from == 1) _editor?.ShowSelect(false); else _list?.ShowSelect(false);
                     _help?.Destroy();                          // FUN_0215de50
                     _help = null;
                     _step = Frames(2, () =>
                     {
-                        _state = new KomaStateView(_game, _deck, _deck.Shapes, _names, _font, from);
+                        _state = new KomaStateView(_game, _deck, _deck.Shapes, _names, _font, from, fade: true);
+                        _state.SetStock(_game.Globals.Session.EditorStock);
                         if (from == 0)
                         {
                             _list?.FocusList();                // FUN_0214fe9c
@@ -282,6 +290,7 @@ public sealed class DeckMakeScene : ISceneTask
                 });
             };
         });
+        _step = () => { if (_state.Ready) _step = open; };     // FUN_0214f2b0
     }
 
     // ---- scene task steps ----
@@ -384,22 +393,23 @@ public sealed class DeckMakeScene : ISceneTask
         Finished = true;
     }
 
-    private void OpenList(bool enable)
+    private void OpenList()
     {
-        _list=new KomaList(_game,_deck,_names,_font,0,_lastSelected,_game.Globals.Session,_res);
+        _list=new KomaList(_game,_deck,_names,_font,0,_lastSelected,_game.Globals.Session,_res,fadeIn:true);
         _panels=new(_game,_list,_res,_font,0);_list.SetCallback(ListEvent);
-        if(enable){_list.Enable();_list.FocusList();AlWidgetState.InputLockAll=false;}
     }
     private void Draw()
     {
         var p=_game.Platform;
         _state.Draw(p.TopScreen);
+        if(_help is null)LayerFade.Shade(p.TopScreen,_game.Fade2.Main.Value);   // kinds 6 / 7: the main display
         if(_editor is {} edit)edit.Draw(p.BottomScreen);
         else
         {
             p.BottomScreen.Clear(0xFF000000);
             if(_listBg is {} bg&&_list is {} list)list.DrawRowsBackground(bg,p.BottomScreen);
             _list?.Draw(p.BottomScreen,_panels?.Mode==0);_panels?.Draw(p.BottomScreen);
+            if(_game.Fade2.Sub is {Mask:0x3F} sub)LayerFade.Shade(p.BottomScreen,sub.Value);   // kinds 0xF / 0x10
         }
         _help?.Draw(p.TopScreen,p.BottomScreen);
         _window.Draw(p.BottomScreen);

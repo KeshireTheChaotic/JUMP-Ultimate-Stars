@@ -15,8 +15,8 @@ namespace Jus.Game.Scenes.Ov01;
 /// <para>Buttons: ALWidgetImp::Create 0x0214D77C with the records at ov01 0x0216BA7C (3 × 0x28: +0 idle motion, +4 pressed
 /// motion, +8 bank, +0xC/+0x10/+0x14 position, +0x18 collision box, +0x20 end handler for flag 4, +0x24 shortcut key
 /// FUN_021B77A8; +0xB1 = 1, +0xAB = 0), bank 0x510000 (common/button.aar), DrawPrio 0x20000, in group +0x24 on display
-/// 0x0203B3F4. Their position and box are all zero in the ROM, so the cells (all drawn up-left of the origin) are off
-/// screen and the box is empty: the buttons work through their keys only.</para>
+/// 0x0203B3F4. The static initializer FUN_0216A140 fills in the positions, B (0x100, 0xC0), A (0xCE, 0xC0) and Start
+/// (0x9C, 0xC0), and the boxes (−0x30, −0x10, 0, 0). +0xAA = 1: a touch presses at once.</para>
 /// <list type="bullet">
 /// <item>B (0x20): idle 0x510000, pressed 0x510001 → 0x0214D3A4: SE 0x78/1, +0x3C = 2, 0x021B65CC, 0x0214D318.</item>
 /// <item>A (0x10): idle 0x510014, pressed 0x510015 → 0x0214D3D4: FUN_0207538C (<see cref="Ov06.BattleMission.Apply"/>) and
@@ -83,9 +83,11 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
         // the buttons (records 0x0216BA7C; position and box zero)
         var bank = new DstxBank(res.Read(0x510000, (byte)'@'));
         var motions = new AlmtMotionSet(res.Read(0x510000, (byte)'A'));
-        SpriteWidget Button(Stage s, int idle, int pressed, Action end)
+        SpriteWidget Button(Stage s, int x, int idle, int pressed, Action end)
         {
             var w = s.Add(new SpriteWidget(bank, motions, idle) { DrawPrio = 0x20000 });
+            w.SetPixelPosition(x, 0xC0);                                   // FUN_0216A140
+            w.TouchBox = (-0x30, -0x10, 0, 0);
             w.State.SetIdleMotion(idle);                                   // 0x021B3F78
             w.State.SetPressedMotion(pressed);                             // 0x021B3FC4
             w.State.SetStateMotion(3, idle);                               // 0x021B3FB0
@@ -93,10 +95,10 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
             w.State.OnEnd(4, end);                                         // 0x021B6760(…, 4, handler)
             return w;
         }
-        _bButton = Button(_sub, 0x510000, 0x510001, Cancel);              // 0x0214D3A4
-        _aButton = Button(_sub, 0x510014, 0x510015, Confirm);             // 0x0214D3D4
-        _pageButton = Button(_sub, 0x510006, 0x510007, () => ChangePage(0x510008));   // 0x0214D50C
-        _backButton = Button(_main, 0x510008, 0x510009, () => ChangePage(0x510006));  // 0x0214D594
+        _bButton = Button(_sub, 0x100, 0x510000, 0x510001, Cancel);              // 0x0214D3A4
+        _aButton = Button(_sub, 0xCE, 0x510014, 0x510015, Confirm);             // 0x0214D3D4
+        _pageButton = Button(_sub, 0x9C, 0x510006, 0x510007, () => ChangePage(0x510008));   // 0x0214D50C
+        _backButton = Button(_main, 0x9C, 0x510008, 0x510009, () => ChangePage(0x510006));  // 0x0214D594
         _backButton.Visible = false;                                      // group +0x28 hidden
         if (PageButtonHidden)
         {
@@ -151,6 +153,9 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
                     _clearListPage = !_clearListPage;
                     if (_clearListPage) View.Leave();                         // 0x0214D61C: FUN_021C35FC
                     else View.Return();                                       // 0x0214D6CC: FUN_021C3564
+                    _bButton.Visible = _aButton.Visible = !_clearListPage;    // the groups' vfunc 0xD8: +0x24, +0x28
+                    _pageButton.Visible = !_clearListPage && !PageButtonHidden;
+                    _backButton.Visible = _clearListPage;
                     _game.Fade.Start(FadeKind.FromBlack, 1);
                     _phase = Phase.FadeFromOtherPage;
                 }
@@ -175,16 +180,21 @@ public sealed class JGalaxyStageInfoScene : ISceneTask
     private void HandleInput()
     {
         if (AlWidgetState.InputLockAll) return;
-        var trigger = _game.Platform.Input.Trigger;
+        var input = _game.Platform.Input;
+        var trigger = input.Trigger;
+        bool Touched(SpriteWidget w) => input.TouchTrigger && w.Contains(input.TouchX, input.TouchY);   // +0xAA = 1
         if (_clearListPage)
         {
-            if (!_group2Locked && trigger.HasFlag(PadButtons.Start)) Press(_backButton);
+            if (!_group2Locked && (trigger.HasFlag(PadButtons.Start) || Touched(_backButton))) Press(_backButton);
             return;
         }
         if (_group1Locked) return;
         if (trigger.HasFlag(PadButtons.B)) Press(_bButton);                   // key 0x20
         else if (trigger.HasFlag(PadButtons.A)) Press(_aButton);              // key 0x10
         else if (trigger.HasFlag(PadButtons.Start) && !PageButtonHidden) Press(_pageButton);   // key 0x8000
+        else if (Touched(_bButton)) Press(_bButton);
+        else if (Touched(_aButton)) Press(_aButton);
+        else if (!PageButtonHidden && Touched(_pageButton)) Press(_pageButton);
     }
 
     private static void Press(SpriteWidget w) => w.State.SetState(w, 4);

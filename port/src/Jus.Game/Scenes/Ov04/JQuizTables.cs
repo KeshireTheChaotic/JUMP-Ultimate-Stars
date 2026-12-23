@@ -10,7 +10,8 @@ namespace Jus.Game.Scenes.Ov04;
 /// - 0x021603E4: 3 × u32, the question count of each top-menu item (FUN_0214F518 stores
 ///   <c>table[item]</c> as the round length through FUN_0214F568; FUN_0214F554 reads its low byte).
 /// - 0x02160520: 10 × s16, the categories JQuizJGalaxyMode_Add 0x0215A128 draws the story round from.
-/// - The main screen: time gauge 0x02160410, time plate 0x02160500, marker colours 0x021603F4. The battle: rank bubble
+/// - The main screen: time gauge 0x02160410, time plate 0x02160500, marker colours 0x021603F4. The
+///   single result: pictures 0x0216055C. The battle: rank bubble
 ///   0x02160510, J Power graph 0x02160534, answer sign 0x021605A8 / 0x021605B0, points by rank 0x021605B8, rules 0x021619D8.
 /// </summary>
 [Net.SharedInSnapshots]
@@ -22,6 +23,8 @@ public sealed class JQuizTables
     public required (int X, int Y, int Kind)[] Gauge { get; init; }
     /// <summary>0x02160500: plate, point and three digits {x, y, motion}.</summary>
     public required (int X, int Y, int Motion)[] TimePlate { get; init; }
+    /// <summary>0x0216055C: the back plate's picture of the single result for each item.</summary>
+    public required int[] ResultPictures { get; init; }
     /// <summary>0x021603F4: the marker's three colours, for set 0 and 1.</summary>
     public required ushort[] MarkerColours { get; init; }
     /// <summary>0x02160510 {x, y, prio}.</summary>
@@ -60,6 +63,7 @@ public sealed class JQuizTables
             Points = [.. Raw("021605B8").Select(b => (sbyte)b)],
             Rules = [.. q.GetProperty("rules").EnumerateArray().Select(r => r.EnumerateArray().Select(l => l.GetString() ?? "").ToArray())],
             QuestionCounts = [.. Enumerable.Range(0, counts.Length / 4).Select(i => (int)BinaryPrimitives.ReadUInt32LittleEndian(counts.AsSpan(i * 4)))],
+            ResultPictures = [.. Enumerable.Range(0, 3).Select(i => BinaryPrimitives.ReadInt32LittleEndian(Raw("0216055C").AsSpan(i * 4)))],
             StoryCategories = [.. Enumerable.Range(0, cats.Length / 2).Select(i => BinaryPrimitives.ReadInt16LittleEndian(cats.AsSpan(i * 2)))],
         };
     }

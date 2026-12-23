@@ -5,12 +5,12 @@ namespace Jus.Game.Tests;
 
 public sealed class ResultTests
 {
-    private static int Run(FakePlatform p, ResultScene scene, Func<int, PadButtons>? f = null, int limit = 230)
+    private static int Run(FakePlatform p, ResultScene scene, Func<int, PadButtons>? f = null, int limit = 230, int touchAt = 0)
     {
         var state = default(InputState);
         for (int n = 1; n <= limit; n++)
         {
-            state = InputState.Next(state, f?.Invoke(n) ?? 0, false, 0, 0);
+            state = InputState.Next(state, f?.Invoke(n) ?? 0, n == touchAt, 230, 185);
             p.Input = state;
             scene.Update();
             if (scene.Finished) return n;
@@ -18,8 +18,10 @@ public sealed class ResultTests
         return -1;
     }
 
-    [Fact]
-    public void SinglePlayerTimelineEnablesTheNextButtonThenAExits()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SinglePlayerTimelineEnablesTheNextButtonThenAOrATouchExits(bool touch)
     {
         var p = new FakePlatform();
         var game = new JusGame(p, new TestExternals());
@@ -37,7 +39,7 @@ public sealed class ResultTests
         Assert.False(scene.NextEnabled);                                // 0x021663B0 counts 180 frames
         Run(p, scene, limit: 20);
         Assert.True(scene.NextEnabled);
-        Assert.True(Run(p, scene, f => f == 2 ? PadButtons.A : 0, limit: 40) > 2);
+        Assert.True(Run(p, scene, f => f == 2 && !touch ? PadButtons.A : 0, limit: 40, touchAt: touch ? 2 : 0) > 2);
         Assert.Contains((0x78, 0), p.SoundLog.Effects);
         Assert.Equal(0, game.Globals.Director.ExitCode);               // +0x95
     }
@@ -98,5 +100,6 @@ public sealed class ResultTests
         Assert.False(scene.PlatesShown);
         Run(p, scene, limit: 4);
         Assert.True(scene.PlatesShown);
+        CommuFriendPagesTests.Snapshot(p, "rs1");
     }
 }

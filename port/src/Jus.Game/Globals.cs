@@ -251,6 +251,25 @@ public sealed class SaveWork
     /// <summary>FUN_02070F94: the number of owned koma among ids 0..0x39F.</summary>
     public int KomaOwnedCount() => Enumerable.Range(0, 0x3A0).Count(KomaOwned);
 
+    /// <summary>Set bit <paramref name="n"/> of the bit arrays at <paramref name="offsets"/> when it is clear in the first;
+    /// then 0x020B02AC and FUN_02073114(offset, 4) for each. The setters of this kind: FUN_02071240 (+0x8E4),
+    /// FUN_02071360 (+0x8F4, +0x968), FUN_020712C8 (+0x9DC, +0x9E4), FUN_020718FC (+0x9EC, +0x9F8), FUN_02071790 and
+    /// others. False when the bit was set already.</summary>
+    public bool SetBits(int n, params ReadOnlySpan<int> offsets)
+    {
+        int word = (n >> 5) * 4;
+        uint bit = 1u << (n & 31);
+        if ((BitConverter.ToUInt32(Image.Data, offsets[0] + word) & bit) != 0) return false;
+        foreach (int offset in offsets)
+        {
+            uint value = BitConverter.ToUInt32(Image.Data, offset + word) | bit;
+            BitConverter.TryWriteBytes(Image.Data.AsSpan(offset + word), value);
+            Dirty.Add((offset + word, 4));
+        }
+        AutoSaveRequested = true;
+        return true;
+    }
+
     /// <summary>FUN_0207120c(flags, requestSave): set progress flags; optionally request an autosave.</summary>
     public void SetProgressFlags(uint flags, bool requestSave)
     {

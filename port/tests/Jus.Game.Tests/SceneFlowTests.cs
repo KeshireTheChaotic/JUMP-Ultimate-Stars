@@ -41,17 +41,13 @@ internal sealed class FakePlatform : IPlatform
 internal sealed class TestExternals : ISceneExternals
 {
     public bool CommBoot;
-    public int TitleResult;
     public bool BootedForCommunication => CommBoot;
     public void ReseedRandom() { }
-    public int TitleStartGame() => TitleResult;
     public int Fun020703b8(int arg) => 0;
     public void Fun020703c8(int a, int b) { }
     public void Fun0207231c(int a) { }
     public int Fun02166ef8(int code) => 0;
     public int Fun02166f04(int code) => 0;
-    public void OptionAction(int code) { }
-    public void Fun0207367c(int a) { }
     public void BattleBookkeeping(uint address, int arg = 0) { }
 }
 
@@ -87,6 +83,13 @@ public sealed class SceneFlowTests
 
     private DirectorWork D => _game.Globals.Director;
 
+    /// <summary>Boot with a game that has been set up before (progress flag 2), so the title leads to the main menu.</summary>
+    private void StartAgain()
+    {
+        _game.Start();
+        _game.Globals.Save.ProgressFlags = 2;
+    }
+
     [Fact]
     public void EverySceneIsThere()
     {
@@ -116,14 +119,13 @@ public sealed class SceneFlowTests
     [Fact]
     public void TitleWithNothingNewGoesToMainMenuElseScene14ReturningToMenu()
     {
-        _game.Start();
+        StartAgain();
         Run(0, 0, 0);
         _codes.Enqueue(0);
         _game.Frame();                     // Title exit (code 0): FUN_02070518() == 0 → scene 3
         Assert.Equal(3, D.SceneId);
 
         var other = new SceneFlowTests();
-        other._x.TitleResult = 1;
         other._game.Start();
         other.Run(0, 0, 0, 0);
         Assert.Equal(0xE, other.D.SceneId);
@@ -133,7 +135,7 @@ public sealed class SceneFlowTests
     [Fact]
     public void MainMenuDeckSelectSetsBackAndArgAndRemembersCursor()
     {
-        _game.Start();
+        StartAgain();
         Run(0, 0, 0, 4);                   // Copyright, Opening, Title → main menu, which exits with 4
         _game.Frame();                     // menu exit runs, scene 4 is created
         Assert.Equal(4, D.SceneId);

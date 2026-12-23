@@ -46,14 +46,12 @@ namespace Jus.Game.Scenes.Ov05;
 /// - Mode 3: a friend code goes on the friend list (<see cref="WiFiGame.AddFriendCode"/>); message 0x34 / 0x35 / 0x36 / 0x46.
 /// - Mode 4: <see cref="DeckPassword.Check"/> (FUN_02161D6C) and <see cref="DeckPassword.Store"/>.
 ///
+/// The focus skins (ALWidgetBase::RegistSkin 0x021B3B7C; draw links FUN_02160B50 / 0x02160BA8 / 0x02160C00): control record
+/// +0x20: 1 = 0x801011, 2 = 0x801012 at (0, −1), keys 0x801010 at (1, 0) with CommonPaletteAnime kind 5 on colour 0x41, on
+/// the focused widget of the focused group (0x021B6044: box (0, 0, w, h)). FUN_02160C58 plays the SE with the engine's timing
+/// (<see cref="FocusFollow{T}"/>), the keys' FUN_02160CBC none.
+///
 /// Not translated:
-/// - The focus skins (ALWidgetBase::RegistSkin 0x021B3B7C with the draw links FUN_02160B50 / 0x02160BA8 / 0x02160C00,
-///   their callbacks FUN_02160C58 / FUN_02160CBC, and the per-control instances FUN_021B7744): the port draws the
-///   registered skin sprite (control record +0x20: 1 = 0x801011, 2 = 0x801012 at (0, −1); keys 0x801010 at (1, 0)
-///   with CommonPaletteAnime kind 5 on colour 0x41) on the focused widget of the focused group. FUN_02160C58's SE follows
-///   the engine's timing (<see cref="FocusFollow{T}"/>).
-/// - Whether 0x80000002 (repeat) pad messages reach the shortcut controls (vfunc_31 0x021B6470; the listener list of
-///   FUN_02028F98 is not read): shortcuts fire on the trigger only (0x021B54C4).
 /// - Layer composition: BG priorities from the create calls (mode_bg 0, txt_bg 3, text BG1 0; input_bg 3, font 2);
 ///   the OBJ priority bits are not read, sprites are drawn above the BGs by DrawPrio. No window clips the text.
 /// </summary>
@@ -403,9 +401,9 @@ public sealed class InputScene : ISceneTask
             else if ((rep & 0x10) == 0) Follow(leaf, rep);                   // 0x80000002, +0xA4 = 1
         }
         _follow.Update(SkinFollow);
-        foreach (var w in _controls)                                         // 0x021B54C4: +0xC0 shortcut masks on the trigger
+        foreach (var w in _controls)                                         // FUN_021B6470: +0xC0 shortcut masks on 0x80000002
         {
-            if (w is null || w.Shortcut == 0 || (trg & (uint)w.Shortcut) != (uint)w.Shortcut || Locked(w)) continue;
+            if (w is null || w.Shortcut == 0 || (rep & (uint)w.Shortcut) != (uint)w.Shortcut || Locked(w)) continue;
             if (!w.Aa && !w.Focus) { SetFocus(w); FocusGroup(w.G); continue; }
             if (w.Ab) { SetFocus(w); FocusGroup(w.G); }
             Press(w);

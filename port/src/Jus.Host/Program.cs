@@ -18,6 +18,7 @@ namespace Jus.Host;
 ///   --present-capture file       with --frames: write the last presented frame as it is in the swap chain.
 ///   --resize "WxH@N,…"           set the client area to W x H at frame N (0x0 minimises), for testing.
 ///   --wifi-server s  the Wi-Fi server: empty = WiiLink WFC, dns:1.2.3.4 = another DNS server, else one address for all;
+///   --player-name s  the player's name (up to 10 characters) in place of the one in the save;
 ///   --frames N     run N frames, then exit (for tests); --press injects buttons at given frames;
 ///   --snapshot     writes top.bmp/bottom.bmp of the last frame.</summary>
 internal static class Program
@@ -110,7 +111,7 @@ internal static class Program
         var save = new FileSave(opt.SavePath ?? Path.Combine(data, "JUS.sav"), seed);
         // native SDAT player on the default output device; scripted runs (--frames) and --mute stay silent
         using var sound = opt.Frames is null && !opt.Mute ? HostSound.TryCreate(assets, output: true, logLine) : null;
-        _platform = new HostPlatform(top, bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine);
+        _platform = new HostPlatform(top, bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName };
         using var presenter = PresenterFactory.Create(opt.Renderer, _hwnd, logLine);
         _presenter = presenter;
         var game = new JusGame(_platform);
@@ -366,10 +367,12 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
 
     /// <summary>--wifi-server; null = jus.json / WiiLink WFC.</summary>
     public string? WifiServer { get; init; }
+    /// <summary>--player-name; null = jus.json / the save's name.</summary>
+    public string? PlayerName { get; init; }
 
     public static Options Parse(string[] args)
     {
-        string? wifiServer = null;
+        string? wifiServer = null, playerName = null;
         long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
         int? scale = null; bool? fullscreen = null;
@@ -389,6 +392,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
                 case "--wifi-server": wifiServer = args[++i]; break;
+                case "--player-name": playerName = args[++i]; break;
                 case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); break;
                 case "--fullscreen": fullscreen = true; break;
                 case "--windowed": fullscreen = false; break;
@@ -413,7 +417,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer, PlayerName = playerName };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

@@ -29,10 +29,10 @@ namespace Jus.Game.Scenes.Ov05;
 ///   handlers), fade from black (2, 1), music FUN_020734E0(4) + FUN_0207361C(4, 0). Task 0x02163200 waits for the
 ///   fade, focuses groups +0x78/+0x80 and the root widget, and unlocks input (0x021B65CC).</item>
 /// </list>
-/// Not translated: the cursor's position source (skin +0xA0/+0xA2, read by FUN_02163900; the port places it on the
-/// focused widget), where FUN_020769CC puts the preview koma in its deck (the port draws it at its shape cells from the
-/// display offset (8, 0), FUN_0207903C), and the exact BG/OBJ priority composition of both screens (the port draws
-/// BGs back to front, then objects by draw priority).</summary>
+/// The cursor sits on the focused widget: 0x021B6044 hands the skin the box (0, 0, width, height) of that widget. The
+/// preview koma is entry 0 of a cleared deck record (FUN_02078AA0: position byte 0), so it lies at cell (0, 0) of the display
+/// at (8, 0) (FUN_0207903C). Not translated: the exact BG/OBJ priority composition of both screens (the port draws BGs back
+/// to front, then objects by draw priority).</summary>
 public sealed class JPowerScene : ISceneTask
 {
     private const int RootWidget = 15;                // the port's index for the root widget +0xC4

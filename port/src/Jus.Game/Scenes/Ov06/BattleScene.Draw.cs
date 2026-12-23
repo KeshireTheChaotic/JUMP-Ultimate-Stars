@@ -11,6 +11,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// +0x14 = 0xA2 from FUN_0215F3E0) → OBJ priority 2. Draw-list sequence: inserted at creation in player order
 /// (Battle_CharaCreate per player), re-inserted when shown again (FUN_0215F3C0 / FUN_0215F364 → vfunc 0xD8(1) →
 /// FUN_02014AE0, e.g. the invincibility blink of FUN_0215A978) and when the koma switch shows the new koma's node.</item>
+/// <item>Moving floors (OBJ): <see cref="BattleMapFloorSprites"/>, DrawPrio 0xA3000, behind the characters.</item>
 /// <item>3D layer: the HUD window and markers (Battle_WindowCreate 0x02153F68 / Battle_MarkerCreate 0x02167F20 on
 /// display 0x0203B404, DrawPrio 0x48 / 0x49 / 0x4C), the tutorial's top stage (Battle_TutorialCreate 0x02150FA0), the
 /// effects (<see cref="BattleEffects"/>), shots (0x8A000) and gimmick objects (0x89000). Items 0x4E000 / boxes 0x4F000 and
@@ -85,6 +86,14 @@ public sealed partial class BattleScene
                 if (!node.Visible) continue;
                 var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
                 list.Add((e.Order, new(e.Order.DrawPrio, 0xFF, s => node.Draw(s, sx, sy), node.TaskGroup)));   // 0x10 << p (FUN_0215F3E0)
+            }
+        if (_floors is not null && _floorSprites is { } sprites)                    // FUN_02085AAC(…, 0x400, 0xA3)
+            for (int i = 0; i < sprites.Actors.Count; i++)
+            {
+                var a = sprites.Actors[i];
+                var m = _floors.Floors[i].Move;
+                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                list.Add((_floorOrder[i], new(BattleMapFloorSprites.DrawPrio, 0xFF, s => { a.X = sx; a.Y = sy; a.Draw(s); }, BattleMapFloorSprites.TaskGroup)));
             }
         return Sorted(list).Where(DrawGroupShown);
     }

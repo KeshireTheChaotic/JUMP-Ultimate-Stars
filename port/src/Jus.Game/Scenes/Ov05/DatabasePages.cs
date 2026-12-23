@@ -53,6 +53,18 @@ public sealed class DbList(AlftFont font, int x, int y, int width, int height)
     public Action? CursorMoved;                              // the skin's follow function (vfunc 0x168), at once
     public AlftFont Font => font;
 
+    /// <summary>The scroll bar (FUN_021697D4 with the thumb FUN_02169998; FUN_0216CC74 with FUN_0216CE3C), hidden while all rows
+    /// fit. The sprites are 0x800000 / 0x800004 / 0x800002 of database/scroll_obj.aar.</summary>
+    public ScrollBar Bar { get; } = new(height, 0xE, 0x20) { Box = (-7, 0, 7, height), ThumbBox = (-7, 0, 7, 0x20) };
+
+    /// <summary>vfunc_31 0x021AC85C. The scene sets no key sound (DAT_021D514C); the skin's follow function plays it.</summary>
+    public void Scrolled(ScrollCommand command, int value)
+    {
+        if (command == ScrollCommand.Row) SetScroll(ScrollRow + value, wrap: true);
+        else if (command == ScrollCommand.Page) Page(value);
+        else if (command == ScrollCommand.To && value != ScrollRow) SetScroll(value);
+    }
+
     public void Add(byte[] text, int value) => Rows.Add((text, value));
     public void Clear() { Rows.Clear(); Cursor = 0; Scroll = 0; }
     public void Replace(int row, byte[] text) => Rows[row] = (text, Rows[row].Value);
@@ -77,11 +89,10 @@ public sealed class DbList(AlftFont font, int x, int y, int width, int height)
         CursorMoved?.Invoke();
     }
 
-    /// <summary>vfunc 0x1A0 = FUN_021AD7C8 with mode 0.</summary>
-    public void SetScroll(int row)
+    /// <summary>vfunc 0x1A0 = FUN_021AD7C8; <paramref name="wrap"/> is its mode 1.</summary>
+    public void SetScroll(int row, bool wrap = false)
     {
-        if (row < 0 || Rows.Count < VisibleRows) row = 0;
-        else if (Rows.Count - VisibleRows < row) row = Rows.Count - VisibleRows;
+        row = ScrollBar.Target(row, Rows.Count, VisibleRows, wrap);
         int scroll = row * RowHeight;
         if (scroll == Scroll) return;
         Scroll = scroll;
@@ -287,7 +298,9 @@ public abstract class DbPage
         var input = G.Platform.Input;
         uint trg = (uint)input.Trigger;
         uint rep = trg | _pad.Update((uint)input.Held);
-        if (input.TouchEdge()) Touch(input);
+        var bar = TouchBar(input);
+        if (bar.Hit) Widgets.First(w => w.List is not null).List!.Scrolled(bar.Command, bar.Value);
+        else if (input.TouchEdge()) Touch(input);
         if (Focus is { } leaf && !Locked(leaf))
         {
             if (leaf.List is { } l) ListKeys(leaf, l, trg, rep);
@@ -302,6 +315,29 @@ public abstract class DbPage
             if (w.Ab) SetFocus(w);
             Press(w);
         }
+    }
+
+    private (bool Hit, ScrollCommand Command, int Value) TouchBar(InputState input)
+    {
+        if (Widgets.FirstOrDefault(w => w.List is not null) is not { List: { } l } listWidget) return default;
+        l.Bar.Place(l.ScrollRow, l.Rows.Count, l.VisibleRows);
+        (l.Bar.X, l.Bar.Y) = (RootX + l.X + l.Width + 8, RootY + l.Y);
+        return l.Bar.Touch(input, Locked(listWidget));
+    }
+
+    private SpriteActor[]? _barSprites;
+
+    /// <summary>The page's scroll bar: arrows at its margins, the thumb 0x10 below its node, DrawPrio 0x5F.</summary>
+    protected void DrawBar(DbScreen screen, DbList l)
+    {
+        _barSprites ??= [Sprite(0x800000, 0x800000), Sprite(0x800000, 0x800004), Sprite(0x800000, 0x800002)];
+        var bar = l.Bar;
+        bar.Place(l.ScrollRow, l.Rows.Count, l.VisibleRows);
+        if (!bar.Visible) return;
+        int x = RootX + l.X + l.Width + 8, y = RootY + l.Y;
+        Put(screen, _barSprites[0], x, y + 0xE, 0x5F);
+        Put(screen, _barSprites[1], x, y + bar.Length - 0xE, 0x5F);
+        Put(screen, _barSprites[2], x, y + bar.Thumb + 0x10, 0x5F);
     }
 
     private void Touch(InputState input)
@@ -865,6 +901,7 @@ public sealed class ListPage : DbPage
         }
         bottom.ThreeDPriority(2);
         _list.Draw(bottom, rx + _list.X, ry + _list.Y, 6);
+        DrawBar(bottom, _list);
         Put(bottom, _title, 0x80, 0, 0x1F);
         if (_kindSprite is not null) Put(bottom, _kindSprite, rx + (_kind == 1 ? 0x10 : 0x12), ry + 0x20, 0x5F);
         DrawWidget(bottom, _back);
@@ -1073,14 +1110,15 @@ public sealed class PersonalPage : DbPage
         if (names.Count - 1 < p) p = names.Count - 1;
         int loc = work[0x35];
         if (!S.Locations!.Check(loc)) { s.Halt($"Database: location {loc} is outside bin/location.bin (FUN_02075678)"); return; }
-        _textBytes[0] = CStr(save[..0x14]);                                    // FUN_02051890(save, buf, 0x14), vfunc 0x6C(−1)
+        _textBytes[0] = save[..0x14].ToArray();                                // UTF-16: FUN_02051890(save, buf, 0x14), vfunc 0x6C(−1)
         _textBytes[1] = Limit(names.String(p, 0), 0xC);                        // FUN_02074178(buf, name, 0xC)
         _textBytes[2] = Limit(S.Locations.String(loc, 0), 0x10);
         _textBytes[3] = Limit(CStr(work.Slice(0x14, 0x20)), 0x10);
         for (int i = 0; i < 4; i++)
         {
-            var c = new TextCanvas(texts[i * 4] != 0 ? ds : jsk, 0x100, 0x10) { PaletteIndex = texts[i * 4 + 3] };
-            c.Print(_textBytes[i]);
+            bool small = texts[i * 4] != 0;                                    // coloured (0, 0, 0, 0x1000) by vfunc 0x100
+            var c = new TextCanvas(small ? ds : jsk, 0x100, 0x10) { PaletteIndex = texts[i * 4 + 3], Ink = small ? 0xFF000000 : null };
+            if (i == 0) c.PrintWide(_textBytes[i]); else c.Print(_textBytes[i]);
             _texts[i] = (c, texts[i * 4 + 1], texts[i * 4 + 2]);
         }
         for (int e = 0; e < 15; e++)
@@ -1333,6 +1371,7 @@ public sealed class LocationPage : DbPage
         bottom.Bg(1, 1, s => _homeBg.DrawWrappedAt(s, rx, ry, 0, IScreen.Height));
         bottom.ThreeDPriority(0);
         _list.Draw(bottom, rx + _list.X, ry + _list.Y, 6);
+        DrawBar(bottom, _list);
         Put(bottom, _title, 0x80, 0, 0x1F);
         Put(bottom, _highlight, rx + _hx, ry + _hy, 0x1F);
         foreach (var w in _w) DrawWidget(bottom, w);

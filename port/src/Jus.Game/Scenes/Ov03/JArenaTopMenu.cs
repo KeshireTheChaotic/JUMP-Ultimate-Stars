@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov00;
 
 namespace Jus.Game.Scenes.Ov03;
 
@@ -68,8 +69,9 @@ namespace Jus.Game.Scenes.Ov03;
 ///   0x0214EAB0 (SE 0x78/0, lock) / 0x0214EB7C (SE 0x78/1, lock); end handlers 0x0214EAC8 / 0x0214EB94: +0 =
 ///   next job (0x0215D444[item] / 0x20), +1 = item, groups +0x20/+0x24 ClearState(1), jobs 3/4 reset the
 ///   battle set-up, 4 frames (four DAT_020A0E18 calls), fade to black (3, 1), then 0x0214E6EC.
-/// Touch: not translated (unknown): the item/back collision boxes 0x0215DB50 / 0x0215DB58 are empty and
-/// ALCollisionImp::vfunc_22 0x021B1398 never hits an empty box.
+/// Touch (FUN_021B6FE4, touch-down): the boxes 0x0215DB50 = (-0x40, -0xE)-(0x40, 0xF) and 0x0215DB58 =
+/// (-0x30, -0x10)-(0, 0) are filled by the static initializer 0x0215D8A8. The back button is pressed at once (+0xAA); an item
+/// takes the focus first and is pressed when it already has it (<see cref="TouchItems"/>).
 /// The Info/bg scroll is not applied (the BG widget position → scroll register path through FUN_0204781C is
 /// not resolved).
 /// </summary>
@@ -87,7 +89,7 @@ public sealed class JArenaTopMenu : IJArenaJob
     private readonly SpriteWidget[] _items = new SpriteWidget[4];
     private readonly SpriteWidget[] _title = new SpriteWidget[3];
     private readonly SpriteWidget _skin, _band, _back;
-    private readonly JArenaInfoPanel _info;
+    private readonly CommonInfo _info;
     private readonly HashSet<Widget> _inputOff = [];                          // +0xA8 set (FUN_021B65D8)
     private bool _fadingIn = true;
     private bool _fadingOut;
@@ -100,7 +102,12 @@ public sealed class JArenaTopMenu : IJArenaJob
     public int Cursor { get; private set; }
     /// <summary>The items take keys: the item group is focused and FUN_021B712C lets them through.</summary>
     public bool InputEnabled => (_itemGroup.State.Flags & 1) != 0 && Allowed(_items[0]);
-    public JArenaInfoPanel Info => _info;
+    public CommonInfo Info => _info;
+    /// <summary>FUN_0214ED1C: the help message of item <paramref name="item"/> (table 0x0215D448).</summary>
+    private void ShowInfo(int item)
+    {
+        if (JArenaScene.Message(_game, 0x0215D448, item) is >= 0 and var message) _info.Show(message);
+    }
     public int ItemGroupFlags => _itemGroup.State.Flags;
     public int ArenaGroupFlags => _arenaGroup.State.Flags;
     public int TitleMotion(int k) => _title[k].MotionId;
@@ -137,7 +144,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         _band = _root.Add(new SpriteWidget(objBank, objMotions, 0x810000) { Layer = SpritePlane, DrawPrio = 0x81 << 12 });
         _band.SetPixelPosition(0x80, 0);
 
-        _info = new JArenaInfoPanel(_game, 1, 1, -1);                  // func_0x021bcf1c(1, 1, 1, -1)
+        _info = new CommonInfo(_game, 1, -1, title: 1);                  // func_0x021bcf1c(1, 1, 1, -1)
 
         // item group +0x24 (id 0x101, +0x140 = 4)
         _itemGroup = _stage.Add(new Widget { IsGroup = true, ChildDelay = 4 });
@@ -160,7 +167,7 @@ public sealed class JArenaTopMenu : IJArenaJob
             dm.SetCurve(LinearInterpolator.Linear);                    // FUN_02023C80(.., 0x494C)
             dm.SetId(2);                                               // FUN_02023C70(.., 2)
             it.State.SetShowMotion(2);                                 // FUN_021B4034(.., 2)
-            it.State.OnStart(1, () => _info.SetMessage(0x29 + index)); // 0x0214ED04 → 0x0214ED1C (table 0x0215D448)
+            it.State.OnStart(1, () => ShowInfo(index)); // 0x0214ED04 → 0x0214ED1C (table 0x0215D448)
             it.State.OnStart(4, ItemStart);                            // 0x0214EAB0
             it.State.OnEnd(4, () => ItemEnd(index));                   // 0x0214EAC8
             it.State.OnStart(0x10, () =>                               // 0x0214EA7C
@@ -213,7 +220,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         _skin.X = 0x180000;
         _skin.Y = 0x100000 + 0x1000;
 
-        if (Cursor < 4) _info.SetMessage(0x29 + Cursor);               // FUN_0214ED1C(work, cursor)
+        if (Cursor < 4) ShowInfo(Cursor);               // FUN_0214ED1C(work, cursor)
         _game.Fade.Start(FadeKind.FromBlack, 1);                       // FUN_02073ebc(2, 1)
         _arenaGroup.State.SetState(_arenaGroup, 0x10);                 // vfunc 0x148(+0x28, 0x10)
     }
@@ -273,7 +280,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         uint trg = (uint)input.Trigger;
         uint repeat = _pad.Update((uint)input.Held);                   // FUN_02028F98
         uint trgOrRepeat = trg | repeat;                               // 0x80000002
-        if ((trgOrRepeat & 0x20) != 0 && Allowed(_back) && (_back.State.Flags & 4) == 0)
+        if (((trgOrRepeat & 0x20) != 0 || JArenaScene.TouchesButton(input)) && Allowed(_back) && (_back.State.Flags & 4) == 0)
         {
             _game.Platform.Sound.PlayEffect(0x78, 1);                  // SE hook FUN_021B7714 → FUN_0214D1B0: key 0x20
             _back.State.SetState(_back, 4);                            // 0x021B6470 → vfunc 0x15C 0x021B6244
@@ -282,10 +289,24 @@ public sealed class JArenaTopMenu : IJArenaJob
         if (!InputEnabled) return;
         int focused = Array.FindIndex(_items, it => (it.State.Flags & 1) != 0);
         if (focused < 0) return;
+        if (TouchItems(input, focused)) return;
         // FUN_021B74BC: the link table in order of creation (mask 1 = previous, then mask 2 = next)
         if ((trgOrRepeat & 1) != 0) { MoveFocus((focused + 3) % 4); return; }
         if ((trgOrRepeat & 2) != 0) { MoveFocus((focused + 1) % 4); return; }
         if ((trg & 0x10) != 0) _items[focused].State.SetState(_items[focused], 4);
+    }
+
+    private bool TouchItems(InputState input, int focused)
+    {
+        for (int i = 0; i < _items.Length; i++)
+        {
+            var (x, y) = ItemPosition(i);
+            if (!JArenaScene.Touches(input, x, y, (-0x40, -0xE, 0x40, 0xF))) continue;
+            if (i == focused) _items[i].State.SetState(_items[i], 4);
+            else MoveFocus(i);
+            return true;
+        }
+        return false;
     }
 
     private void MoveFocus(int to)

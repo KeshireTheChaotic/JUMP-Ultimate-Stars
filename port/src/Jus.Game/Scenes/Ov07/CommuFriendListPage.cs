@@ -14,9 +14,8 @@ namespace Jus.Game.Scenes.Ov07;
 /// returns to page 19.
 ///
 /// <para>The list (ov12 0x021AE114) is at (8, 0x10): rows of 0xD8 x 0x20, five on screen, margin 1, it wraps (+0x140) and
-/// Left / Right turn a page less one row (+0x141, +0x144 = 1; FUN_021AEDA4).</para>
-///
-/// Not translated: the scroll bar's thumb while the list is scrolled (slider 0x021AF494); it stays at its first place.
+/// Left / Right turn a page less one row (+0x141, +0x144 = 1; FUN_021AEDA4). Its scroll bar (<see cref="ScrollBar"/>,
+/// 0x02152794, boxes from the static initializer 0x02168CA0) has margin 0x13 and is hidden while all rows fit.</para>
 /// </summary>
 public sealed class CommuFriendListPage : CommuPage
 {
@@ -71,9 +70,8 @@ public sealed class CommuFriendListPage : CommuPage
                 Sign = Place(holder, Sprite(0x810000, 8, 0xA0), 0xB, 0x11),
             };
         }
-        Place(_list, Sprite(0x810000, 1, 0x60), 0xE5, 0x13);                           // 0x02152794
-        Place(_list, Sprite(0x810000, 5, 0x60), 0xE5, 0x8D);
-        Place(_list, Sprite(0x810000, 3, 0x60), 0xE5, 0x10);                           // 0x021528B8
+        AddScrollBar(_list, 0x810000, new ScrollBar(Shown * RowHeight, 0x13, 0x20)      // 0x02152794, thumb 0x021528B8
+            { Box = (0xDD, 8, 0xED, 0x98), ThumbBox = (0xDD, 0, 0xED, 0x20) }, 0xE5, (1, 0x13), (5, 0x8D), 3);
         _cursor = Place(_list, Sprite(0x810000, 7, 0x7F), 0x69, 0x11);                 // 0x02152918
         _cursor.Visible = false;
         AddGlow(0x810000, 0x11, 4);
@@ -200,6 +198,7 @@ public sealed class CommuFriendListPage : CommuPage
     protected override void Step()
     {
         _slide.Step();
+        ListBar!.Place(_top, RowCount, Shown);                                         // vfunc 0x178 = 0x021AEAE8
         _cursor.Visible = InputOn && _selected >= _top && _selected < _top + Shown;
         if (_cursor.Visible) _cursor.SetPixelPosition(0x69, (_selected - _top) * RowHeight + 0x11);
     }
@@ -235,6 +234,19 @@ public sealed class CommuFriendListPage : CommuPage
         while (row - 1 < _top && _top > 0) _top--;
         if (_top != top) FillRows();
         Effect(Game, 3);
+    }
+
+    /// <summary>Scrolling by touch (vfunc 0x1A0 = 0x021AEBD4); the cursor stays one row inside the view.</summary>
+    protected override void Scrolled(ScrollCommand command, int value)
+    {
+        if (command == ScrollCommand.Page) { TurnPage(value); return; }
+        int top = ScrollBar.Target(command == ScrollCommand.Row ? _top + value : value, RowCount, Shown, wrap: command == ScrollCommand.Row);
+        if (top == _top) return;
+        _top = top;
+        FillRows();
+        int inside = Math.Clamp(_selected, top + 1, top + Shown - 2);
+        if (inside != _selected) Select(inside);
+        else Effect(Game, 3);                                                          // vfunc 0x168 → 0x02152974
     }
 
     /// <summary>FUN_021AEDA4 with wrap.</summary>
