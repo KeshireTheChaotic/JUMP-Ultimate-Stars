@@ -27,7 +27,8 @@ public readonly record struct WiFiFriendGroup(int Friend, int Members, int OnThe
 public sealed partial class WiFiGame
 {
     public const int FriendCount = 50;                                                // +0x44
-    private const int FriendsAt = 0x40, FriendRecordsAt = 0x298, FriendRecordSize = 0x20;
+    public const int FriendsAt = 0x40;
+    private const int FriendRecordsAt = 0x298, FriendRecordSize = 0x20;
     private const int ReceivedCountAt = 0xAB5, ReceivedAt = 0x1CFC;
     private const int CodeDigits = 12;
 

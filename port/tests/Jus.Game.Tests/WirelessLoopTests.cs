@@ -138,6 +138,110 @@ public sealed class WirelessLoopTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>With 50 received decks scene 37 leads to the deck select (mode 12), where one is deleted; scene 37 then stores
+    /// the new one without asking again. After B in the list it starts over.</summary>
+    [Fact]
+    public void AFullDeckListMakesRoomForANewDeck()
+    {
+        Setup(2, 0);
+        var (host, guest) = (_group.All[0], _group.All[1]);
+        var save = guest.Globals.Save.Image.Data;
+        for (int i = 0; i < 50; i++)
+        {
+            save.AsSpan(0xB04, 0x5C).CopyTo(save.AsSpan(0x2BD4 + i * 0x5C));
+            save[0x1CFC + i * 0x4C] = (byte)('A' + i % 26);
+            BitConverter.TryWriteBytes(save.AsSpan(0x1CFC + i * 0x4C + 0x3C), 0x5000 + i);
+        }
+        save[0xAB5] = 50;
+        PlayBattle(2);
+        Leave(host);
+        _group.Until(() => guest.Message == 0x4A);
+        _group.Frames(20);
+        _group.Press(guest, PadButtons.A);
+        ToList();
+        _group.Press(guest, PadButtons.B);
+        _group.Until(() => guest.Task is EntryDataScene);
+        Assert.Equal(2, guest.Globals.Director.Params[37].Arg);
+        ToList();
+        _group.Press(guest, PadButtons.A);
+        _group.Until(() => guest.Message == 0x58);
+        Yes(guest);
+        _group.Until(() => guest.Task is EntryDataScene { Message: 0x73 });
+        Assert.Equal(1, guest.Globals.Director.Params[37].Arg);
+        Assert.Equal((byte)'B', save[0x1CFC]);
+        Assert.Equal("Anna", System.Text.Encoding.Unicode.GetString(save, 0x1CFC + 49 * 0x4C, 8));
+        Assert.Equal(50, save[0xAB5]);
+
+        void ToList()
+        {
+            foreach (int message in new[] { 0x6E, 0x72 })
+            {
+                _group.Until(() => guest.Task is EntryDataScene && guest.Message == message);
+                Yes(guest);
+            }
+            _group.Until(() => guest.Task is DeckSelectScene { Mode: 12 });
+            _group.Frames(40);
+        }
+    }
+
+    private void Yes(WirelessMachine who)
+    {
+        _group.Frames(20);
+        _group.Press(who, PadButtons.Left);
+        _group.Press(who, PadButtons.A);
+    }
+
+    /// <summary>One battle, and back to the deck select.</summary>
+    private void PlayBattle(int players)
+    {
+        var all = _group.All;
+        ToRules(players);
+        BitConverter.TryWriteBytes(all[0].Globals.Battle.Raw.AsSpan(0x1C), BattleTime);
+        all[0].Game.Comm.Wrappers.SendSetting1C(BattleTime);
+        _group.Press(all[0], PadButtons.Start);
+        _group.Until(() => all.All(m => m.Task is NetBattle { Session.Running: true }), 2000);
+        for (int t = 0; !all.All(m => m.Task is ResultScene); t++)
+        {
+            Assert.True(t < 9000, string.Join(" | ", all));
+            for (int i = 0; i < all.Count; i++) all[i].Frame(Fight(t, i));
+        }
+        _group.Until(() => all.All(m => ((ResultScene)m.Task!).NextEnabled));
+        _group.Press(all[0], PadButtons.A);
+        _group.Until(() => all.All(m => m.Task is DeckSelectScene));
+        _group.Frames(40);
+    }
+
+    /// <summary>Scene 43 (0x02167FCC) for the machines of a group: the host waits for the others' answers, then everybody
+    /// goes to the battle with the same seed.</summary>
+    [Fact]
+    public void AGroupMeetsInTheMainCommunication()
+    {
+        Setup(2, 0);
+        var all = _group.All;
+        foreach (var m in all)
+        {
+            m.Game.Comm.Wrappers.SetWindow(null);                                 // the deck select's
+            m.Game.Comm.ClearReady();
+            m.Game.Comm.ClearProceed();
+        }
+        var scenes = all.Select(m => new MainCommunicationScene(m.Game)).ToArray();
+        for (int f = 0; !scenes.All(s => s.Finished); f++)
+        {
+            Assert.True(f < 600);
+            if (f == 40) Assert.All(scenes, s => Assert.Equal((0x53, false), (s.Message, s.Waiting)));
+            for (int i = 0; i < 2; i++)
+            {
+                all[i].Platform.Clock += TimeSpan.FromSeconds(1 / 60.0);
+                all[i].Platform.Input = InputState.Next(all[i].Platform.Input, f == 50 + 60 * i ? PadButtons.A : 0, false, 0, 0);
+                all[i].Game.Comm.Update();
+                scenes[i].Update();
+            }
+        }
+        Assert.All(all, m => Assert.Equal(0, m.Globals.Director.ExitCode));
+        Assert.Single(all.Select(m => m.Game.Comm.Seed).Distinct());
+        Assert.All(all, m => Assert.True(m.Game.Comm.IsSyncOn));
+    }
+
     /// <summary>The sum of the six J Power balances of the current record.</summary>
     private static int Balances(WirelessMachine m)
     {

@@ -7,13 +7,14 @@ using PadRepeat = Jus.Game.Scenes.Ov07.PadRepeat;
 
 namespace Jus.Game.Scenes.Ov01;
 
-/// <summary>Original StageSelect (0x0215F740, 0x0215FC68), local mode 0 and mode 1, the host of a wireless group.
+/// <summary>Original StageSelect (0x0215F740, 0x0215FC68): local mode 0, and 1, the host of a wireless group, 2 and 3 that of
+/// a Wi-Fi group.
 /// The list is filtered by the stage unlock bitset, and its selection is committed by 0x02161CB0.
 /// Uses the existing StageView camera/layer implementation for the top screen.
 /// <para>Mode 1: the stage under the cursor goes to the group (0x02161E18), <see cref="SelectStandbyBar"/> (+0x3C) and
 /// <see cref="CommWrapDisconnect"/> (+0x44) are there, and three of the buttons have no picture and no touch box; their
 /// keys still work. Exit code 2 = the group ended (0x02161EDC), 3 = the session is broken (0x02161E4C). Modes 2 and 3
-/// (Wi-Fi, with the time limit 0x02161E78) are not translated.</para></summary>
+/// have the time limit 0x02161E78 too.</para></summary>
 public sealed class VsStageSelectScene : ISceneTask
 {
     private readonly JusGame _game;

@@ -32,6 +32,9 @@ public sealed class JusTables
     /// <summary>ov01 0x0216A108 (ov04 0x02160568 is a copy): 14 bytes of UTF-16 per player.</summary>
     public byte[]? ResultCpuNames { get; init; }
     public byte[] ResultCpuName(int player) => ResultCpuNames is { } n ? n[(player * 14)..(player * 14 + 14)] : [];
+    /// <summary>ov07 0x0216AC7C and 0x0216AC74 (UTF-16): what scene 43 writes while it waits.</summary>
+    public byte[]? CommunicationWait { get; init; }
+    public byte[]? CommunicationWaitDot { get; init; }
     // ov12 0x021D0118/0x021D0120 (words), 0x021D0128 (halfwords).
     public int[]? CommonWindowTiles { get; init; }
     /// <summary>Battle stage collision tables (ov06 0x02171528…, corner order 0x021714E8, masks 0x02171524,
@@ -130,6 +133,8 @@ public sealed class JusTables
             CommuTopInfo = r.TryGetProperty("commuTopInfo", out var cti) ? (Ints(cti, "left"), Ints(cti, "right")) : null,
             CommonWindowTiles = r.TryGetProperty("commonWindowTiles", out var cwt) ? cwt.EnumerateArray().Select(e => e.GetInt32()).ToArray() : null,
             ResultCpuNames = r.TryGetProperty("resultCpuNames", out var rcn) ? Convert.FromHexString(rcn.GetString() ?? "") : null,
+            CommunicationWait = r.TryGetProperty("communicationWait", out var cw) ? Convert.FromHexString(cw.GetString() ?? "") : null,
+            CommunicationWaitDot = r.TryGetProperty("communicationWaitDot", out var cwd) ? Convert.FromHexString(cwd.GetString() ?? "") : null,
             CommonInfoTitles = r.TryGetProperty("commonInfoTitles", out var cit)
                 ? (Convert.FromHexString(cit.GetProperty("background").GetString() ?? ""),
                    Convert.FromHexString(cit.GetProperty("window").GetString() ?? "")) : null,

@@ -100,6 +100,8 @@ public static class JusTablesExport
             ["jarenaJobs"] = new[] { 0x02092424u, 0x02092428u, 0x0209242Cu }
                 .Select(t => a9.AsSpan((int)(t - load), 4).ToArray().Select(b => (int)b).ToArray()).ToArray(),
             ["defaultDeckName"] = A9Str(0x02092454u),
+            // scene 43's text and the dot that is added to it (ov07 0x0216889C; pointers 0x0216AC78, 0x0216AC70), UTF-16
+            ["communicationWait"] = Hex(OvRaw(7, 0x0216AC7Cu, 0x18)), ["communicationWaitDot"] = Hex(OvRaw(7, 0x0216AC74u, 4)),
             ["commuBattleArgs"] = a9.AsSpan((int)(0x02092440u - load), 12).ToArray().Select(b => (int)(sbyte)b).ToArray(),
             ["cpuPlayerName"] = Hex(a9.AsSpan((int)(U32(0x020A020Cu) - load), 0x14)),
             // Wi-Fi: what the game calls itself on the service (FUN_02166674: product id in its literal pool, name, key), its match

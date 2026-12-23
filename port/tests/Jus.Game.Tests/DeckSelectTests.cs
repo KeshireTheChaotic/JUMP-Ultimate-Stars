@@ -1,4 +1,6 @@
 using Jus.Game;
+using Jus.Game.Net.Comm;
+using Jus.Game.Net.Wfc;
 using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Tests;
@@ -26,6 +28,10 @@ public sealed class DeckSelectTests
         }
         return -1;
     }
+
+    /// <summary>The yes / no messages start on "no"; "yes" is the button to its left (FUN_021BACFC: +0xA0 == 0).</summary>
+    private static int Yes(FakePlatform p, DeckSelectScene s, int frames) =>
+        Run(p, s, n => n == 1 ? PadButtons.Left : n == 3 ? PadButtons.A : 0, frames);
 
     [Fact]
     public void ReadsSavedDeckSlotsByNativeCountStrideAndName()
@@ -256,7 +262,7 @@ public sealed class DeckSelectTests
         Run(p,s,frames:25);
         Run(p,s,n=>n==1?PadButtons.A:n==3||n==5?PadButtons.Down:n==7?PadButtons.A:0,frames:30);
         Assert.Equal(0x56,s.Message);
-        Run(p,s,n=>n==1?PadButtons.A:0,frames:80);
+        Yes(p,s,80);
         Assert.True(s.Finished);Assert.Equal(3,g.Globals.Director.ExitCode);
         Assert.Equal(count+1,g.Globals.Save.Image.Data[0xab4]);
         Assert.Equal(record,g.Globals.Save.Image.Data.AsSpan(0xb04+count*0x5c,0x5c).ToArray());
@@ -273,7 +279,12 @@ public sealed class DeckSelectTests
         Run(p,s,frames:25);
         Run(p,s,n=>n==1?PadButtons.A:n is 3 or 5 or 7 or 9?PadButtons.Down:n==11?PadButtons.A:0,frames:35);
         Assert.Equal(0x57,s.Message);
-        Run(p,s,n=>n==1?PadButtons.A:0,frames:50);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:30);                    // "no": nothing changes and the actions are still open
+        Assert.Null(s.Message);Assert.True(s.ManagementOpen);Assert.Equal(2,data[0xab4]);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:30);
+        Assert.Equal(0x57,s.Message);
+        Yes(p,s,50);
+        Assert.False(s.ManagementOpen);
         Assert.False(s.Finished);Assert.Equal(1,s.UserDeckCount);Assert.Equal(2,s.VisibleEntryCount);
         Assert.Equal(expected,data.AsSpan(0xb04,0x5c).ToArray());Assert.Equal(1,data[0xab4]);
     }
@@ -289,7 +300,10 @@ public sealed class DeckSelectTests
         Assert.True(s.SwapPending);
         Run(p,s,n=>n==1?PadButtons.Down:n==3?PadButtons.A:0,frames:30);
         Assert.Equal(0x55,s.Message);
-        Run(p,s,n=>n==1?PadButtons.A:0,frames:50);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:30);                    // "no"
+        Assert.True(s.SwapPending);Assert.Equal(a,data.AsSpan(0xb04,0x5c).ToArray());
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:30);
+        Yes(p,s,50);
         Assert.False(s.SwapPending);
         Assert.Equal(a,data.AsSpan(0xb60,0x5c).ToArray());Assert.Equal(b,data.AsSpan(0xb04,0x5c).ToArray());
     }
@@ -347,28 +361,134 @@ public sealed class DeckSelectTests
         Run(p,s,n=>n==1?PadButtons.Down:0,frames:3);Assert.True(s.PasswordScroll>0);
         Run(p,s,n=>n==1?PadButtons.B:0,frames:10);Assert.Null(s.Password);Assert.False(s.Finished);
     }
-    [Fact]
-    public void StoredDeckDeletionMovesBothRecords()
+    /// <summary>Received decks with a name each; entry i has friend code data when <paramref name="friends"/>.</summary>
+    private static byte[] Receive(JusGame g, int count, bool friends = false)
     {
-        var(p,g)=GameWithSave();var d=g.Globals.Save.Image.Data;
-        d[0xAB5]=2;d.AsSpan(0xB04,0x5C).CopyTo(d.AsSpan(0x2BD4));
-        d.AsSpan(0xB04,0x5C).CopyTo(d.AsSpan(0x2BD4+0x5C));d[0x2BD4+0x5C+0x41]=0x42;
-        d[0x1CFC+0x4C]=0x43;
-        byte[] expectedDeck=d.AsSpan(0x2BD4+0x5C,0x5C).ToArray();
-        byte[] expectedProfile=d.AsSpan(0x1CFC+0x4C,0x4C).ToArray();
-        g.Globals.Battle.Raw[0x24]=0;var s=new DeckSelectScene(g,11);
-        Run(p,s,frames:25);Run(p,s,n=>n==1?PadButtons.A:0,frames:30);Assert.Equal(0x58,s.Message);
-        Run(p,s,n=>n==1?PadButtons.A:0,frames:60);
-        Assert.Equal(1,d[0xAB5]);Assert.Equal(expectedDeck,d.AsSpan(0x2BD4,0x5C).ToArray());
-        Assert.Equal(expectedProfile,d.AsSpan(0x1CFC,0x4C).ToArray());
+        var d = g.Globals.Save.Image.Data;
+        d[0xAB5] = (byte)count;
+        for (int i = 0; i < count; i++)
+        {
+            d.AsSpan(0xB04, 0x5C).CopyTo(d.AsSpan(0x2BD4 + i * 0x5C));
+            d[0x2BD4 + i * 0x5C + 0x41] = (byte)(0x41 + i);
+            var r = d.AsSpan(0x1CFC + i * 0x4C, 0x4C);
+            r.Clear();
+            r[0] = (byte)(0x41 + i);
+            r[0x3C] = (byte)(i + 1);
+            if (friends) new WfcFriendData(d.AsMemory(0x1CFC + i * 0x4C + 0x40, WfcFriendData.Size)).SetProfileId(1000 + i);
+        }
+        return d;
     }
+
+    [Fact]
+    public void ModeTwelveDeletesAReceivedDeckAndLeaves()
+    {
+        var (p, g) = GameWithSave();
+        var d = Receive(g, 2);
+        byte[] deck = d.AsSpan(0x2BD4 + 0x5C, 0x5C).ToArray(), owner = d.AsSpan(0x1CFC + 0x4C, 0x4C).ToArray();
+        g.Globals.Battle.Raw[0x24] = 1;                                // not read: 0x0215CD90 starts on row 0
+        var s = new DeckSelectScene(g, 12);
+        Assert.Equal((2, 0), (s.Tab, s.Cursor));
+        Run(p, s, frames: 25);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.Equal(0x58, s.Message);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);         // "no"
+        Assert.False(s.Finished);
+        Assert.Equal(2, d[0xAB5]);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.True(Yes(p, s, 80) > 0);
+        Assert.Equal(0, g.Globals.Director.ExitCode);
+        Assert.Equal(1, d[0xAB5]);
+        Assert.Equal(deck, d.AsSpan(0x2BD4, 0x5C).ToArray());
+        Assert.Equal(owner, d.AsSpan(0x1CFC, 0x4C).ToArray());
+        Assert.True(g.Globals.Save.AutoSaveRequested);
+    }
+
+    [Fact]
+    public void ModeElevenPutsTheOwnerOnTheFriendList()
+    {
+        var (p, g) = GameWithSave();
+        var d = Receive(g, 2, friends: true);
+        d.AsSpan(0x1CFC + 0x4C + 0x40, WfcFriendData.Size).Clear();    // the second has no friend data
+        d.AsSpan(WiFiGame.FriendsAt, 50 * WfcFriendData.Size).Clear();
+        var s = new DeckSelectScene(g, 11);
+        Assert.Equal((2, 0), (s.Tab, s.Cursor));
+        Run(p, s, frames: 25);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.Equal(0x38, s.Message);
+        Yes(p, s, 30);
+        Assert.Equal(0x3A, s.Message);
+        Assert.Equal(d.AsSpan(0x1CFC + 0x40, WfcFriendData.Size).ToArray(), d.AsSpan(WiFiGame.FriendsAt, WfcFriendData.Size).ToArray());
+        Assert.Equal(2, d[0xAB5]);                                     // the deck stays
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.Null(s.Message);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);         // on the list already
+        Assert.Null(s.Message);
+        Run(p, s, n => n == 1 ? PadButtons.Down : n == 3 ? PadButtons.A : 0, frames: 30);
+        Assert.Equal(1, s.Cursor);
+        Assert.Null(s.Message);
+        Assert.True(Run(p, s, n => n == 1 ? PadButtons.B : 0, frames: 60) > 0);
+        Assert.Equal(1, g.Globals.Director.ExitCode);
+    }
+
+    [Fact]
+    public void ModeElevenSaysWhenTheFriendListIsFull()
+    {
+        var (p, g) = GameWithSave();
+        var d = Receive(g, 1, friends: true);
+        for (int i = 0; i < 50; i++) new WfcFriendData(d.AsMemory(WiFiGame.FriendsAt + i * WfcFriendData.Size, WfcFriendData.Size)).SetProfileId(5000 + i);
+        var s = new DeckSelectScene(g, 11);
+        Run(p, s, frames: 25);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Yes(p, s, 30);
+        Assert.Equal(0x39, s.Message);
+    }
+
+    [Theory]
+    [InlineData(8, 0, 0x5B, 0)]
+    [InlineData(9, 0, 0x5A, 0)]
+    [InlineData(8, 50, 0x74, 2)]
+    [InlineData(9, 50, 0x74, 2)]
+    public void ChoosingADeckToSendOpensWithAMessage(int mode, int received, int message, int tab)
+    {
+        var (p, g) = GameWithSave();
+        Receive(g, received);
+        g.Globals.Battle.Raw[0x20] = 0;
+        var s = new DeckSelectScene(g, mode);
+        Assert.Equal(tab, s.Tab);
+        Run(p, s, frames: 35);
+        Assert.Equal(message, s.Message);
+    }
+
+    [Fact]
+    public void ASentDeckNeedsRoomForTheOneThatComesBack()
+    {
+        var (p, g) = GameWithSave();
+        var d = Receive(g, 49);
+        g.Globals.Battle.Raw[0x20] = 0;
+        var s = new DeckSelectScene(g, 8);
+        d[0xAB5] = 49;
+        Run(p, s, frames: 35);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);         // the opening message
+        Assert.Null(s.Message);
+        Run(p, s, n => n == 1 ? PadButtons.R : 0, frames: 10);
+        Assert.Equal(2, s.Tab);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 3);
+        Assert.True(s.ManagementOpen);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.Equal(0x57, s.Message);
+        Yes(p, s, 50);
+        Assert.False(s.ManagementOpen);
+        Assert.Equal(48, d[0xAB5]);
+        Assert.False(s.Finished);
+    }
+
     [Fact]
     public void PasswordImportNewRowReturnsToInput()
     {
         var(p,g)=GameWithSave();g.Globals.Save.Image.Data[0xAB4]=0;g.Globals.Save.Image.Data[0xAB5]=0;
         var s=new DeckSelectScene(g,10);Assert.Equal(2,s.Tab);Assert.Equal(1,s.VisibleEntryCount);
         Run(p,s,frames:25);Run(p,s,n=>n==1?PadButtons.A:0,frames:30);Assert.Equal(0x77,s.Message);
-        Run(p,s,n=>n==1?PadButtons.A:0,frames:60);
+        Yes(p,s,60);
         Assert.True(s.Finished);Assert.Equal(0,g.Globals.Director.ExitCode);
     }
 }

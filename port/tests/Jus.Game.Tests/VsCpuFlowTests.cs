@@ -41,7 +41,8 @@ public sealed class VsCpuFlowTests
         Assert.True(Assert.IsType<JArenaTopMenu>(Assert.IsType<JArenaScene>(game.Director.Current).CurrentJob).InputEnabled);
         Press(PadButtons.A, 100);
         Assert.IsType<DeckSelectScene>(game.Director.Current);
-        Press(PadButtons.A, 100);
+        Press(PadButtons.A);
+        for (int n = 0; game.Director.Current is not VsStageSelectScene { InputEnabled: true } && n < 400; n++) Frames(1);   // the autosave comes first
         Assert.Equal(6, globals.Director.SceneId);
         Press(PadButtons.A, 30);
         Assert.Equal(7, globals.Director.SceneId);

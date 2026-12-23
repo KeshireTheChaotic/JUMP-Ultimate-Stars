@@ -13,18 +13,18 @@ public interface IJArenaJob
 /// J Arena (overlay 3), JArena.cpp. Scenes 15 is VsCall; scenes 21, 23, 24, 26 and 27 all enter the same job
 /// host <c>JArena::JArena_AddJob</c> 0x0214CD5C through the overlay veneers 0x0214CD20/2C/38/44/50, with
 /// one argument: low byte = job (+0x1C), byte 1 = cursor (+0x1D).
-/// - Scene 21 (jus_Scene21_Create 0x0206F3CC): Params[21].Arg as it is (TopMenu passes 0 Ã¢â€ â€™ job 0; the exit
+/// - Scene 21 (jus_Scene21_Create 0x0206F3CC): Params[21].Arg as it is (TopMenu passes 0 → job 0; the exit
 ///   0x0206F3E4 stores the job's exit code back into Params[21].Arg, so returning lands on job 0 with the
 ///   cursor in byte 1).
-/// - Scene 23 (0x0206F90C): byte table 0x02092424[Params[23].Arg] (jobs 5Ã¢â‚¬â€œ8).
-/// - Scene 24 (0x0206F930): byte table 0x02092428[Params[24].Arg] (jobs 9Ã¢â‚¬â€œ0xC).
-/// - Scene 26 (0x0206F9B8): Params[26].Arg &amp; 0xFF (jobs 0x11Ã¢â‚¬â€œ0x13 from the exits' story/arena chains).
-/// - Scene 27 (0x0206FAA8): byte table 0x0209242C[Params[27].Arg] (jobs 0x1BÃ¢â‚¬â€œ0x1E).
+/// - Scene 23 (0x0206F90C): byte table 0x02092424[Params[23].Arg] (jobs 5–8).
+/// - Scene 24 (0x0206F930): byte table 0x02092428[Params[24].Arg] (jobs 9–0xC).
+/// - Scene 26 (0x0206F9B8): Params[26].Arg &amp; 0xFF (jobs 0x11–0x13 from the exits' story/arena chains).
+/// - Scene 27 (0x0206FAA8): byte table 0x0209242C[Params[27].Arg] (jobs 0x1B–0x1E).
 ///
 /// Job functions (table 0x0215D2AC, by job): 0 <c>JArenaTopMenu::JATopMenu_Add</c> 0x0214D958,
-/// 1 <c>JARankMenu_Add</c> 0x0214EE54, 5Ã¢â‚¬â€œ8 0x021503A0.., 9Ã¢â‚¬â€œ0xC 0x0215178C.., 0xD <c>JARBAftLstAll_Add</c>
+/// 1 <c>JARankMenu_Add</c> 0x0214EE54, 5–8 0x021503A0.., 9–0xC 0x0215178C.., 0xD <c>JARBAftLstAll_Add</c>
 /// 0x0215261C, 0xE <c>JARBAftLstSel_Add</c> 0x02155940, 0xF <c>JAGetJPower_Add</c> 0x0215B44C,
-/// 0x11Ã¢â‚¬â€œ0x13 0x02158A84.., 0x1BÃ¢â‚¬â€œ0x1E 0x02159D1C..; the others are empty.
+/// 0x11–0x13 0x02158A84.., 0x1B–0x1E 0x02159D1C..; the others are empty.
 ///
 /// Translated here (the host): AddJob's set-up (music, the "flag 0x40" bit), the first-frame job start
 /// FUN_0214CFF8, the job switch / exit code FUN_0214D28C, and the teardown (music stop). Job 0 is translated
@@ -38,8 +38,8 @@ public sealed class JArenaScene : ISceneTask
     /// FUN_0214D28C searches it; any other id is started inside the scene.</summary>
     public static bool LeavesScene(int job) => job is 2 or 3 or 4 or 0x19 or 0x10 or (>= 0x14 and <= 0x18) or 0x1F or 0x20;
 
-    /// <summary>Music per job, table 0x0215D334 ({s32 check, s32 sequence} Ãƒâ€” job): jobs 0Ã¢â‚¬â€œ2 have
-    /// {0x34, 0x34}, all others Ã¢Ë†â€™1 (no change). Summarised as a rule, not copied as a table.</summary>
+    /// <summary>Music per job, table 0x0215D334 ({s32 check, s32 sequence} × job): jobs 0–2 have
+    /// {0x34, 0x34}, all others −1 (no change). Summarised as a rule, not copied as a table.</summary>
     public static int JobMusic(int job) => job is >= 0 and <= 2 ? 0x34 : -1;
 
     private readonly JusGame _game;
@@ -56,7 +56,7 @@ public sealed class JArenaScene : ISceneTask
         int music = JobMusic(Job);
         if (music >= 0) game.PlayMusic(music, 0);          // FUN_020734e0(+0) + FUN_0207361c(+4, 0)
         if ((game.Globals.Save.Image.Data[SaveImage.ProgressFlagsOffset] & 0x40) != 0)
-            Flags |= 1;                                    // DAT_020b0b90 & 0x40 Ã¢â€ â€™ +0x18 |= 1
+            Flags |= 1;                                    // DAT_020b0b90 & 0x40 → +0x18 |= 1
         Font = AlftFont.Load(game.Platform.Assets, "font/jskfont.aft");   // func_0x021caa0c("font/jskfont.aft")
     }
 

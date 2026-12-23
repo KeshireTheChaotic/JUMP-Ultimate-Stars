@@ -394,7 +394,7 @@ internal sealed class KomaStateView
     private void DrawSelectedKoma(IScreen screen)
     {
         if (_selectedBank is null || _selectedRaw is null || _selectedShape is null) return;
-        // FUN_0214D500 returns the first-part column. FUN_02157A7C adds column Ã— 48 + 8 to the
+        // FUN_0214D500 returns the first-part column. FUN_02157A7C adds column × 48 + 8 to the
         // container's x. FUN_0214D064 uses successive graphics blocks on nonzero shape cells.
         int x = (Array.IndexOf(_selectedShape, (byte)1) % 5) * ComicDeckDisp.CellSize + 8;
         int bounds = 0;

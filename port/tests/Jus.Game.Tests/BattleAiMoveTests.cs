@@ -18,7 +18,7 @@ public sealed class BattleAiMoveTests
     [Fact]
     public void MoveFilePathFollowsTheLetterTables()
     {
-        // 0x021811C8[3] = 1 Ã¢â€ â€™ "n", 0x021811D0[1] = 1 Ã¢â€ â€™ "m"
+        // 0x021811C8[3] = 1 → "n", 0x021811D0[1] = 1 → "m"
         string? path = BattleAiMove.FilePath(AiTables, "bg_bb", 3, 1);
         Assert.Equal("chr/ai/move/bg_bb/n_m.bin", path);
         Assert.NotNull(ChrBinFile(path!));
@@ -228,7 +228,7 @@ public sealed class BattleAiMoveTests
         Assert.Equal(4, mv.SetTarget(0x9000, 0x10000, -1));
         w.Clear = true;
         Assert.Equal(0, mv.SetTarget(0xFF00, 0x10000, 1));
-        Assert.Equal(0x8000 + 0x8000 - 0x400, mv.TargetX);                // clamped to the floor's right Ã¢Ë†â€™ 4 px
+        Assert.Equal(0x8000 + 0x8000 - 0x400, mv.TargetX);                // clamped to the floor's right − 4 px
         Assert.Equal(1, mv.Mode);
         Assert.Equal(0xF0, mv.Timer);
         Assert.Equal(0x20u | 0x40u, mv.Flags & 0xE4);
@@ -247,14 +247,14 @@ public sealed class BattleAiMoveTests
         w.FloorRec = 0;
         Assert.Equal(0, mv.SetTarget(0xC000, 0x10000, 1));
         ai.LastFrame = 0;                                                // player 0 plans on frames with (f & 7) == 0
-        mv.Task();                                                       // mode 1 Ã¢â€ â€™ path [floor 0, floor 1], mode 2
+        mv.Task();                                                       // mode 1 → path [floor 0, floor 1], mode 2
         Assert.Equal(2, mv.Mode);
         Assert.Equal([0, 1], mv.Path.Select(n => (int)n.Floor.Record));
         mv.Task();                                                       // mode 2: link type 0, walk to floor 0's right + 16 px
         Assert.Equal(0, mv.LinkType);
         Assert.Equal(7, mv.Mode);
         Assert.Equal(0x6000 + 0x1000, mv.WalkX);
-        mv.Task();                                                       // mode 7: no recent Right press Ã¢â€ â€™ hold Right
+        mv.Task();                                                       // mode 7: no recent Right press → hold Right
         Assert.Equal(4u, o.Pad.Held & 0xC);
     }
 

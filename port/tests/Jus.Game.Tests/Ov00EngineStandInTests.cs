@@ -1,6 +1,7 @@
 using Jus.Game;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes;
 using Jus.Game.Scenes.Ov00;
 
 namespace Jus.Game.Tests;
@@ -203,6 +204,19 @@ public sealed class Ov00EngineStandInTests
         Assert.Equal([16, 19, 23, 27], hits);
     }
 
+    private static List<int?> RunAutoSave(JusGame game, AutoSaveTask t, Func<int, PadButtons>? press = null, int limit = 400)
+    {
+        var p = (FakePlatform)game.Platform;
+        var seen = new List<int?>();
+        for (int n = 0; !t.Finished && !game.Halted && n < limit; n++)
+        {
+            p.Input = InputState.Next(p.Input, press?.Invoke(n) ?? 0, false, 0, 0);
+            t.Update();
+            if (seen.Count == 0 || seen[^1] != t.Message) seen.Add(t.Message);
+        }
+        return seen;
+    }
+
     [Fact]
     public void AutoSaveFadesInSavesThenFadesOut()
     {
@@ -211,10 +225,45 @@ public sealed class Ov00EngineStandInTests
         game.Globals.Save.AutoSaveRequested = true;
         var t = new AutoSaveTask(game, 0);
         Assert.False(game.Globals.SoftResetEnabled);                  // FUN_0206dcdc(0)
-        int n = 0;
-        while (!t.Finished && n < 200) { t.Update(); n++; }
+        Assert.Equal([0x10, null], RunAutoSave(game, t));
         Assert.True(t.Finished);
+        Assert.Equal(1, p.SaveFile.Flushes);
         Assert.False(game.Globals.Save.AutoSaveRequested);
         Assert.True(game.Globals.SoftResetEnabled);                   // FUN_0206dcdc(1)
+    }
+
+    [Fact]
+    public void AutoSaveWithArgumentOneWaitsForItsMessage()
+    {
+        var p = new FakePlatform();
+        var game = new JusGame(p, new TestExternals());
+        var t = new AutoSaveTask(game, 1);
+        RunAutoSave(game, t);
+        Assert.False(t.Finished);                                     // 0x02075D00 waits for the window
+        Assert.Equal(0x7B, t.Message);
+        Assert.Equal([(0x78, 0xB)], p.SoundLog.Effects);
+        RunAutoSave(game, t, n => n == 1 ? PadButtons.A : 0, 60);
+        Assert.True(t.Finished);
+    }
+
+    private sealed class NoSave : ISaveStorage
+    {
+        public int Size => 0;
+        public void Read(int offset, Span<byte> destination) => destination.Clear();
+        public void Write(int offset, ReadOnlySpan<byte> source) => throw new InvalidOperationException();
+        public void Flush() { }
+    }
+
+    [Fact]
+    public void AFailedAutoSaveStopsTheGame()
+    {
+        var p = new FakePlatformWithSave(new NoSave());
+        var game = new JusGame(p, new TestExternals());
+        var t = new AutoSaveTask(game, 0);
+        for (int n = 0; n < 400 && !game.Halted; n++) t.Update();
+        Assert.True(game.Halted);
+        Assert.False(t.Finished);
+        Assert.Equal(0x11, t.Message);
+        Assert.Equal(1, ((RecordingSound)p.Sound).StopAlls);
     }
 }

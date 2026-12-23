@@ -88,25 +88,10 @@ public sealed class SceneFlowTests
     private DirectorWork D => _game.Globals.Director;
 
     [Fact]
-    public void UnavailableSceneDoesNotAcceptDebugExitCodes()
+    public void EverySceneIsThere()
     {
-        var platform = new FakePlatform();
-        var game = new JusGame(platform);
-        game.Start();
-        var director = game.Globals.Director;
-        director.SceneId = (int)SceneId.MainCommunication;   // download play: not in the port
-        director.ExitCode = 42;
-
-        platform.Input = InputState.Next(default, PadButtons.Right, false, 0, 0);
-        game.Frame();
-        platform.Input = InputState.Next(platform.Input, PadButtons.A, false, 0, 0);
-        game.Frame();
-        game.Frame();
-
-        var scene = Assert.IsType<PlaceholderScene>(game.Director.Current);
-        Assert.False(scene.Finished);
-        Assert.Equal(42, director.ExitCode);
-        Assert.Equal((int)SceneId.MainCommunication, director.SceneId);
+        var game = new JusGame(new FakePlatform());
+        for (int id = 0; id < SceneTable.All.Count; id++) Assert.True(game.HasScene((SceneId)id), $"{(SceneId)id}");
     }
 
     [Fact]

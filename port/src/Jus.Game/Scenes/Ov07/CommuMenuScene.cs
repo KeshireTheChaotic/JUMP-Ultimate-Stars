@@ -15,9 +15,7 @@ namespace Jus.Game.Scenes.Ov07;
 ///
 /// Every page is a task; when it has ended, the switch waits 4 frames, resets both displays (blend off,
 /// brightness −16, backdrop black, FUN_02043264(0), the BG layers' +0x958 flags), waits 2 more frames,
-/// opens page 0x18 instead if a WFC error is pending (0x021A3264), and creates the next page. Pages
-/// that are not translated (6, download play: it sends a program to a DS, which has no counterpart here) are
-/// <see cref="CommuStubPage"/> debug panels.
+/// opens page 0x18 instead if a WFC error is pending (0x021A3264), and creates the next page.
 /// </summary>
 public sealed class CommuMenuScene : ISceneTask
 {
@@ -142,7 +140,7 @@ public sealed class CommuMenuScene : ISceneTask
         2 => new CommuLeaderSelPage(_game, this),                              // CommuMenuWrlsLeaderSel_Add 0x0215A2BC
         3 or 4 => new CommuMemberEntPage(_game, this, host: page == 3),        // 0x0215C1A4 / 0x0215C1F8
         5 => new CommuWatchWait(_game),                                        // CommuMenuWrlsWatchWait_Add 0x02164344
-        6 => Stub(page, "CommuMenuDwldMemberEnt_Add", 0x02161EEC),
+        6 => new CommuDownloadPage(_game, this),                               // CommuMenuDwldMemberEnt_Add 0x02161EEC
         7 => new CommuNearbyHostsPage(_game, this, exchange: true),            // CommuMenuDataLeaderSel_Add 0x021624E8
         8 or 9 => new CommuExchangePage(_game, this, host: page == 8),         // CommuMenuDataMemberEnt 0x021629BC / 0x021629CC
         10 => new CommuPassingPage(_game, this),                               // CommuMenuSuretigai_Add 0x0215D1C0
@@ -158,6 +156,4 @@ public sealed class CommuMenuScene : ISceneTask
         PageWiFiError => new CommuWiFiErrorPage(_game, this),                 // CommuMenuWiFiError_Add 0x02164EE8
         _ => null,
     };
-
-    private CommuStubPage Stub(int page, string name, int address) => new(_game, this, page, name, address);
 }

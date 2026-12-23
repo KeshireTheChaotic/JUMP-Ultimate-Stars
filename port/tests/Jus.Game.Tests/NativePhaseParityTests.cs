@@ -92,7 +92,8 @@ public sealed class NativePhaseParityTests
         Assert.True(Assert.IsType<JArenaTopMenu>(Assert.IsType<JArenaScene>(g.Director.Current).CurrentJob).InputEnabled);
         Press(PadButtons.A,100);
         Assert.IsType<DeckSelectScene>(g.Director.Current);
-        Press(PadButtons.A,100);
+        Press(PadButtons.A,1);
+        for (int n = 0; g.Director.Current is not VsStageSelectScene { InputEnabled: true } && n < 400; n++) Frames(1);   // the autosave comes first
         Assert.Equal(6,globals.Director.SceneId);
         Press(PadButtons.A,30);
         Assert.Equal(4, Assert.IsType<VsRuleSelectScene>(g.Director.Current).Mode);

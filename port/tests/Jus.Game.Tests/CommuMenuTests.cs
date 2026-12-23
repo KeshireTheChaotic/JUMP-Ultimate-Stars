@@ -107,9 +107,11 @@ public sealed class CommuMenuTests
         var top = Top(s);
         Run(s, limit: 40);
         Run(s, n => n switch { 2 => PadButtons.A, 4 => PadButtons.Down, 6 => PadButtons.Down, 8 => PadButtons.A, _ => 0 }, limit: 60);
-        var stub = Assert.IsType<CommuStubPage>(s.CurrentPage);
-        Assert.Equal(6, stub.PageIndex);                   // CommuMenuDwldMemberEnt
+        var page = Assert.IsType<CommuDownloadPage>(s.CurrentPage);     // CommuMenuDwldMemberEnt
         Assert.Equal(3, s.Arg14);
+        Run(s, n => n == 50 ? PadButtons.Start : 0, limit: 80);
+        Assert.Equal((1, false), (page.MemberCount, page.OkShown));     // nobody can join; the button is not there
+        Assert.Same(page, s.CurrentPage);
         Run(s, n => n == 30 ? PadButtons.B : 0, limit: 80);
         var back = Assert.IsType<CommuMenuTopPage>(s.CurrentPage);
         Run(s, limit: 40);

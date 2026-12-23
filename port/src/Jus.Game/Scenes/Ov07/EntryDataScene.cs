@@ -16,7 +16,8 @@ namespace Jus.Game.Scenes.Ov07;
 /// <item>0 (0x02165E5C) message 0x6E; "no" → 1; the same person is stored already → write over it → 2; a free place
 /// (FUN_02072090) → 3; none → 4.</item>
 /// <item>1, 2, 3 (0x02165F3C, 0x02165FA8, 0x02166014) messages 0x6F, 0x70, 0x71, then the next player (0x02165D7C).</item>
-/// <item>4 (0x02166080) message 0x72; "no" → 0, "yes" → the end with exit code 1 (the exit then goes Back).</item>
+/// <item>4 (0x02166080) message 0x72; "no" → 0, "yes" → the end with exit code 1: the exit goes Back to the deck select in
+/// mode 12, which deletes a deck and comes back with argument 1 (or 2 without having deleted one).</item>
 /// <item>5 (0x02166114), the first state when the scene's argument is 1: store without asking, message 0x73.</item>
 /// </list>
 /// </summary>

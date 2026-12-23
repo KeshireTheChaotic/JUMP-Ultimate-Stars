@@ -53,7 +53,38 @@ public static class ReceivedDecks
         int n = image[CountAt];
         if (n >= Limit) return -1;
         image[CountAt] = (byte)(n + 1);
-        var deck = image.AsSpan(DecksAt + n * DeckSize, DeckSize);
+        Empty(game, n);
+        save.AutoSaveRequested = true;                                                 // 0x020B02AC
+        return n;
+    }
+
+    /// <summary>FUN_020720E4 with FUN_020724C4: take entry <paramref name="i"/> out; the ones after it move up.</summary>
+    public static void Remove(JusGame game, int i)
+    {
+        var save = game.Globals.Save;
+        var image = save.Image.Data;
+        int n = image[CountAt];
+        if (n is > 0 and <= Limit)
+        {
+            image[CountAt] = (byte)--n;
+            for (int k = i; k < n; k++)
+            {
+                image.AsSpan(DecksAt + (k + 1) * DeckSize, DeckSize).CopyTo(image.AsSpan(DecksAt + k * DeckSize));
+                image.AsSpan(RecordsAt + (k + 1) * RecordSize, RecordSize).CopyTo(image.AsSpan(RecordsAt + k * RecordSize));
+            }
+            Empty(game, n);
+            save.AutoSaveRequested = true;                                             // 0x020B02AC
+        }
+        save.Dirty.Add((DecksAt, Limit * DeckSize));
+        save.Dirty.Add((CountAt, 1));
+        save.Dirty.Add((RecordsAt, Limit * RecordSize));
+    }
+
+    /// <summary>An empty deck of the default name (0x02092454) without an owner.</summary>
+    private static void Empty(JusGame game, int i)
+    {
+        var image = game.Globals.Save.Image.Data;
+        var deck = image.AsSpan(DecksAt + i * DeckSize, DeckSize);
         ComicDeck.ClearRecord(deck);                                                   // FUN_02078AA0
         var name = deck.Slice(0x40, ComicDeck.NameSize);                               // FUN_02078B08
         name.Clear();
@@ -62,9 +93,7 @@ public static class ReceivedDecks
             var d = ShiftJis.Encode(t.DefaultDeckName);
             d.AsSpan(0, Math.Min(d.Length, name.Length)).CopyTo(name);
         }
-        image.AsSpan(RecordsAt + n * RecordSize, RecordSize).Clear();
-        save.AutoSaveRequested = true;                                                 // 0x020B02AC
-        return n;
+        image.AsSpan(RecordsAt + i * RecordSize, RecordSize).Clear();
     }
 
     /// <summary>0x02151888: put a received record and deck into entry <paramref name="i"/>. When it held the same player and

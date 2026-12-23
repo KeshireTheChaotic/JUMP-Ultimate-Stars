@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Net.Comm;
+using Jus.Game.Net.Wfc;
 using Jus.Game.Scenes.Ov05;
 using Jus.Game.Scenes.Ov06;
 using Jus.Game.Scenes.Ov07;
@@ -22,8 +24,11 @@ namespace Jus.Game.Scenes.Ov01;
 /// cursor = 0x020AFEB4, the first Y button +0x78 hidden and disabled (0x0215A9CC), the list's press handler 0x0215C7F4;
 /// tab 0 without user decks → tab 1) and mode 4 (0x0215C528: tab 0, cursor = 0x020AFEB4, tabs 1 and 2 hidden
 /// (0x0215AA74), both Y buttons hidden), mode 6 (VS CPU, 0x0215C748: mode 5's set-up on slot DAT_020AFEDD of
-/// 0x020AFEB0/B4, Start +0x74 hidden too, press handler 0x0215CA44 = 0x0215C7F4 on that slot) and modes 7–11.
-/// Not translated: mode 12 (0x0215CD90: no FUN_0206E524 call passes 12); it keeps tab 0 / cursor 0.</para>
+/// 0x020AFEB0/B4, Start +0x74 hidden too, press handler 0x0215CA44 = 0x0215C7F4 on that slot) and modes 7–12.</para>
+/// <para>The communication menu's modes: 8 (exchange, 0x0215CCE8) and 9 (0x0215CD74) choose an own deck and open with message
+/// 0x5B / 0x5A, or with 0x74 on tab 2 when the list of received decks is full; 10 shows a password (0x0215D724); 11
+/// (0x0215CDF0, press handler 0x0215D4F0) puts the owner of a received deck on the friend list; 12 (0x0215CD90, 0x0215D338),
+/// which scene 37 opens when there is no room for a new deck (0x020701F0), deletes one and leaves with code 0.</para>
 /// <para>Mode 0, a wireless group (0x0215C580, 0x0215C61C): the slot 0x020AFE98 chooses among the user decks only.
 /// <see cref="SelectStandby"/> (+0x2E0) covers the top screen (BG3, priority 1) after Y (0x0215A30C, +0x313),
 /// <see cref="SelectStandbyBar"/> (+0x2E4) shows who is ready, <see cref="CommWrapDisconnect"/> (+0x2EC) watches the group;
@@ -77,9 +82,7 @@ namespace Jus.Game.Scenes.Ov01;
 /// </list>
 /// The list rows (0x0215AB48, FUN_02159CAC, FUN_0215B140 → FUN_0215B20C) print the row number, the deck name and the
 /// battle / support / help counts with inline glyphs registered by FUN_021CB4D4 (see <see cref="DrawRows"/>).
-/// Local management (mode 7), password (10), stored-deck deletion (11), personal view and the local
-/// list portions of modes 8/9 are implemented. The deck exchange's session callbacks and mode 12
-/// remain deferred. Presentation timing still requires DS framebuffer comparison.
+/// Presentation timing still requires DS framebuffer comparison.
 /// </summary>
 public sealed class DeckSelectScene : ISceneTask
 {
@@ -87,7 +90,7 @@ public sealed class DeckSelectScene : ISceneTask
 
     public const int ListX = 10, ListY = 0x30, RowHeight = 0x18, VisibleRows = 5;
 
-    private enum Phase { FadeIn, Browse, Message, Password, FadeOut }
+    private enum Phase { FadeIn, Opening, Browse, Message, Password, FadeOut }
     private readonly JusGame _game;
     private readonly AlftFont _font,_smallFont;
     private readonly ResourceManager _deckResources;
@@ -141,6 +144,7 @@ public sealed class DeckSelectScene : ISceneTask
     private readonly Ov05MessageWindow _window;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _glyphBank,_manageBank,_buttonArt;
     private int _actionCursor=-1,_swapSource=-1,_pendingManage=-1;
+    private readonly int _openingMessage=-1;                            // +0x30C
     public bool ManagementOpen=>_actionCursor>=0;
     public bool SwapPending=>_swapSource>=0;
     public int ActionIndex=>_actionCursor;
@@ -349,13 +353,34 @@ public sealed class DeckSelectScene : ISceneTask
             _tabShown[1]=_tabShown[2]=false;_tabPlates[1].Visible=_tabPlates[2].Visible=false;
             Hide(_startButton);Hide(_y1Button);Hide(_y2Button);
         }
-        else if(_mode is >=8 and <=11)
+        else if (_mode is >= 8 and <= 12)
         {
-            _tabShown[1]=false;_tabPlates[1].Visible=false;
-            Hide(_startButton);Hide(_y1Button);
-            _tab=(_mode==11||(_mode==10&&_pages[0].Count==0)||(_mode is 8 or 9&&_pages[2].Count>=50))?2:0;
-            if(_mode==11){_tabShown[0]=false;_tabPlates[0].Visible=false;}
-            _cursor=game.Globals.Battle.Raw[0x24];
+            _tabShown[1] = false;                                       // 0x0215AA74(1)
+            _tabPlates[1].Visible = false;
+            Hide(_startButton);
+            Hide(_y1Button);
+            if (_mode >= 11)                                            // 0x0215CDF0, 0x0215CD90
+            {
+                _tabShown[0] = false;
+                _tabPlates[0].Visible = false;
+                _tab = 2;
+                _cursor = 0;
+            }
+            else
+            {
+                _cursor = game.Globals.Battle.Raw[0x24];
+                if (_mode == 10) _tab = _pages[0].Count == 0 ? 2 : 0;   // 0x0215D724
+                else
+                {
+                    _tab = (sbyte)game.Globals.Battle.Raw[0x20];        // 0x0215CCE8
+                    if (_tab == 0)
+                    {
+                        bool full = _pages[2].Count == ReceivedDecks.Limit;
+                        if (full) _tab = 2;
+                        _openingMessage = full ? 0x74 : _mode == 9 ? 0x5A : 0x5B;
+                    }
+                }
+            }
         }
         else if (Group)                                                 // 0x0215C580 / 0x0215C5C4, 0x0215C61C
         {
@@ -505,8 +530,11 @@ public sealed class DeckSelectScene : ISceneTask
                 if (_game.Fade.Step())                                  // task 0x02159F2C
                 {
                     AlWidgetState.InputLockAll = false;                 // 0x021B65CC
-                    _phase = Phase.Browse;
+                    _phase = _openingMessage != -1 ? Phase.Opening : Phase.Browse;
                 }
+                break;
+            case Phase.Opening:                                         // 0x02159F6C, then 0x02159FA0
+                Ask(-1, _openingMessage);
                 break;
             case Phase.Browse:
                 HandleInput(input, (uint)input.Trigger | repeat);
@@ -796,22 +824,41 @@ public sealed class DeckSelectScene : ISceneTask
     /// <summary>0x0215C7F4 (A on the list) with the check 0x0215A664.</summary>
     private void Select()
     {
-        if(_mode==7)
+        switch (_mode)
         {
-            if(SwapPending)
-            {
-                if(NewRow||_cursor==_swapSource){_game.Platform.Sound.PlayEffect(0x78,2);return;}
-                _pendingManage=3;_window.Show(0x55);_phase=Phase.Message;
-            }
-            else if(ListCount>0){_actionCursor=0;_game.Platform.Sound.PlayEffect(0x78,0);}
-            return;
-        }
-        if(_mode is >=8 and <=11&&_tab==2)
-        {
-            if(NewRow){_pendingManage=8;_window.Show(0x77);_phase=Phase.Message;return;}
-            if(_cursor>=_pages[2].Count)return;
-            if(_mode==11){_pendingManage=7;_window.Show(0x58);_phase=Phase.Message;return;}
-            _actionCursor=0;return;
+            case 7 when SwapPending:                                    // 0x0215C248
+                if (NewRow || _cursor == _swapSource) { Effect(2); return; }
+                Effect(0);
+                Ask(3, 0x55);
+                return;
+            case 7:                                                     // 0x0215B8BC
+                if (ListCount > 0) OpenActions();
+                return;
+            case 8 or 9 when _tab == 0:                                 // 0x0215CF70
+                if (ListCount == 0) return;
+                if (_pages[2].Count == ReceivedDecks.Limit)
+                {
+                    Ask(10, 0x74);
+                    Effect(2);
+                }
+                else ChooseDeck();
+                return;
+            case 8 or 9 or 10 when _tab == 2:                           // 0x0215CF70, 0x0215DD9C
+                if (NewRow)
+                {
+                    Effect(0);
+                    Ask(8, 0x77);
+                }
+                else if (ListCount > 0) OpenActions();                  // 0x0215CEB4
+                return;
+            case 11:
+                AskFriend();
+                return;
+            case 12:                                                    // 0x0215D338
+                if (ListCount == 0) return;
+                Effect(0);
+                Ask(7, 0x58);
+                return;
         }
         if (Group && _slot != 0) return;                           // 0x0215C930: only the OK button decides
         ChooseDeck();
@@ -838,13 +885,46 @@ public sealed class DeckSelectScene : ISceneTask
         }
         if(_mode==10)
         {
-            _pendingManage=9;_window.Show(0x78);_phase=Phase.Message;return;
+            Effect(0);
+            Ask(9, 0x78);
+            return;
         }
         if (Group) { DeckChosen(); return; }
         StoreChoice();
         _game.Platform.Sound.PlayEffect(0x78, 0);
         Leave(0);
     }
+
+    private void Effect(int n) => _game.Platform.Sound.PlayEffect(0x78, n);
+
+    /// <summary>FUN_021BAC28, then the handler's wait loop; <see cref="CompleteManagement"/> goes on with
+    /// <paramref name="action"/> (-1: nothing).</summary>
+    private void Ask(int action, int message)
+    {
+        _pendingManage = action;
+        _window.Show(message);
+        _phase = Phase.Message;
+    }
+
+    private void OpenActions()
+    {
+        _actionCursor = 0;
+        Effect(0);
+    }
+
+    /// <summary>0x0215D4F0: ask to put the owner of the deck on the friend list, when their record has friend data
+    /// (0x021A2254) and they are not on it yet (0x021A2270).</summary>
+    private void AskFriend()
+    {
+        if (ListCount == 0) return;
+        ReceivedDecks.Record(_game, _cursor);                           // FUN_02072050 marks it as changed
+        var record = FriendRecord();
+        if (!WiFiGame.HasFriendData(record) || WiFiGame.IsOnList(_game, record)) { Effect(2); return; }
+        Effect(0);
+        Ask(11, 0x38);
+    }
+
+    private Memory<byte> FriendRecord() => ReceivedDecks.Record(_game, _cursor).ToArray();
 
     private void StoreChoice()
     {
@@ -976,50 +1056,69 @@ public sealed class DeckSelectScene : ISceneTask
     private void ManageInput(InputState input,uint keys)
     {
         var actions=Actions;
-        if((input.Trigger&PadButtons.B)!=0){_actionCursor=-1;return;}
+        if ((input.Trigger & PadButtons.B) != 0)                        // 0x0215A4FC
+        {
+            _actionCursor = -1;
+            Effect(1);
+            return;
+        }
         if((keys&(uint)PadButtons.Up)!=0)_actionCursor=(_actionCursor+actions.Length-1)%actions.Length;
         if((keys&(uint)PadButtons.Down)!=0)_actionCursor=(_actionCursor+1)%actions.Length;
         if((input.Trigger&PadButtons.A)==0)return;
-        int action=actions[_actionCursor];_actionCursor=-1;
-        if(action==5)return;
-        if(_mode!=7){_pendingManage=7;_window.Show(0x57);_phase=Phase.Message;return;}
-        _game.Globals.Battle.Raw[0x20]=0;
-        _game.Globals.Battle.Raw[0x24]=(byte)_cursor;
-        switch(action)
+        Effect(0);
+        switch (actions[_actionCursor])
         {
-            case 0: Leave(4);break; // edit 0215BCCC
-            case 1: Leave(3);break; // rename 0215BD4C
-            case 6: Leave(2);break; // create 0215BC4C
-            case 3: _swapSource=_cursor;break; // swap source 0215C16C
-            case 2: case 4:
-                _pendingManage=action;_window.Show(action==2?0x56:0x57);_phase=Phase.Message;break;
+            case 5: _actionCursor = -1; break;                          // 0x0215A534
+            case 4 when _mode != 7: Ask(7, 0x57); break;                // 0x0215D13C
+            case 4: Ask(4, 0x57); break;                                // 0x0215BF60
+            case 2: Ask(2, 0x56); break;                                // 0x0215BDCC
+            case 3:                                                     // 0x0215C16C
+                _actionCursor = -1;
+                _swapSource = _cursor;
+                break;
+            case 0: LeaveWithDeck(4); break;                            // edit 0x0215BCCC
+            case 1: LeaveWithDeck(3); break;                            // rename 0x0215BD4C
+            case 6: LeaveWithDeck(2); break;                            // create 0x0215BC4C
         }
-        _game.Platform.Sound.PlayEffect(0x78,0);
     }
+
+    private void LeaveWithDeck(int exit)
+    {
+        _game.Globals.Battle.Raw[0x20] = 0;
+        _game.Globals.Battle.Raw[0x24] = (byte)_cursor;
+        Leave(exit);
+    }
+
+    /// <summary>What a handler does once its message has closed. After "no" the action list is still there.</summary>
     private void CompleteManagement()
     {
         int action=_pendingManage;_pendingManage=-1;
-        // Native callbacks compare the answer to zero; nonzero accepts 55/56/57.
         if(action==9){OpenPassword();return;}
-        if(_window.Answer==0)return;
+        if (action == 10)                                               // 0x0215CF70: on to the full list
+        {
+            _tab = 2;
+            _cursor = 0;
+            RefreshList();
+            return;
+        }
+        if (_window.Answer != 0) return;                                // FUN_021BACFC: button 0 is "yes"
         if(action==8){Leave(0);return;}
+        if (action == 11)                                               // 0x021A2310
+        {
+            var record = FriendRecord();
+            var result = WiFiGame.AddFriend(_game, new(record.Slice(0x40, WfcFriendData.Size)), record.Span);
+            if (result == WiFiFriendResult.ListFull) { Ask(-1, 0x39); Effect(2); }
+            else if (result == WiFiFriendResult.Added) Ask(-1, 0x3A);
+            return;
+        }
         if(action==7)
         {
-            var sv=_game.Globals.Save;var raw=sv.Image.Data;int count=_pages[2].Count;
-            if(_cursor>=count)return;
-            for(int j=_cursor;j<count-1;j++)
-            {
-                raw.AsSpan(0x2BD4+(j+1)*0x5C,0x5C).CopyTo(raw.AsSpan(0x2BD4+j*0x5C,0x5C));
-                raw.AsSpan(0x1CFC+(j+1)*0x4C,0x4C).CopyTo(raw.AsSpan(0x1CFC+j*0x4C,0x4C));
-            }
-            raw.AsSpan(0x1CFC+(count-1)*0x4C,0x4C).Clear();
-            ComicDeck.ClearRecord(raw.AsSpan(0x2BD4+(count-1)*0x5C,0x5C));
-            raw[0xAB5]=(byte)(count-1);
-            sv.Dirty.Add((0xAB5,1));sv.Dirty.Add((0x1CFC,0xED8));sv.Dirty.Add((0x2BD4,0x11F8));sv.AutoSaveRequested=true;
+            ReceivedDecks.Remove(_game, _cursor);                       // FUN_020720E4
+            if (_mode == 12) { Leave(0); return; }                      // 0x0215D338
+            _actionCursor = -1;
             _pages[2].Clear();
-            for(int j=0;j<count-1;j++)AddDeck(2,j,raw.AsSpan(0x2BD4+j*0x5C,0x5C).ToArray(),_pages[2]);
-            _scroll=0;_cursor=Math.Min(_cursor,Math.Max(0,ListCount-1));SetCursor(_cursor);RowPalettesAll();RowPalettesPast();
-            if(_mode==11)Leave(0);
+            for (int i = 0; i < ReceivedDecks.Count(_game); i++) AddDeck(2, i, ReceivedDecks.Deck(_game, i).ToArray(), _pages[2]);
+            RefreshList();
             return;
         }
         var save=_game.Globals.Save;var image=save.Image.Data;
@@ -1030,7 +1129,7 @@ public sealed class DeckSelectScene : ISceneTask
             if(index>=0)
             {
                 record.CopyTo(image,DeckSaveData.DeckOffset(index));
-                save.AutoSaveRequested=true;_game.Globals.Battle.Raw[0x24]=(byte)index;Leave(3);
+                save.AutoSaveRequested=true;_game.Globals.Battle.Raw[0x20]=0;_game.Globals.Battle.Raw[0x24]=(byte)index;Leave(3);
             }
             return;
         }
@@ -1043,6 +1142,7 @@ public sealed class DeckSelectScene : ISceneTask
             byte[] defaultName=ShiftJis.Encode(_game.Tables!.DefaultDeckName);
             defaultName.AsSpan(0,Math.Min(0x1A,defaultName.Length)).CopyTo(last[0x40..]);
             save.Dirty.Add((DeckSaveData.CountOffset,1));
+            _actionCursor=-1;
         }
         else if(action==3&&_swapSource>=0&&_cursor<_pages[0].Count)
         {
@@ -1057,6 +1157,16 @@ public sealed class DeckSelectScene : ISceneTask
         _cursor=Math.Clamp(_cursor,0,Math.Max(0,ListCount-1));_scroll=Math.Clamp(_scroll,0,Math.Max(0,ListCount-VisibleRows));
         RowPalettesAll();RowPalettesPast();ShowDeck();
     }
+    /// <summary>0x021594EC with 0x02159790: the rows of the tab again, the cursor on its row or on the last one.</summary>
+    private void RefreshList()
+    {
+        _scroll = 0;
+        RowPalettesAll();
+        TabState();
+        SetCursor(Math.Clamp(_cursor, 0, Math.Max(0, ListCount - 1)));
+        RowPalettesPast();
+    }
+
     private void DrawManagement(IScreen screen)
     {
         if(!ManagementOpen)return;
