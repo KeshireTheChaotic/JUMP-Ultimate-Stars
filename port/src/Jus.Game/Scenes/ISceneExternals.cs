@@ -21,10 +21,6 @@ public interface ISceneExternals
     int Fun02166ef8(int code);
     /// <summary>FUN_02166f04(code) (overlay 5) — scene 32 exit.</summary>
     int Fun02166f04(int code);
-    /// <summary>Scene 12 (battle) exit bookkeeping calls, by original address:
-    /// 0x020727C8, 0x02071818, 0x02071994, 0x020726D8, 0x02072750, 0x02071324(a), 0x02071958(a),
-    /// 0x02071A94(a), 0x020719F4(a).</summary>
-    void BattleBookkeeping(uint address, int arg = 0);
 }
 
 /// <summary>Logs each call and returns 0/false so the scene graph can be walked before the
@@ -40,5 +36,4 @@ public sealed class UntranslatedExternals(Action<string> log) : ISceneExternals
     public void Fun0207231c(int a) => Note($"FUN_0207231c({a})");
     public int Fun02166ef8(int code) => Note($"FUN_02166ef8({code})");
     public int Fun02166f04(int code) => Note($"FUN_02166f04({code})");
-    public void BattleBookkeeping(uint address, int arg = 0) => Note($"FUN_{address:x8}({arg})");
 }

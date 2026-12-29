@@ -270,6 +270,19 @@ public sealed class SaveWork
         return true;
     }
 
+    /// <summary>Clear bit <paramref name="n"/> of the bit array at <paramref name="offset"/> when it is set; then 0x020B02AC
+    /// and FUN_02073114(offset, 4). The clearers of this kind: 0x02071324 (+0x9E4), 0x02071958 (+0x9F8), 0x02071A94 (+0xA0C)
+    /// and 0x020719F4 (+0xA18).</summary>
+    public void ClearBit(int n, int offset)
+    {
+        int word = offset + (int)((uint)n >> 5) * 4;
+        uint bit = 1u << (n & 31), value = BitConverter.ToUInt32(Image.Data, word);
+        if ((value & bit) == 0) return;
+        BitConverter.TryWriteBytes(Image.Data.AsSpan(word), value & ~bit);
+        AutoSaveRequested = true;
+        Dirty.Add((word, 4));
+    }
+
     /// <summary>FUN_0207120c(flags, requestSave): set progress flags; optionally request an autosave.</summary>
     public void SetProgressFlags(uint flags, bool requestSave)
     {

@@ -176,4 +176,58 @@ public sealed class BattleMissionTests
         Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(save.Image.Data.AsSpan(0xA84)));
         Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(save.Image.Data.AsSpan(0xA8C)));
     }
+
+    /// <summary>0x020726D8 / 0x02072750: up to 9999, with a copy in the own player record; a larger value is put back.</summary>
+    [Theory]
+    [InlineData(2, 0xAF0)]
+    [InlineData(4, 0xAF2)]
+    public void GroupBattlesAreCountedInTheRecordAndThePlayerRecord(int field, int copy)
+    {
+        var save = NewGame().Game.Globals.Save;
+        var d = save.Image.Data;
+        int o = SaveImage.RecordsOffset + save.Image.Record * SaveImage.RecordSize + field;
+        void Count() { if (field == 2) BattleMission.CountGroupBattle(save); else BattleMission.CountGroupWin(save); }
+        (int, int) Values() => (BitConverter.ToUInt16(d, o), BitConverter.ToUInt16(d, copy));
+
+        BitConverter.TryWriteBytes(d.AsSpan(o), (ushort)0x270E);
+        save.AutoSaveRequested = false;
+        save.Dirty.Clear();
+        Count();
+        Assert.Equal((0x270F, 0x270F), Values());
+        Assert.True(save.AutoSaveRequested);
+        Assert.Equal([(o, 2)], save.Dirty);
+
+        save.AutoSaveRequested = false;
+        save.Dirty.Clear();
+        Count();
+        Assert.Equal((0x270F, 0x270F), Values());
+        BitConverter.TryWriteBytes(d.AsSpan(o), (ushort)0x3000);
+        Count();
+        Assert.Equal((0x270F, 0x270F), Values());
+        Assert.False(save.AutoSaveRequested);
+        Assert.Empty(save.Dirty);
+    }
+
+    /// <summary>0x02071958 / 0x02071A94 / 0x020719F4: only the used deck loses its mark, and only inside the array.</summary>
+    [Theory]
+    [InlineData(1, 33, 0x9F8, true)]
+    [InlineData(7, 0x31, 0xA0C, true)]
+    [InlineData(7, 0x32, 0xA0C, false)]
+    [InlineData(8, 0x13, 0xA18, true)]
+    [InlineData(8, 0x14, 0xA18, false)]
+    [InlineData(0, 3, 0x9F8, false)]
+    [InlineData(2, 3, 0x9F8, false)]
+    public void AUsedDeckIsNoLongerNew(int kind, int index, int offset, bool clears)
+    {
+        var save = NewGame().Game.Globals.Save;
+        save.Image.Data.AsSpan(0x9F8, 0x24).Fill(0xFF);
+        var expected = save.Image.Data.ToArray();
+        if (clears) expected[offset + index / 8] &= (byte)~(1 << index % 8);
+        save.AutoSaveRequested = false;
+        save.Dirty.Clear();
+        for (int i = 0; i < 2; i++) BattleMission.ClearNewDeck(save, kind, index);      // the second time there is nothing to do
+        Assert.Equal(expected, save.Image.Data);
+        Assert.Equal(clears, save.AutoSaveRequested);
+        Assert.Equal(clears ? [(offset + index / 32 * 4, 4)] : [], save.Dirty);
+    }
 }

@@ -243,10 +243,9 @@ public sealed class SceneExits(SceneDirector d)
                     if (Comm.IsActive)
                     {
                         int i = Battle.I32(8);
-                        X.BattleBookkeeping(0x020726D8);
+                        Scenes.Ov06.BattleMission.CountGroupBattle(d.G.Save);     // 0x020726D8
                         // 0x020AFEE6 = Stage+0xA, 0x020AFEEA = Stage+0xE, indexed by player
-                        if (Battle.Raw[0x2D] == 0) { if (Stage.Raw[0xA + i] == 0) X.BattleBookkeeping(0x02072750); }
-                        else if (Stage.Raw[0xE + i] == 0) X.BattleBookkeeping(0x02072750);
+                        if (Stage.Raw[(Battle.Raw[0x2D] == 0 ? 0xA : 0xE) + i] == 0) Scenes.Ov06.BattleMission.CountGroupWin(d.G.Save);   // 0x02072750
                         Comm.CountFriendBattles();                             // FUN_0208779C
                     }
                 }
@@ -258,10 +257,8 @@ public sealed class SceneExits(SceneDirector d)
             case 6: if (Comm.Role == CommRole.Watcher) return; break;
             default: return;                                       // 1, 5 and others
         }
-        X.BattleBookkeeping(0x02071324, Battle.I32(0xC));
-        if (Battle.Raw[0x20] == 1) X.BattleBookkeeping(0x02071958, Battle.Raw[0x24]);
-        if (Battle.Raw[0x20] == 7) X.BattleBookkeeping(0x02071A94, Battle.Raw[0x24]);
-        if (Battle.Raw[0x20] == 8) X.BattleBookkeeping(0x020719F4, Battle.Raw[0x24]);
+        Scenes.Ov06.BattleMission.ClearNewStage(d.G.Save, Battle.I32(0xC));                            // 0x02071324
+        Scenes.Ov06.BattleMission.ClearNewDeck(d.G.Save, Battle.Raw[0x20], Battle.Raw[0x24]);          // 0x02071958 / 0x02071A94 / 0x020719F4
     }
 
     // Scene 13.

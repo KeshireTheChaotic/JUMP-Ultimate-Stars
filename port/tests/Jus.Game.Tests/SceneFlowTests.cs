@@ -48,7 +48,6 @@ internal sealed class TestExternals : ISceneExternals
     public void Fun0207231c(int a) { }
     public int Fun02166ef8(int code) => 0;
     public int Fun02166f04(int code) => 0;
-    public void BattleBookkeeping(uint address, int arg = 0) { }
 }
 
 /// <summary>A scene that finishes on its first update with a preset exit code.</summary>
@@ -104,6 +103,43 @@ public sealed class SceneFlowTests
         Run(0, 0, 0);    // Copyright → Opening → Title
         Assert.Equal([SceneId.Copyright, SceneId.Opening, SceneId.Title], _created);
         Assert.Equal(1u, _game.Globals.Save.ProgressFlags);   // Opening exit: FUN_0207120c(1, 0)
+    }
+
+    /// <summary>jus_Scene12_Exit 0x0206ED80: what a battle leaves in the save, by its kind (scene 12's argument).
+    /// <paramref name="group"/> = a group is connected (battle setup +0x28); the place counts at stage work +0xA, in a team
+    /// battle at +0xE.</summary>
+    [Theory]
+    [InlineData(6, 0, true, false, 0, 1, 1, true)]                 // a group battle won
+    [InlineData(6, 0, true, false, 1, 1, 0, true)]                 // … lost
+    [InlineData(6, 0, true, true, 0, 1, 1, true)]                  // … won by the team
+    [InlineData(6, 1, true, false, 0, 0, 0, true)]                 // … left
+    [InlineData(6, 0, false, false, 0, 0, 0, true)]                // alone
+    [InlineData(0, 0, false, false, 0, 0, 0, true)]                // J Galaxy
+    [InlineData(3, 0, false, false, 0, 0, 0, true)]                // against the CPU
+    [InlineData(1, 0, false, false, 0, 0, 0, false)]               // a J Arena mission
+    [InlineData(5, 0, false, false, 0, 0, 0, false)]
+    [InlineData(3, 3, false, false, 0, 0, 0, false)]               // again: the exit returns at once
+    public void ABattleIsCountedAndItsStageAndDeckAreNoLongerNew(int kind, int code, bool group, bool teams, int place,
+        int played, int won, bool marks)
+    {
+        var g = _game.Globals;
+        g.Battle.Raw[0x28] = group ? (byte)1 : (byte)0;
+        g.Battle.Raw[0x2D] = teams ? (byte)1 : (byte)0;
+        g.Battle.Raw[0xC] = 13;                                      // the stage
+        (g.Battle.Raw[0x20], g.Battle.Raw[0x24]) = (7, 9);          // deck kind and index
+        g.Stage.Raw[0xA] = (byte)(teams ? 1 - place : place);
+        g.Stage.Raw[0xE] = (byte)(teams ? place : 1 - place);
+        var d = g.Save.Image.Data;
+        d.AsSpan(0x9E4, 8).Fill(0xFF);
+        d.AsSpan(0xA0C, 8).Fill(0xFF);
+        _game.Director.RequestScene(true, 12, 13, 3, kind);
+        Run(code);
+        _game.Frame();                                               // the exit
+        int o = SaveImage.RecordsOffset + g.Save.Image.Record * SaveImage.RecordSize;
+        Assert.Equal((played, won), (BitConverter.ToUInt16(d, o + 2), BitConverter.ToUInt16(d, o + 4)));
+        Assert.Equal((played, won), (BitConverter.ToUInt16(d, 0xAF0), BitConverter.ToUInt16(d, 0xAF2)));
+        Assert.Equal(marks ? ~(1ul << 13) : ulong.MaxValue, BitConverter.ToUInt64(d, 0x9E4));
+        Assert.Equal(marks ? ~(1ul << 9) : ulong.MaxValue, BitConverter.ToUInt64(d, 0xA0C));
     }
 
     [Fact]

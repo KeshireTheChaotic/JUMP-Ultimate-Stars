@@ -152,18 +152,45 @@ public static class BattleMission
     /// <summary>Scene 12's exit bookkeeping FUN_020727C8 (Thumb, not a function in the export; read from the bytes): the
     /// current save record (FUN_02072A60) +6 u16 battle count + 1 while below 0x270F (above it is set back to 0x270F),
     /// then 0x020B02AC = 1 and FUN_02073114(0x740E + record·0x28, 2).</summary>
-    public static void CountBattle(SaveWork save)
+    public static void CountBattle(SaveWork save) => CountInRecord(save, 6);
+
+    /// <summary>0x020726D8 (Thumb, not a function in the export; read from the bytes): group battles played, the current save
+    /// record's +2, counted like <see cref="CountBattle"/>; the new value also goes to the own player record +0x38
+    /// (0x020B0DA8), which the other machines get. That copy is not marked dirty by itself.</summary>
+    public static void CountGroupBattle(SaveWork save) => CountInRecord(save, 2, 0xAB8 + 0x38);
+
+    /// <summary>0x02072750 (Thumb, as above): group battles won, the current save record's +4, copied to the own player
+    /// record +0x3A (0x020B0DAA).</summary>
+    public static void CountGroupWin(SaveWork save) => CountInRecord(save, 4, 0xAB8 + 0x3A);
+
+    private static void CountInRecord(SaveWork save, int field, int copyAt = -1)
     {
         var d = save.Image.Data;
-        int o = SaveImage.RecordsOffset + save.Image.Record * SaveImage.RecordSize + 6;
+        int o = SaveImage.RecordsOffset + save.Image.Record * SaveImage.RecordSize + field;
         int v = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(o));
         if (v < 0x270F)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(o), (ushort)(v + 1));
+            if (copyAt >= 0) BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(copyAt), (ushort)(v + 1));
             save.AutoSaveRequested = true;
             save.Dirty.Add((o, 2));
         }
         else if (v > 0x270F) BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(o), 0x270F);
+    }
+
+    /// <summary>0x02071324 (Thumb, as above): the stage is no longer "new" (image +0x9E4).</summary>
+    public static void ClearNewStage(SaveWork save, int stage) => save.ClearBit(stage, 0x9E4);
+
+    /// <summary>The deck used is no longer "new", by its kind: 1 = 0x02071958 (image +0x9F8), 7 = 0x02071A94 (+0xA0C, only
+    /// indices below 0x32), 8 = 0x020719F4 (+0xA18, only indices below 0x14). Other kinds have no mark.</summary>
+    public static void ClearNewDeck(SaveWork save, int kind, int index)
+    {
+        switch (kind)
+        {
+            case 1: save.ClearBit(index, 0x9F8); break;
+            case 7: if (index < 0x32) save.ClearBit(index, 0xA0C); break;
+            case 8: if (index < 0x14) save.ClearBit(index, 0xA18); break;
+        }
     }
 
     /// <summary>Scene 12's exit bookkeeping FUN_02071818(n) (Thumb, read from the bytes), called with stage +0 when a

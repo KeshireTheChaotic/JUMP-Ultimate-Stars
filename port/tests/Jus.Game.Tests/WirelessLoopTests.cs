@@ -51,6 +51,7 @@ public sealed class WirelessLoopTests(ITestOutputHelper output)
         var all = _group.All;
         Setup(players, watchers);
         var host = all[0];
+        var won = new int[all.Count];
         for (int round = 0; round < rounds; round++)
         {
             ToRules(players);
@@ -86,6 +87,11 @@ public sealed class WirelessLoopTests(ITestOutputHelper output)
             output.WriteLine($"battle {clock.Elapsed}");
             Assert.Single(all.Select(m => Convert.ToHexString(m.Globals.Stage.Raw)).Distinct());
             Assert.All(all, m => Assert.False(m.Game.Comm.Wrappers.HasError));
+            for (int i = 0; i < all.Count; i++)                                         // a watcher counts nothing
+            {
+                if (i < players && host.Globals.Stage.Raw[0xA + i] == 0) won[i]++;
+                Assert.Equal((i < players ? round + 1 : 0, won[i]), GroupRecord(all[i]));
+            }
             var who = round == 0 && rounds > 1 ? host : all[1];                     // a guest's button asks the host (0x02165C6C)
             _group.Until(() => all.Take(players).All(m => ((ResultScene)m.Task!).NextEnabled));
             _group.Press(who, PadButtons.A);
@@ -96,6 +102,10 @@ public sealed class WirelessLoopTests(ITestOutputHelper output)
         Assert.All(all.Skip(players), m => Assert.Equal(0, Balances(m)));
         KeepDecks(players);
     }
+
+    /// <summary>Group battles played and won, in the own player record the others get.</summary>
+    private static (int, int) GroupRecord(WirelessMachine m) =>
+        (BitConverter.ToUInt16(m.Globals.Save.Image.Data, 0xAB8 + 0x38), BitConverter.ToUInt16(m.Globals.Save.Image.Data, 0xAB8 + 0x3A));
 
     /// <summary>The back button, and "yes" to the question whether to leave; "no" has the focus first.</summary>
     private void Leave(WirelessMachine who)
