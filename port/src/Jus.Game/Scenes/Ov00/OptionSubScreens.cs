@@ -77,7 +77,7 @@ public abstract class OptionSubScreen
 /// 1..0x29); with no helper owned the list is just 0. A last entry closes the panel.
 /// - List box (0x021AE114) at (0x48, 0x28), 0x88×0x70, rows of 0x10 (FUN_02159784): the row sprite
 ///   0xB20000 at (0x4C, 8) (priority 0x84), the name (jskfont, palette 6, priority 0x83); the cursor
-///   0xB10006 at (0x46, 8) (0x021599C4/0x02159A40, priority 0x82); frame 0xB20001 at (0x98, 6), 0x85.
+///   0xB10006 at (0x46, 8) (0x021599C4/0x02159A40, priority 0x82); frame 0xB20001 at (0x98, 0x60), 0x85.
 /// - Focus (FUN_02159F18) → FUN_02159DE4(character, message 0x24, 0x25 for random, 0x26 for the close
 ///   entry, with the entry's or the window's own character): a different character starts a 16-frame
 ///   countdown (+0x14) after which the helper window switches character (task 0x02159E2C).
@@ -123,7 +123,7 @@ public sealed class InfoCharaScreen : OptionSubScreen
             if ((BitConverter.ToUInt32(data, 0x8EC + (i >> 5) * 4) & (1u << (i & 31))) != 0) _entries.Add(i);
         if (_entries.Count == 2) _entries.RemoveAt(0);
         var frame = Group.Add(new SpriteWidget(option.InfoBank, option.InfoMotions, 0xB20001) { DrawPrio = 0x85000 });
-        frame.SetPixelPosition(0x98, 6);
+        frame.SetPixelPosition(0x98, 0x60);
         for (int i = 0; i <= _entries.Count; i++)
         {
             var row = Group.Add(new Widget { DrawPrio = 0xA2000, TouchBox = (0, 0, 0x88, 0x10) });

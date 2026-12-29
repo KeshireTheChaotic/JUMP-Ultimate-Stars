@@ -41,9 +41,7 @@ namespace Jus.Game.Scenes.Ov05;
 ///   at the cursor row, the box FUN_021AD6E0 passes; its left edge is the skin's +0x90, which the constructor 0x021B88A4
 ///   leaves at 0 and nothing changes, so it is the list's). The SE of the follow functions
 ///   FUN_021683B0 / FUN_02169760 / FUN_0216BDC8 / FUN_0216CC00 has the engine's timing (<see cref="FocusFollow{T}"/>).
-/// - The text background colour (ALTextDS vfunc_39) of the BG text widgets.
-/// - The engine's task order within a frame (the port runs input, widgets, page task, scene task, then draws), and
-///   the backdrop colour (palette RAM 0 of the BG palettes is not tracked; black is used).
+/// - The engine's task order within a frame (the port runs input, widgets, page task, scene task, then draws).
 /// </summary>
 public sealed class DatabaseScene : ISceneTask
 {

@@ -25,9 +25,9 @@ namespace Jus.Game.Scenes.Ov00;
 /// FUN_02156180 = a change of deck/characters; end handler 0x02155B74 refocuses the menu group, which the
 /// port does not model). Galaxy objects 0x520000–0x520003 (FUN_02155334, display 0x0203B404, glow
 /// galaxy_obj.bin) orbit as children of one parent widget.
-/// Planes: the widgets on display 0x0203B3E4 (back, top_jp, characters, deck name) are drawn after the
-/// menu (display 0x0203B404, 3D) in their own plane, ordered by their draw priorities among themselves; the
-/// priority of the 2D OBJ layer against the 3D BG0 layer is not read (as before for the back button).
+/// Planes: BG0 (display 0x0203B404, 3D: galaxy objects and menu) has priority 2, BG2 top_bg01 1 and BG3 top_bg00 3
+/// (0x02153DF0-0x02153FAC); the widgets on display 0x0203B3E4 (back, top_jp, characters, deck name) are OBJs with
+/// priority 1 (DrawPrio 0x60 / 0x61 &gt;&gt; 6), so they are in front of both.
 /// Galaxy announcement (end of TopMenu_Add, with progress flag 8): Secret_Create (bin/secret.bin, 8-byte entries
 /// {s16 kind, u16 value, u16 id}); for entries 6..10 FUN_02075A0C gives an id when kind 1 and the current save
 /// record's u16 +6 (FUN_020727AC) ≥ value (kind 0 never does). A galaxy id whose save bit +0xA70 is clear gets
@@ -367,11 +367,11 @@ public sealed class TopMenuScene : ISceneTask
         // screens swapped: the main engine (menu) is on the bottom screen
         var menu = p.BottomScreen;
         menu.Clear(0xFF000000);
-        _bg3.DrawAt(menu, 0, 0);
-        _stage.Draw(menu, GalaxyPlane);                  // on the top_bg00 map, under the top_bg01 frame
-        _bg2.DrawAt(menu, 0, 0);
-        _stage.Draw(menu, MenuPlane);
-        _stage.Draw(menu, ObjPlane);
+        _bg3.DrawAt(menu, 0, 0);                         // BG3, priority 3
+        _stage.Draw(menu, GalaxyPlane);                  // BG0 = 3D, priority 2 (DrawPrio 0xE0)
+        _stage.Draw(menu, MenuPlane);                    // the same layer (0x80 / 0x20)
+        _bg2.DrawAt(menu, 0, 0);                         // BG2, priority 1: the frame covers the menu's 3D objects
+        _stage.Draw(menu, ObjPlane);                     // OBJs 0x60 / 0x61: priority 1, in front of BG2
         if (_phase == Phase.Announce) _window.Draw(menu);
         p.TopScreen.Clear(0xFF000000);
     }

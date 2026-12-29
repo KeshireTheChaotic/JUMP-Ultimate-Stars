@@ -476,6 +476,7 @@ public sealed partial class WiFiGame : IWiFiGame, IDisposable
         _service.Disconnect();
         _connecting = false;
         _comm.Wrappers.SleepAllowed = true;                                           // FUN_02086C24
+        _comm.Wrappers.Antenna.Remove();                                              // FUN_02087980
     }
 
     /// <summary>FUN_02166314.</summary>
@@ -504,4 +505,5 @@ public sealed partial class WiFiGame : IWiFiGame, IDisposable
     public void StopVoice() { }
     public void StopVoiceIfDone() { }
     public int VoiceOf(int player) => 0;
+    public int LinkLevel => _service.LinkLevel;
 }

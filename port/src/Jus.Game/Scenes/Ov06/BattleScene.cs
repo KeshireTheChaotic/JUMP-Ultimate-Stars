@@ -203,13 +203,13 @@ public sealed partial class BattleScene : ISceneTask
                 if (l.Vram == 0) continue;
                 int map = 0x400000 + i;
                 if (i == 0 && setup.Kind == 7) map = 0x400003;
-                var bank = LayerBank(res, 0x400100 + i);
-                _layerBanks[i] = bank;
+                var bank = BattleStageLayerView.Bank(res, 0x400100 + i);
+                _layerView.Banks[i] = bank;
                 var image = layerImages[i] = bank?.Texture ?? Image(res, 0x400100 + i);
                 if (image is null) continue;
                 _layers.Add((new TileBackground(image, Ov06PackedMap.Load(res.Read(map, (byte)'F'))), l.X, l.Y, l.Priority, i + 1));
             }
-            _layerAnims = new BattleMapLayerAnims(bin, layerImages, game.Globals.Battle.Raw[0x28] != 0);
+            _layerAnims = new BattleMapLayerAnims(bin, layerImages, game.Comm.Wrappers.IsActive);   // FUN_02086BD4
             _layers.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : b.Index.CompareTo(a.Index));
             bool gimmicks = game.Globals.Battle.Raw[0x2C] != 0;                     // 0x020AFEBC
             // one map work (BattleMapInit 0x02161CB4): the moving floors, walls and the grid share the bin's records

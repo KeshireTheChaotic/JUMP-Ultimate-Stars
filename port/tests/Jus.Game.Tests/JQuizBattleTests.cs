@@ -65,6 +65,39 @@ public sealed class JQuizBattleTests
         for (int i = 0; i < All.Count; i++) All[i].Frame(i < pads.Length ? pads[i] : 0);
     }
 
+    [Fact]
+    public void TheSignalIconFollowsTheSession()
+    {
+        Rules(2);
+        var m = All[0];
+        var icon = m.Game.Comm.Wrappers.Antenna;
+        Assert.True(icon is { Shown: true, IsWiFi: false, Level: 3, Position: (0xF7, 0xB7) });
+        var net = (FakeCommNetwork)m.Game.Comm.Network!;
+        var pictures = new HashSet<string>();
+        for (int level = 3; level >= 0; level--)
+        {
+            net.Level = level;
+            Frame();
+            Assert.Equal(level, icon.Level);
+            var px = m.Platform.TopScreen.Pixels.ToArray();                             // two 8x8-tile parts around (0xF7, 0xB7)
+            pictures.Add(string.Join(",", Enumerable.Range(0, 256).Select(i => px[(0xAF + i / 16) * IScreen.Width + 0xEF + i % 16])));
+            Snapshot(m, "antenna" + level);
+        }
+        Assert.Equal(4, pictures.Count);
+
+        _group.Press(m, PadButtons.Start);
+        _group.Until(() => All.All(Shows<JQuizStartPage>));
+        Assert.Equal((0xF7, 0xB7), icon.Position);
+        _group.Frames(30);
+        _group.Press(m, PadButtons.A);
+        _group.Until(() => Quiz(m).Battle is not null);
+        Assert.Equal((0xF7, 0x0D), icon.Position);                                      // 0x0215F5A4
+        _group.Until(() => Quiz(m).Battle is { TakesAnswers: true });
+        Snapshot(m, "antenna_quiz");
+        m.Game.Comm.Close();
+        Assert.False(icon.Shown);
+    }
+
     private int[] Scores(WirelessMachine m) => [.. Enumerable.Range(0, All.Count).Select(p => Battle(m).ScoreOf(p))];
 
     [Fact]
@@ -136,6 +169,7 @@ public sealed class JQuizBattleTests
         _group.Until(() => All.All(Shows<JQuizBattleResultPage>));
         foreach (var m in All)
         {
+            Assert.Equal((0xF7, 0xB7), m.Game.Comm.Wrappers.Antenna.Position);          // FUN_020879F8
             Assert.Equal([100, 60], new[] { 0, 1 }.Select(p => (int)m.Globals.Stage.Raw[0x16 + 2 * p]));
             Assert.Equal([0, 1], new[] { 0, 1 }.Select(p => (int)m.Globals.Stage.Raw[0x0A + p]));
         }

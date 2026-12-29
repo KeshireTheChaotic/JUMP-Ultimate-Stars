@@ -315,14 +315,17 @@ public sealed class Ov05MessageWindow
         screen.Pixels.CopyTo(_underlay.Pixels);_windowLayer.Clear(0);
         UpdateFocusPalette();
         DrawRewardArt(_windowLayer,x0,y0,w/8,h/8);
-        var canvas = new TextCanvas(_font, w, 16 * Math.Max(1, lines));
         for (int i = 0; i < lines; i++)
         {
-            canvas.CursorX = 0;
-            canvas.CursorY = i * 16;
-            canvas.Print(LineText(i));
+            // 021BAD90: one opaque BG text per line, 12 px per two bytes (FUN_02074294) rounded up to whole tiles
+            var text = LineText(i);
+            int end = Array.IndexOf(text, (byte)0);
+            int width = ((end < 0 ? text.Length : end) / 2 * 12 + 7) & ~7;
+            if (width == 0) continue;
+            var canvas = new TextCanvas(_font, width, 16) { Background = TileBackground.Black };
+            canvas.Print(text);
+            canvas.Draw(_windowLayer, x0 + 8, y0 + (tall ? 0x10 : 8) + i * 16);
         }
-        canvas.Draw(_windowLayer, x0 + 8, y0 + (tall ? 0x10 : 8));
         // 021BA49C / 021BAD90: engine-1 BG0 excluded from target 0x3E.
         var registers=DsScanline.Default with {Blend=DsBlendMode.Darken,First=(DsLayers)0x3e,Evy=DimAmount};
         DsDisplay.Compose(screen,[new(DsLayers.Bg0,_windowLayer,0),new(DsLayers.Bg1,_underlay,1)],

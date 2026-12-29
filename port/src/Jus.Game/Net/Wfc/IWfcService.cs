@@ -61,6 +61,9 @@ public interface IWfcService : IRollbackLink
     void Connect();
     /// <summary>FUN_02175918: close the connection; true once it is closed.</summary>
     bool Disconnect();
+    /// <summary>0x02199DB4: the signal of the access point, 0–3; 0 while there is no connection to the Internet. The computer's own
+    /// connection has no such number here: it counts as 3, and in a group <see cref="ICommNetwork.LinkLevel"/>'s rule applies.</summary>
+    int LinkLevel { get; }
 
     // ---- errors ----
 

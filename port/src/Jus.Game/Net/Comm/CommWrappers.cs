@@ -6,9 +6,8 @@ namespace Jus.Game.Net.Comm;
 /// ARM9 0x02086B00..0x02088800: the functions the scenes call without caring whether the group plays over local wireless
 /// (<see cref="CommSession"/>) or over Wi-Fi (<see cref="IWiFiGame"/>, overlay 10).
 ///
-/// <para>Not here: the pads FUN_020875B0 / FUN_020875D8 (the rollback session has the inputs), the antenna icon of
-/// CommWrap.cpp (create 0x020878AC, for Wi-Fi 0x02087974, remove 0x02087980; it shows the radio's signal strength, which
-/// <see cref="ICommNetwork"/> does not have) and the loading screen 0x02087E48..0x020881F8.</para>
+/// <para>Not here: the pads FUN_020875B0 / FUN_020875D8 (the rollback session has the inputs) and the loading screen
+/// 0x02087E48..0x020881F8.</para>
 /// </summary>
 [SharedInSnapshots]
 public sealed class CommWrappers
@@ -18,11 +17,19 @@ public sealed class CommWrappers
     private int _received;                                                            // 0x0214BE2A, one bit per slot
     private IEnumerator<bool>? _barrier;                                              // running = byte 0x0214BE1C
 
-    internal CommWrappers(JusGame game, CommSession session) => (_game, _s) = (game, session);
+    internal CommWrappers(JusGame game, CommSession session)
+    {
+        (_game, _s) = (game, session);
+        Antenna = new CommWrapAntenna(game, session);
+    }
+
+    /// <summary>The signal strength icon.</summary>
+    public CommWrapAntenna Antenna { get; }
 
     internal void Reboot()
     {
         SleepAllowed = true;
+        Antenna.Remove();
         _received = 0;
         _barrier = null;
     }

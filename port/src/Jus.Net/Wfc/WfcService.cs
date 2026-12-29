@@ -65,6 +65,8 @@ public sealed partial class WfcService : IWfcService, IDisposable
 
     public int InternetState { get; private set; }
 
+    public int LinkLevel => InternetState != 4 ? 0 : State == WfcState.Connected && _node is { } n && n.Members != 1 << n.Self ? n.LinkLevel : 3;
+
     public void Connect()
     {
         if (InternetState is 2 or 4 || LastError.IsError) return;

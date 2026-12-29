@@ -133,6 +133,7 @@ public sealed class CommSession
             return false;
         }
         if (_w is not null) Close();
+        Wrappers.Antenna.Create(false);                                               // FUN_02087968
         _net = Network;
         _net.Close();
         _w = new Work();
@@ -154,8 +155,12 @@ public sealed class CommSession
         _net = null;
         _ownAid = 0;
         _linkLost = _playerLost = false;
+        Wrappers.Antenna.Remove();                                                    // FUN_02087980
         Setup[0x28] = 0;
     }
+
+    /// <summary>WM_GetLinkLevel FUN_020587F4: 0 outside a group.</summary>
+    internal int LinkLevel => _net is { State: CommNetState.Hosting or CommNetState.Joined } n ? Math.Clamp(n.LinkLevel, 0, 3) : 0;
 
     /// <summary>The "passing by" exchange, the running or the last one.</summary>
     public PassingExchange? Passing { get; private set; }

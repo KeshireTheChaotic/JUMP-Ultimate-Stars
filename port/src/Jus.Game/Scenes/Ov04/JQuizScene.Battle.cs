@@ -12,8 +12,7 @@ namespace Jus.Game.Scenes.Ov04;
 /// <see cref="JQuizBattleResultPage"/>.
 /// <para>The questions, JQuizMainMultiPlay_Add 0x0215F194: 0x0215F938 lets the machines start together (the host's seed and
 /// start signal), then the original runs the round in lockstep (it pauses its tasks while inputs are missing, 0x0215F100 /
-/// 0x0215F14C). Here <see cref="JQuizBattleMain"/> runs under the rollback session instead. Not translated: the radio
-/// strength icon (0x020879DC, 0x020879F8).</para>
+/// 0x0215F14C). Here <see cref="JQuizBattleMain"/> runs under the rollback session instead.</para>
 /// </summary>
 public sealed partial class JQuizScene : ICommWindow, IDisposable
 {
@@ -83,6 +82,7 @@ public sealed partial class JQuizScene : ICommWindow, IDisposable
     {
         _sub = Sub.Main;
         _battle = new JQuizBattleMain(_game, _data, _tables, new JQuizWriter(_resources, _game.Platform.Assets), _round, _players, _local, SecretEnabled);
+        _game.Comm.Wrappers.Antenna.MoveTo(0xF7, 0xD);                                // 0x0215F5A4
         _game.Comm.Wrappers.SetWindow(this);
         _battleTask = BattleTask().GetEnumerator();
         FadeIn();

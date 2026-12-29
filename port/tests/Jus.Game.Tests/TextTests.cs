@@ -85,10 +85,68 @@ public sealed class TextTests
         int a = f.GlyphIndex('A');
         int x = Enumerable.Range(0, 5).First(i => Enumerable.Range(0, 8).Any(j => f.GlyphPixel(a, i, j) > 1));
         int y = Enumerable.Range(0, 8).First(j => f.GlyphPixel(a, x, j) > 1);
-        // fresh layer: offset (10 & 7, 20 & 7) = (2, 4); column (2 + 10) / 8 = 1 → x 6, row (4 + 20) / 8 = 3 → y 20
+        Assert.Equal(f.Image.Palette[f.GlyphPixel(a, x, y)], screen.Pixels[(20 + y) * 256 + 10 + x]);
+        Assert.Equal(0u, screen.Pixels[20 * 256 + 9]);
+    }
+
+    /// <summary>Only BG text goes onto whole tiles: a fresh layer takes the offset (10 &amp; 7, 20 &amp; 7) = (2, 4); column
+    /// (2 + 10) / 8 = 1 → x 6, row (4 + 20) / 8 = 3 → y 20 (0x021C8510).</summary>
+    [Fact]
+    public void ABackgroundTextIsPlacedOnWholeTiles()
+    {
+        var f = Js8;
+        var screen = new FakeScreen();
+        var w = new TextWidget(new TextCanvas(f, 32, 8) { PaletteIndex = 0 }) { TextLayer = new() };
+        w.Canvas.Print("A");
+        w.SetPixelPosition(10, 20);
+        w.Draw(screen);
+        int a = f.GlyphIndex('A');
+        int x = Enumerable.Range(0, 5).First(i => Enumerable.Range(0, 8).Any(j => f.GlyphPixel(a, i, j) > 1));
+        int y = Enumerable.Range(0, 8).First(j => f.GlyphPixel(a, x, j) > 1);
         Assert.Equal(f.Image.Palette[f.GlyphPixel(a, x, y)], screen.Pixels[(20 + y) * 256 + 6 + x]);
         Assert.Equal(0u, screen.Pixels[20 * 256 + 5]);
     }
+
+    /// <summary>vfunc 0xA4(0) 0x021C9758: the whole box of a BG text is filled, behind and beside the glyphs.</summary>
+    [Fact]
+    public void AnOpaqueTextFillsItsBox()
+    {
+        var c = new TextCanvas(Js8, 16, 8);
+        c.Print("A");
+        var screen = new FakeScreen();
+        screen.Clear(0xFF123456);
+        c.Draw(screen, 8, 8);
+        uint[] clear = screen.Pixels.ToArray();
+        Assert.Equal(0xFF123456u, clear[8 * 256 + 23]);
+        c.Background = TileBackground.Black;
+        c.Draw(screen, 8, 8);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x++)
+            {
+                uint before = clear[(8 + y) * 256 + 8 + x];
+                Assert.Equal(before == 0xFF123456 ? TileBackground.Black : before, screen.Pixels[(8 + y) * 256 + 8 + x]);
+            }
+        Assert.Equal(0xFF123456u, screen.Pixels[8 * 256 + 24]);
+    }
+
+    /// <summary>FUN_02044EE4 never uploads a BG palette's colour 0 to palette entry 0, and every scene change sets the
+    /// display's own colour to black (0x0206E1DC), so the holes of the back layer are black, not its palette's colour 0.</summary>
+    [Fact]
+    public void TheBackLayersHolesAreBlack()
+    {
+        var res = new ResourceManager(new FakePlatform().Assets);
+        res.Mount("deckcheck/deckcheck.aar");
+        var bg = new TileBackground(DsigImage.Load(res, "deckcheck/win.dig"), AltmMap.Load(res, "deckcheck/win_g.atm"));
+        var a = new FakeScreen();
+        var b = new FakeScreen();
+        bg.Draw(a);
+        bg.Backdrop = 0xFF010203;                                      // marks the holes
+        bg.Draw(b);
+        var holes = Enumerable.Range(0, 256 * 192).Where(i => b.Pixels[i] == 0xFF010203).ToList();
+        Assert.NotEmpty(holes);
+        Assert.All(holes, i => Assert.Equal(TileBackground.Black, a.Pixels[i]));
+    }
+
     [Fact]
     public void TextNodesShareTheirLayersOffset()
     {

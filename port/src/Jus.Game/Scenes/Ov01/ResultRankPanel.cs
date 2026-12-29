@@ -217,7 +217,7 @@ public sealed class ResultRankPanel
         foreach (var a in _paletteAnims) a.Update();
     }
 
-    /// <summary>The sub engine: BG2 (priority 2, drawn opaque: its colour 0 is the backdrop) and the OBJs.</summary>
+    /// <summary>The sub engine: BG2 (priority 2, drawn opaque over the black backdrop) and the OBJs.</summary>
     public void Draw(IScreen screen)
     {
         if (_bg3 is { } base3)

@@ -197,7 +197,13 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     public int ScrollX { get; set; }
     public int ScrollY { get; set; }
     public bool Visible { get; set; } = true;
-    public uint Backdrop { get; set; } = 0xFF000000;
+    public const uint Black = 0xFF000000;
+    /// <summary>What colour 0 shows when this is the back layer. BG palette entry 0 never comes from a layer's palette: the
+    /// upload FUN_02044EE4 skips colour 0 when a palette lands at the start of the BG palette memory (and a palette whose first
+    /// used colour is 2 or more has 0 there). It is the display's own colour (+0x8B8, written once when +0x8FC is set,
+    /// jus_Class_0209737c::vfunc_23 0x0203BBC4), which every scene change sets to black on both displays (jus_Scene_Update
+    /// 0x0206E1DC, FUN_0206E4A8). The scenes that set it themselves also use black, except the deck check (white).</summary>
+    public uint Backdrop { get; set; } = Black;
 
     /// <summary>Draw as a full-screen, wrapping layer; colour 0 shows <see cref="Backdrop"/>.</summary>
     public void Draw(IScreen screen) => Render(screen, wrap: true, opaque: true, 0, 0);

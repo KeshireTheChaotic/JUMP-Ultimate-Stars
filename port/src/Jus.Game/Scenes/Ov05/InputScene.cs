@@ -52,8 +52,7 @@ namespace Jus.Game.Scenes.Ov05;
 /// (<see cref="FocusFollow{T}"/>), the keys' FUN_02160CBC none.
 ///
 /// Not translated:
-/// - Layer composition: BG priorities from the create calls (mode_bg 0, txt_bg 3, text BG1 0; input_bg 3, font 2);
-///   the OBJ priority bits are not read, sprites are drawn above the BGs by DrawPrio. No window clips the text.
+/// - No window clips the text.
 /// </summary>
 public sealed class InputScene : ISceneTask
 {
@@ -867,27 +866,31 @@ public sealed class InputScene : ISceneTask
         var bottom = _game.Platform.BottomScreen;
         top.Clear(0xFF000000);
         bottom.Clear(0xFF000000);
-        // top: txt_bg (BG2, prio 3), mode_bg (BG3, prio 0), message lines (BG1, prio 0), the text widgets (3D, BG0)
+        // top, back to front: txt_bg (BG2, priority 3), the text widgets (3D, BG0: 2, 0x0215F69C), the caret-move arrows
+        // (OBJ DrawPrio 0x5F: priority 1), mode_bg (BG3: 0), the message lines (BG1: 0), the other OBJs (0x1D-0x1F: 0)
         _txtBg.DrawWrappedAt(top, _txtX, _txtY, 0, IScreen.Height);
-        _modeBg.DrawWrappedAt(top, 0, _modeBgY, 0, IScreen.Height);
-        if (_messageVisible)
-            for (int i = 0; i < _messageLines.Count; i++)
-                VsSceneArt.Text(_alft, _messageLines[i], top, 0x10, (Mode == 4 ? 0x28 : 0x50) + i * 0x10, 0);
         for (int i = 0; i < Lines; i++)
         {
             if (_lineText[i].Length == 0) continue;
             var (x, y) = LinePos(i);
             VsSceneArt.Text(_alft, _lineText[i], top, _txtX + x, _txtY + y, 6);
         }
-        // OBJs by DrawPrio, back to front: arrows 0x5F, caption 0x1F, caret / scroll arrows 0x1E, header 0x1D
         for (int i = 0; i < 2; i++) Put(_arrows[i], _txtX + _arrowPos[i].X, _txtY + _arrowPos[i].Y, top);
+        _modeBg.DrawWrappedAt(top, 0, _modeBgY, 0, IScreen.Height);
+        if (_messageVisible)
+            for (int i = 0; i < _messageLines.Count; i++)
+            {
+                var c = new TextCanvas(_alft, 0xD8, 0x10) { Background = TileBackground.Black };   // FUN_0215E7BC(…, 0, 0, 0xD8, 0)
+                c.Print(_messageLines[i]);
+                c.Draw(top, 0x10, (Mode == 4 ? 0x28 : 0x50) + i * 0x10);
+            }
         Put(_caption, 0x80, 0x60 + _modeBgY, top);
         Put(_caretSprite, _txtX + _caretPos.X, _txtY + _caretPos.Y, top);
         if (_upVisible) Put(_up, 0xF2, 0x52, top);
         if (_downVisible) Put(_down, 0xF2, 0xB2, top);
         Put(_header, 0x80, 0, top);
 
-        // bottom: input_bg0 / input_bg1 (prio 3), input_font (prio 2), controls 0x9F / 0x7F, skin 0x1F, window
+        // bottom: input_bg0 / input_bg1 (priority 3), input_font (2), controls 0x9F / 0x7F (OBJ 2 / 1), skin 0x1F (0), window
         if (_bg0.Visible) _bg0.DrawWrappedAt(bottom, 0, 0, 0, IScreen.Height);
         if (_bg1.Visible) _bg1.DrawWrappedAt(bottom, 0, 0, 0, IScreen.Height);
         _font.DrawWrappedAt(bottom, BinaryPrimitives.ReadInt16LittleEndian(_fontPos.AsSpan(_page * 4)),

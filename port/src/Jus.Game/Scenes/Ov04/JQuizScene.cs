@@ -134,6 +134,7 @@ public sealed partial class JQuizScene : ISceneTask
         if (_battle is not null)
         {
             _game.Comm.Wrappers.SetWindow(null);                           // 0x0215F6FC
+            _game.Comm.Wrappers.Antenna.ResetPosition();                   // FUN_020879F8
             if (_game.Comm.Wrappers.HasError) next = 0;
         }
         Dispatch(next);

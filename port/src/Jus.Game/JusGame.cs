@@ -301,6 +301,8 @@ public sealed class JusGame
         Comm.Update();
         Director.Update();
         Director.Current?.Update();
+        Comm.Wrappers.Antenna.Update();
+        Comm.Wrappers.Antenna.Draw(Platform.TopScreen);
         FrameCount++;
     }
 

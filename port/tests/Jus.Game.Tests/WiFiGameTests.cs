@@ -170,6 +170,9 @@ public sealed class WiFiGameTests : IDisposable
         Until(() => p.WiFi.Window.IsDecided, "connection");
         Assert.True(p.WiFi.Window.IsConnected);
         Assert.Equal([0x27, 0x2C, 0x10, 0x28], p.Windows);
+        var icon = p.Comm.Wrappers.Antenna;
+        icon.Update();
+        Assert.True(icon is { Shown: true, IsWiFi: true, Level: 3 });
         Assert.NotEqual(0ul, WiFiGame.OwnCode(p.Game));
         Assert.False(p.WiFi.NeedsSave);
         Assert.Equal("JSSG"u8.ToArray(), p.Card[..4]);
@@ -180,6 +183,7 @@ public sealed class WiFiGameTests : IDisposable
         p.WiFi.AskToLeave();
         Until(() => p.WiFi.IsOver, "leaving");
         Assert.Equal([0x2E, 0x2F, 0x30], p.Windows);
+        Assert.False(icon.Shown);                                                     // FUN_021669E8
         Assert.Null(p.Comm.WiFi);
         p.Windows.Clear();
         ulong code = WiFiGame.OwnCode(p.Game);

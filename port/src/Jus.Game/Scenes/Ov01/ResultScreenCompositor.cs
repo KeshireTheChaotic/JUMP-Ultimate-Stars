@@ -12,8 +12,8 @@ namespace Jus.Game.Scenes.Ov01;
 /// <para>Colour effect mode 1 (display +0x8F0 = 1, alpha blend FUN_02066048 with EVA = +0x8C0 and EVB = +0x8C4): when the
 /// front-most layer is in the first-target mask (+0x8E8; bit n = BGn, 0x10 OBJ, 0x20 backdrop) and the layer right below
 /// it is in the second-target mask (+0x8EC), the colour is min(31, (a·EVA + b·EVB) / 16) per 5-bit channel.</para>
-/// <para>The backdrop is the back-most layer's colour 0 (the scenes draw that layer opaque, as
-/// <see cref="JGalaxyClearList"/> does).</para>
+/// <para>The backdrop is black: the scenes draw the back-most layer opaque, which shows
+/// <see cref="Assets.TileBackground.Backdrop"/> where its colour is 0.</para>
 /// </summary>
 public sealed class ResultScreenCompositor
 {
@@ -27,11 +27,14 @@ public sealed class ResultScreenCompositor
 
     private readonly Ov06.BattleLayerBuffer[] _bg = [new(), new(), new(), new()];
     private readonly Ov06.BattleLayerBuffer _obj = new(), _g3 = new(), _scratch = new();
-    private readonly byte[] _objPrio = new byte[N];
+    private readonly byte[] _objPrio = new byte[N], _g3Alpha = new byte[N];
 
     /// <param name="bg0Priority">FUN_0203B414(0) vfunc 0x10 (the 3D layer's BG0 priority).</param>
     /// <param name="objLayer">The <see cref="Widget.Layer"/> of the OBJ widgets; <paramref name="g3Layer"/> the 3D ones.</param>
-    public void Compose(IScreen target, int bg0Priority, IReadOnlyList<Bg> bgs, Stage stage, int objLayer, int g3Layer, Blend blend)
+    /// <param name="effects">Effects of characters on the 3D display (<see cref="Ov06.CharaDisplay"/>), in one draw list with the
+    /// 3D widgets.</param>
+    public void Compose(IScreen target, int bg0Priority, IReadOnlyList<Bg> bgs, Stage stage, int objLayer, int g3Layer, Blend blend,
+        Ov06.CharaDisplay? effects = null)
     {
         var bgPrio = new int[4];
         var bgOn = new bool[4];
@@ -59,8 +62,25 @@ public sealed class ResultScreenCompositor
         }
 
         _g3.Clear(0);
-        foreach (var w in stage.DrawOrder(g3Layer))
-            if (w.WorldVisible) w.Draw(_g3);
+        Array.Clear(_g3Alpha);
+        var g3 = stage.DrawOrder(g3Layer).Where(w => w.WorldVisible)
+            .Select(w => (Order: w, Drawable: new Ov06.BattleTopCompositor.Drawable(w.DrawPrio, 0xFF, w.Draw)));
+        if (effects is not null) g3 = g3.Concat(effects.Drawables());
+        foreach (var (_, g) in g3.OrderByDescending(x => x.Drawable.DrawPrio >> 4).ThenBy(x => x.Order.Sequence))   // Stage.DrawOrder's rule
+        {
+            int a = Ov06.BattleDrawable.PolygonAlpha(g.Alpha8);
+            if (a == 0) continue;
+            _scratch.Clear(0);
+            g.Draw(_scratch);
+            var s = _scratch.Data;
+            for (int i = 0; i < N; i++)
+            {
+                if (s[i] == 0) continue;
+                bool over = a < 31 && _g3Alpha[i] != 0;
+                _g3.Data[i] = over ? Ov06.BattleTopCompositor.Blend(s[i], _g3.Data[i], a) : s[i];
+                _g3Alpha[i] = (byte)(over ? Math.Max(a, (int)_g3Alpha[i]) : a);
+            }
+        }
 
         var px = target.Pixels;
         for (int i = 0; i < N; i++)
@@ -73,11 +93,12 @@ public sealed class ResultScreenCompositor
                 else if (key < k2) { k2 = key; c2 = c; l2 = bit; }
             }
             if (_obj.Data[i] != 0) Offer(_objPrio[i] * 8, _obj.Data[i], 0x10);
-            if (_g3.Data[i] != 0) Offer(bgPrio[0] * 8 + 1, _g3.Data[i], 1);
+            if (_g3Alpha[i] != 0) Offer(bgPrio[0] * 8 + 1, _g3.Data[i], 1);
             for (int b = 1; b < 4; b++)
                 if (bgOn[b] && _bg[b].Data[i] != 0) Offer(bgPrio[b] * 8 + b + 1, _bg[b].Data[i], 1 << b);
             uint c = c1;
-            if (blend.Mode == 1 && (blend.FirstMask & l1) != 0 && (blend.SecondMask & l2) != 0)
+            if (l1 == 1 && _g3Alpha[i] < 31) c = Ov06.BattleTopCompositor.Blend(c1, c2, _g3Alpha[i]);
+            else if (blend.Mode == 1 && (blend.FirstMask & l1) != 0 && (blend.SecondMask & l2) != 0)
                 c = AlphaBlend(c1, c2, blend.Eva, blend.Evb);
             px[i] = c;
         }

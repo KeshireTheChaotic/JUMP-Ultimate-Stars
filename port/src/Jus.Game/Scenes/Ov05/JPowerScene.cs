@@ -31,8 +31,10 @@ namespace Jus.Game.Scenes.Ov05;
 /// </list>
 /// The cursor sits on the focused widget: 0x021B6044 hands the skin the box (0, 0, width, height) of that widget. The
 /// preview koma is entry 0 of a cleared deck record (FUN_02078AA0: position byte 0), so it lies at cell (0, 0) of the display
-/// at (8, 0) (FUN_0207903C). Not translated: the exact BG/OBJ priority composition of both screens (the port draws BGs back
-/// to front, then objects by draw priority).</summary>
+/// at (8, 0) (FUN_0207903C).
+/// Layers, back to front. Bottom: BG3 info/bg (priority 3), BG2 jpower/jp (2), BG0 = the 3D tree (1), the back button (OBJ
+/// 0x60: 1). Top: BG2 info/bg (3), BG1 jp_top (2), the OBJs and texts (0xA1-0xA5: 2), BG3 deck_base (1), BG0 with the
+/// root and preview koma (0) (0x021624F0-0x021626AC, 0x02165494-0x02165688).</summary>
 public sealed class JPowerScene : ISceneTask
 {
     private const int RootWidget = 15;                // the port's index for the root widget +0xC4
@@ -732,16 +734,15 @@ public sealed class JPowerScene : ISceneTask
             _rowDigits[s] = [.. Enumerable.Range(0, 5).Select(k => AddTop(0xB20018, _top, 0xA3, r.X - 15 + s * 34 + k * 6, r.Y, true))];
         }
         InfoBalances();
-        var shared = new TextLayerOffset();
         var tp = Vec(0x02171484u);
         if (split)
         {
-            AddText(first, tp.X, tp.Y - 8, 0xA0, shared);
-            AddText(second!, tp.X + 8, tp.Y + 8, 0x90, shared);
+            AddText(first, tp.X, tp.Y - 8, 0xA0);
+            AddText(second!, tp.X + 8, tp.Y + 8, 0x90);
         }
-        else AddText(first, tp.X, tp.Y, 0xA0, shared);
+        else AddText(first, tp.X, tp.Y, 0xA0);
         var np = Vec(0x02171490u);
-        AddText(_names.NameBytes(_root.Id), np.X, np.Y + (split ? 8 : 0), 0x90, shared);
+        AddText(_names.NameBytes(_root.Id), np.X, np.Y + (split ? 8 : 0), 0x90);
         InfoReset();                                                         // FUN_02166650 after JPowerInfo_Create
     }
 
@@ -757,11 +758,11 @@ public sealed class JPowerScene : ISceneTask
         return (title[..(2 * n)], title[(2 * n)..]);
     }
 
-    private void AddText(byte[] text, int x, int y, int width, TextLayerOffset layer)
+    private void AddText(byte[] text, int x, int y, int width)
     {
         var canvas = new TextCanvas(_font, width + 1, 16) { Alignment = 2, PaletteIndex = 0 };
         canvas.Print(text);
-        var t = _infoNode.Add(new TextWidget(canvas) { TextLayer = layer, DrawPrio = 0xA1000 });
+        var t = _infoNode.Add(new TextWidget(canvas) { DrawPrio = 0xA1000 });
         t.SetPixelPosition(x, y);
         _texts.Add(t);
     }
@@ -924,15 +925,13 @@ public sealed class JPowerScene : ISceneTask
         _topBg.Draw(t);
         var (ix, iy) = InfoOffset();
         _jpTop.DrawAt(t, ix, iy);
-        var kp = Vec(0x0217143Cu);                                           // FUN_0214CF50 first cell, then relative
-        DrawKoma(_root.Id, t, ix + kp.X, iy + kp.Y, true);
         DrawObjs(_topObjs, t);
         foreach (var tw in _texts) tw.Draw(t);
         int px = PreviewOffset;
-        if (px > -256 && px < 256)
-        {
-            _deckBase.DrawAt(t, px, 0);
-            if (_previewId >= 0) DrawKoma(_previewId, t, px + ComicDeckDisp.OffsetX, ComicDeckDisp.OffsetY, false);
-        }
+        bool preview = px > -256 && px < 256;
+        if (preview) _deckBase.DrawAt(t, px, 0);
+        var kp = Vec(0x0217143Cu);                                           // FUN_0214CF50 first cell, then relative
+        DrawKoma(_root.Id, t, ix + kp.X, iy + kp.Y, true);
+        if (preview && _previewId >= 0) DrawKoma(_previewId, t, px + ComicDeckDisp.OffsetX, ComicDeckDisp.OffsetY, false);
     }
 }

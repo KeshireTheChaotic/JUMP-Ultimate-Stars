@@ -50,6 +50,23 @@ public class GroupNodeTests
         Run(wire, m, 9000, () => m.All(x => x.Node.Members == all));
     }
 
+    [Fact]
+    public void TheLinkLevelFallsWhileTheOtherIsSilent()
+    {
+        var wire = new TestWire(1, 0, 5, 5);
+        var m = Open(wire, 3);
+        Assert.Equal(0, m[0].Node.LinkLevel);
+        m[0].Node.Host(8);
+        Assert.Equal(0, m[0].Node.LinkLevel);                                         // nobody there yet
+        JoinAll(wire, m);
+        Run(wire, m, 3000);
+        Assert.All(m, x => Assert.Equal(3, x.Node.LinkLevel));
+        var levels = new List<int>();
+        Run(wire, m[..2], 7000, () => { levels.Add(m[0].Node.LinkLevel); return levels[^1] == 0; }); // machine 2 says nothing more
+        Assert.Equal([3, 2, 1, 0], levels.Distinct());
+        Assert.Equal(3, m[1].Node.LinkLevel);                                         // it hears the host
+    }
+
     [Theory]
     [InlineData(2, 0.0)]
     [InlineData(4, 0.0)]

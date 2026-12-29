@@ -1,3 +1,4 @@
+using Jus.Game.Assets;
 using Jus.Game.Engine;
 
 namespace Jus.Game.Scenes.Ov06;
@@ -42,17 +43,16 @@ public sealed partial class BattleScene
     private void DrawTop(IScreen top)
     {
         _wallSprites?.Sync();                                                       // FUN_02167E10's blocks into BG1 (BattleMapWallSprites.cs)
-        uint backdrop = _layers.Count > 0 && _layers[0].Bg.Image.Palette.Length > 0 ? _layers[0].Bg.Image.Palette[0] : 0xFF000000;
         var layers = new List<BattleTopCompositor.BgLayer>();
         foreach (var (bg, x, y, prio, index) in _layers)
         {
             var (sx, sy) = ToScreen(x, y);
             var anims = _layerAnims?.Layer(index - 1);
             var band = anims?.LastOrDefault(a => a.Record.Kind == 4);
-            layers.Add(new(index, band?.Priority ?? prio, s => DrawStageLayer(s, bg, index - 1, sx, sy, anims),
+            layers.Add(new(index, band?.Priority ?? prio, s => _layerView.Draw(s, bg, index - 1, sx, sy, anims),
                 band?.PriorityLines));
         }
-        _compositor.Compose(top, backdrop, layers, ObjDrawables(), GfxDrawables(), _display);
+        _compositor.Compose(top, TileBackground.Black, layers, ObjDrawables(), GfxDrawables(), _display);
     }
 
     /// <summary>The characters in OAM order (back to front).</summary>

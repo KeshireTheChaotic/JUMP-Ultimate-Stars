@@ -47,6 +47,9 @@ internal sealed class FakeCommNetwork(FakeCommHub hub) : ICommNetwork
     public int Self { get; private set; } = -1;
     public int Members => _group is { } g ? Enumerable.Range(0, 8).Where(i => g.Members[i] is not null).Sum(i => 1 << i) : 0;
     public uint GroupId => _group?.Id ?? 0;
+    /// <summary>What it says while another machine is in the group.</summary>
+    public int Level { get; set; } = 3;
+    public int LinkLevel => _group is { Count: > 1 } ? Level : 0;
     public IReadOnlyList<CommHost> Hosts { get; private set; } = [];
 
     public bool EntryOpen

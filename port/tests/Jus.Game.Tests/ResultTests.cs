@@ -97,6 +97,9 @@ public sealed class ResultTests
         Run(p, scene, limit: 9);                                         // 0x02166250: 14 frames
         Assert.True(scene.BadgeRevealed);
         Assert.Equal(new[] { 0x1A, 0x19, 0x1A }, scene.CharaMotions.Select(m => m & 0xFF));
+        var effect = Assert.Single(scene.CharaEffects);                  // the winner's: motion 0x5C219 has 0x5C23E at frame 0
+        Assert.Equal(0x5C23Eu, effect.Id);
+        Assert.True(effect.Visible);
         Assert.False(scene.PlatesShown);
         Run(p, scene, limit: 4);
         Assert.True(scene.PlatesShown);

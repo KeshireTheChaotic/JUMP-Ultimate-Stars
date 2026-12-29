@@ -38,8 +38,8 @@ namespace Jus.Game.Scenes.Ov01;
 /// 0x18) on BG1 at (0x17, 0x20 + 24i) with the print cursor at (0x17 &amp; 7, 2) (slot 32 0x021C762C sets +0x104/+0x106;
 /// the BG text is placed on whole tiles). The text is the objective's string when revealed, else "？？？" (0x0216BCE4).</para>
 /// <para>Result-mode reveal <see cref="Reveal"/> = FUN_0214F558 (scene 19, ResultMission's +0x3C callback 0x0214E370).</para>
-/// Not translated: the text node's exact anchor (taken as the top-left corner, as <see cref="TextWidget"/> does),
-/// OBJ-vs-BG priorities (the OBJs are drawn over all BG layers).
+/// Layers: BG1 0x1000, BG2 0x2000, BG3 0x3000 (priorities 1-3); the OBJs and OBJ texts (DrawPrio 0x61-0x64) have priority
+/// 1, so they are in front of all three (at equal priority an OBJ is in front of a BG).
 /// </summary>
 public sealed class JGalaxyClearList
 {

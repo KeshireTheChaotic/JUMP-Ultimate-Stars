@@ -229,6 +229,26 @@ public sealed class DatabaseSceneTests
     }
 
     [Fact]
+    public void AMangaOpensItsPage()
+    {
+        var (p, g) = Setup();
+        g.Globals.Save.SetProgressFlags(0x400, true);
+        g.Globals.Save.Image.Data.AsSpan(DatabaseSaveBits.PieceOwned, 5).Fill(0xFF);
+        var db = Start(p, g);
+        Key(p, g, PadButtons.Down);
+        Assert.True(db.Menu!.Open(db.Menu.Cursor));
+        Key(p, g, PadButtons.A);
+        for (int i = 0; i < 30 && db.CurrentPage != DatabaseScene.Page.List; i++) g.Frame();
+        Assert.Equal((DatabaseScene.Page.List, 0), (db.CurrentPage, db.ListKind));
+        for (int i = 0; i < 30; i++) g.Frame();
+        Key(p, g, PadButtons.A);
+        for (int i = 0; i < 30 && db.CurrentPage != DatabaseScene.Page.Piece; i++) g.Frame();
+        Assert.Equal(DatabaseScene.Page.Piece, db.CurrentPage);
+        for (int i = 0; i < 40; i++) g.Frame();
+        CommuFriendPagesTests.Snapshot(p, "db_piece");
+    }
+
+    [Fact]
     public void ReturnFromNameInputOpensThePersonalPage()
     {
         var (p, g) = Setup();

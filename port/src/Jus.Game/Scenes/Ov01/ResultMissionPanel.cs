@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov06;
 
 namespace Jus.Game.Scenes.Ov01;
 
@@ -45,11 +46,10 @@ namespace Jus.Game.Scenes.Ov01;
 /// +0x3C callback runs, then task 0x02168328: when the banner's motion has ended (vfunc 0x68) the +0x40 callback runs
 /// and the task sleeps.</item>
 /// </list>
-/// Not translated: CommonEffect_Init(+0x28) (no visible effect found), vfunc 0xAC(0) on the slide motions, the BG node
-/// +0x18's vfunc 0x6C in FUN_02168274 (BG widgets carry no ALMT motion here), the shadow sprite CharaData_Create's last
-/// argument enables (base + 0x40 on display 0x0203B404, vfunc 0x50(1)), CharaData's facing texture swap (table bit 0,
-/// FUN_020750D0), and the
-/// palette-anime rate argument 0x80.
+/// The character's effects (CommonEffect_Init(+0x28)) are <see cref="CharaDisplay"/>. Calls without a counterpart here:
+/// vfunc 0xAC(0) on the slide motions clears their loop bit (0x0204AD50: +0x32 bit 1; the slides play once), the 0x80 of
+/// CommonPaletteAnime_Load is the palette tasks' run-list priority (0x0206AD90: &lt;&lt; 12, vfunc 0xA0), and the BG node +0x18's
+/// vfunc 0x6C in FUN_02168274 plays a motion BG widgets do not have.
 /// </summary>
 public sealed class ResultMissionPanel
 {
@@ -77,6 +77,7 @@ public sealed class ResultMissionPanel
     private readonly ResultScreenCompositor _compositor = new();
     private Ov06CharaSprite? _charaSprite;
     private int _charaBase = -1;
+    private readonly CharaDisplay _display;
     private bool _bannerStopped = true;
     private int _task;                                                   // 0 = 0x021682A0, 1 = 0x02168328, 2 = asleep
 
@@ -229,6 +230,7 @@ public sealed class ResultMissionPanel
         }
         JPower = jp;
 
+        _display = new CharaDisplay(game, _res, Right);                              // CommonEffect_Init(+0x28)
         CreateChara();
 
         Music = Cleared ? 0x30 : 0x31;
@@ -312,17 +314,18 @@ public sealed class ResultMissionPanel
     /// as <see cref="Ov00.TopMenuChara"/> does).</summary>
     private void CreateChara()
     {
-        var sprite = LoadChara(_game, _res, Character, "ResultMission", out int baseId);
+        var sprite = LoadChara(_game, _res, Character, "ResultMission", out int baseId, out var motions);
         if (sprite is null) return;
-        sprite.Flipped = true;                                                         // FUN_0207506C(chara, 1)
+        sprite.SetFacing(true, CharaDisplay.FacingSwap(_game, Character));             // FUN_0207506C(chara, 1)
         _charaSprite = sprite;
         _charaBase = baseId;
         Chara = Right.Add(new CustomWidget((w, screen) =>
         {
             var (wx, wy) = w.WorldPosition;
             sprite.Draw(screen, wx >> 12, wy >> 12);
-        }) { Layer = LayerObj, DrawPrio = 0x60000, OnUpdate = _ => sprite.Update() });
+        }) { Layer = LayerObj, DrawPrio = 0x60000 });
         Chara.SetPixelPosition(Positions[13].X, Positions[13].Y);
+        _display.Add(sprite, motions!, baseId, Chara);
         CharaMotion(0);                                                               // FUN_02168304(chara, 0)
     }
 
@@ -330,8 +333,13 @@ public sealed class ResultMissionPanel
     /// the arm9 table 0x020924B0's base &amp; 0xFFFF00, as <see cref="Ov00.TopMenuChara"/> does), bank and motions at that
     /// base. Shared by ResultMission and Result.</summary>
     internal static Ov06CharaSprite? LoadChara(JusGame game, ResourceManager res, int character, string who, out int baseId)
+        => LoadChara(game, res, character, who, out baseId, out _);
+
+    internal static Ov06CharaSprite? LoadChara(JusGame game, ResourceManager res, int character, string who, out int baseId,
+        out AlmtMotionSet? motions)
     {
         baseId = -1;
+        motions = null;
         var names = game.Tables?.BattleCharaNames ?? throw new InvalidDataException("jus/arm9tables.json is missing: re-run `jus extract`");
         if ((uint)character >= (uint)names.Length) { game.Platform.Log($"{who}: character {character} not in the table"); return null; }
         int b = (int)(names[character].Base & 0xFFFF00);                                // +0x88
@@ -341,7 +349,7 @@ public sealed class ResultMissionPanel
         res.Mount(arc);
         try { res.Mount(arc[..^4] + "c.aar"); } catch (IOException) { }
         var bank = new DstxBank(res.Read(b, (byte)'@'), id => res.Read(id, (byte)'B'));
-        var motions = new AlmtMotionSet(res.Read(b, (byte)'A'));
+        motions = new AlmtMotionSet(res.Read(b, (byte)'A'));
         baseId = b;
         return new Ov06CharaSprite(bank, motions, b);
     }
@@ -349,8 +357,13 @@ public sealed class ResultMissionPanel
     /// <summary>FUN_02168304: motion +0x88 + n (FUN_02023894) played.</summary>
     private void CharaMotion(int n)
     {
-        if (_charaSprite is not null) _charaSprite.SetMotion(_charaBase + n);
+        if (_charaSprite is not null) _display.SetMotion(_charaSprite, _charaBase + n);
     }
+
+    public Ov06CharaSprite? CharaSprite => _charaSprite;
+
+    /// <summary>The character's live effects.</summary>
+    public IReadOnlyList<BattleEffect> CharaEffects => _display.Effects;
 
     public int CharaMotionId => _charaSprite?.MotionId ?? -1;
 
@@ -381,11 +394,12 @@ public sealed class ResultMissionPanel
             OnBannerEnd?.Invoke();
         }
         Stage.Update();
+        _display.Update();
         if (_bannerStopped) Banner.SetMotion(Banner.MotionId);                      // stopped (vfunc 0x70): frame 0
         foreach (var a in _paletteAnims) a.Update();
     }
 
-    /// <summary>The main engine screen: BG0 3D priority 0, BG1 info/bg (3, drawn opaque: the backdrop), BG2 the result
+    /// <summary>The main engine screen: BG0 3D priority 0, BG1 info/bg (3, drawn opaque over the black backdrop), BG2 the result
     /// plate (2), BG3 the character picture (1); BG2/BG3 scroll with node +0x24.</summary>
     public void Draw(IScreen screen)
     {
@@ -398,7 +412,7 @@ public sealed class ResultMissionPanel
             new(1, 3, s => _info.Draw(s)),
             new(2, 2, s => _result.DrawOver(s)),
             new(3, 1, s => _chara.DrawOver(s)),
-        ], Stage, LayerObj, LayerG3, new(4, 0x10, 1, 8, 8));
+        ], Stage, LayerObj, LayerG3, new(4, 0x10, 1, 8, 8), _display);
     }
 
     /// <summary>FUN_021681D8's sound part: BGM 0x30/0x31 faded out (FUN_0207367C(8)), then FUN_020735E4.</summary>

@@ -44,6 +44,7 @@ public sealed class LanNetwork : ICommNetwork, IDisposable
     public int Self => _node?.Self ?? -1;
     public int Members => _node?.Members ?? 0;
     public uint GroupId => _node?.GroupId ?? 0;
+    public int LinkLevel => _node?.LinkLevel ?? 0;
     public IReadOnlyList<CommHost> Hosts { get; private set; } = [];
 
     public bool EntryOpen

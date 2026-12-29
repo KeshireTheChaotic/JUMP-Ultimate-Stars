@@ -50,6 +50,7 @@ public sealed class DeckCheckTests
         Assert.Equal(0, s.WindowX);
         Assert.Equal(DeckCheckScene.Phase.Ready, s.State);
         Assert.Equal(9, s.Counter);                             // 0x0215ACB0 ran every frame
+        CommuFriendPagesTests.Snapshot(_p, "deckcheck");
     }
 
     [Fact]

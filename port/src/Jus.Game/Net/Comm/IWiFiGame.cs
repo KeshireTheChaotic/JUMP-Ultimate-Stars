@@ -21,6 +21,8 @@ public interface IWiFiGame
     int MemberCount { get; }
     /// <summary>0x0219B4B0: one bit per aid (FUN_02086DA0).</summary>
     int MemberMask { get; }
+    /// <summary>0x0219AD0C (DWC's 0x02199DB4): the signal of the Internet connection, 0–3.</summary>
+    int LinkLevel { get; }
     /// <summary>0x0219B634: this machine leads the group (FUN_020876F8 and the check before every setting).</summary>
     bool IsLeader { get; }
     /// <summary>0x0219B620: this machine's slot (FUN_020876AC).</summary>

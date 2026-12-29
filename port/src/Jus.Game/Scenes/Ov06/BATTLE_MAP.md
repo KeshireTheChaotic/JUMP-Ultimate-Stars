@@ -116,7 +116,10 @@
   (BG3 prio 0). The BG writer's row step: FUN_02040E94 (text layers, +0x8E4 = 1) steps a row by +0x4E >> 1 = block
   width · +0x940 / 2, and +0x940 = 2 for text layers (FUN_0203D0B4), so it is the block width, as `DstxBgBlock` has it
   (checked 2026-12-16). The cdeck_obj OBJs are never visible in battle (deck +0x5D6 has no writer): original behaviour.
-- Layer animation drawing: wired (`BattleScene.LayerAnimations.cs`, DrawStageLayer).
+- Layer animation drawing: wired (`BattleStageLayerView.cs`, shared with the StageView preview; 2026-12-29). An animated
+  cell's palettes start at the bank's first used one (jus_TagSPDB::vfunc_07 0x02040250, +0x60); without it the cells were
+  black boxes on bg_kk, bg_ss and bg_cm. The backdrop behind the stage is black (`TileBackground.Backdrop`).
+- Effects outside a battle (scenes 13 and 19): `CharaDisplay.cs` over `BattleEffects.RegisterTemplate` (2026-12-29).
 - J Galaxy missions (2026-11-17, `BattleMission.cs`, by a subagent; wired by the lead): scene 17's confirm runs
   FUN_0207538C (`BattleMission.Apply`: stage, rules, time, flags, story deck folder 3, CPUs with level 3 / folder-4
   decks / AI mode 0x020AFECC / team / player record +0x34) and the 0x0214D3D4 stage tail; the battle's

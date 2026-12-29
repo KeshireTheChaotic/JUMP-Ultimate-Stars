@@ -101,7 +101,7 @@ public sealed class DeckCheckScene : ISceneTask
         _window = _bottom.Add(new Widget { X = WindowStartX });
 
         // deck name (ALTextDS 0xA0 × 0x10, child of the window)
-        var canvas = new TextCanvas(AlftFont.Load(p.Assets, "font/jskfont.aft"), 0xA0, 0x10);
+        var canvas = new TextCanvas(AlftFont.Load(p.Assets, "font/jskfont.aft"), 0xA0, 0x10) { Background = TileBackground.Black };   // vfunc 0xA4(0)
         canvas.Print(Page.Name);                                                      // Print stops at the terminator
         var text = _window.Add(new TextWidget(canvas) { DrawPrio = 0x20000 });
         text.SetPixelPosition(8, 0x68);

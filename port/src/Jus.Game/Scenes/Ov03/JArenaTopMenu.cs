@@ -120,8 +120,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         var p = _game.Platform;
         var res = new ResourceManager(p.Assets);
         res.Mount("JArena/JArena.aar");                                // JArena_AddJob: FUN_020101f4("JArena/JArena.aar")
-        var bgImage = new DsigImage(JArenaScene.ReadAnyCase(res, "Info/bg.dig"));
-        _bg = new TileBackground(bgImage, new AltmMap(JArenaScene.ReadAnyCase(res, "Info/bg.atm"))) { Backdrop = bgImage.Palette[0] };
+        _bg = new TileBackground(new DsigImage(JArenaScene.ReadAnyCase(res, "Info/bg.dig")), new AltmMap(JArenaScene.ReadAnyCase(res, "Info/bg.atm")));
         _arena = new TileBackground(DsigImage.Load(res, "JArena/arena_top.dig"), AltmMap.Load(res, "JArena/arena_top.atm"));
         res.Mount("JArena/arena_top_jp.aar");
         res.Mount("JArena/arena_top_obj.aar");

@@ -75,6 +75,7 @@ public sealed class InputSceneTests
         Assert.True(s.Ready);
         Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count() > 16);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count() > 16);
+        CommuFriendPagesTests.Snapshot(p, $"input{mode}");
     }
 
     [Fact]
@@ -165,6 +166,8 @@ public sealed class InputSceneTests
         d.Frame(PadButtons.B);
         for (int i = 0; i < 40 && s.Window.MessageId != 0x6D; i++) d.Frame();
         Assert.Equal(0x6D, s.Window.MessageId);
+        for (int i = 0; i < 30; i++) d.Frame();
+        CommuFriendPagesTests.Snapshot(p, "input_window");
     }
 
     [Fact]

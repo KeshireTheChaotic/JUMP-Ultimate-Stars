@@ -160,6 +160,36 @@ public sealed class JGalaxyResultTests
         Assert.Equal(0x12003, scene.ClearList.Checks[0].MotionId);
     }
 
+    /// <summary>The character's win pose throws off its effects (GN tracks of motion base + 0x19, FUN_0206CA8C) under the
+    /// panel's node, mirrored with the character (FUN_0207506C(chara, 1)); op_b_03 (table word bit 0) shows the second half
+    /// of its cells when flipped (FUN_020750D0).</summary>
+    [Fact]
+    public void TheCharactersPoseThrowsOffItsEffects()
+    {
+        var (p, g, _) = Setup();
+        g.Globals.Stage.Reset();
+        g.Globals.Stage.Raw[8] = 1;
+        g.Globals.Stage.Raw[0x12] = 14;                                      // op_b_03, 0xA4300
+        var scene = new JGalaxyResultScene(g);
+        Assert.True(scene.Panel.CharaSprite!.Flipped);
+        Assert.Equal(scene.Panel.CharaSprite.Bank.Cells.Count / 2, scene.Panel.CharaSprite.CellOffset);
+        Run(p, scene, frames: 12);
+        Assert.Empty(scene.Panel.CharaEffects);                              // motion 0 has none
+        p.Clock += ResultMissionPanel.BannerDelay + TimeSpan.FromMilliseconds(1);
+        Run(p, scene, frames: 1);
+        Assert.Equal(0xA4319, scene.Panel.CharaMotionId);
+        Assert.Equal(new uint[] { 0xA4341 }, scene.Panel.CharaEffects.Select(e => e.Id));
+        Run(p, scene, frames: 38);                                           // 0xA4338 at frame 38 from (36, −43): flags 3 = not mirrored
+        var second = scene.Panel.CharaEffects.Single(e => e.Id == 0xA4338);
+        Assert.Equal((200 + 36, 0x71 - 43), second.World);
+        Assert.False(second.Flipped);
+        Run(p, scene, frames: 6);                                            // 0xA433A at frame 44 from (21, −60): mirrored
+        var third = scene.Panel.CharaEffects.First(e => e.Id == 0xA433A);
+        Assert.Equal((200 - 21, 0x71 - 60), third.World);
+        Assert.True(third.Flipped);
+        CommuFriendPagesTests.Snapshot(p, "jgr1");
+    }
+
     [Fact]
     public void DigitHelperHidesLeadingZerosAndTimeSplitsFrames()
     {

@@ -93,6 +93,20 @@ public sealed class GroupNode
         }
     }
 
+    /// <summary>See <see cref="ICommNetwork.LinkLevel"/>. The host goes by the member it has not heard for longest, a guest by the
+    /// host. Everybody sends something at least every <see cref="PingEvery"/>, so more than a second of silence means that packets
+    /// are missing; after <see cref="LostAfter"/> the member is gone.</summary>
+    public int LinkLevel
+    {
+        get
+        {
+            if (State is not (CommNetState.Hosting or CommNetState.Joined)) return 0;
+            long silent = -1, now = _clock();
+            foreach (var m in _members) if (m is not null && (Self == 0 || m.Aid == 0)) silent = Math.Max(silent, now - m.Heard);
+            return silent switch { < 0 => 0, <= 1000 => 3, <= 2000 => 2, <= 4000 => 1, _ => 0 };
+        }
+    }
+
     /// <summary>The machine has a direct path to <paramref name="aid"/> (otherwise the host passes packets on).</summary>
     public bool IsDirect(int aid) => Get(aid) is { Direct.IsEmpty: false };
 

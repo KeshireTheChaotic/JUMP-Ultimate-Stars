@@ -895,7 +895,7 @@ public sealed class ListPage : DbPage
         bottom.Bg(1, 1, s => _listBg.DrawWrappedAt(s, rx, ry, 0, IScreen.Height));
         if (_playingVisible)
         {
-            var text = new TextCanvas(_font, 0xD8, 0x10) { PaletteIndex = 0 };
+            var text = new TextCanvas(_font, 0xD8, 0x10) { PaletteIndex = 0, Background = TileBackground.Black };   // FUN_0215E7BC(…, 0xD8, 0)
             text.Print(_playingText);
             bottom.Bg(3, 0, s => { _playing.DrawWrappedAt(s, px, 0, 0, IScreen.Height); text.Draw(s, px + 0x10, 0x58); });
         }
@@ -1012,7 +1012,7 @@ public sealed class PiecePage : DbPage
     {
         int cy = _comicY >> 12, bx = _bg0X >> 12, rx = RootX, ry = RootY;
         if (_comic is { } comic) top.Bg(2, 2, s => comic.DrawWrappedAt(s, 0, cy, 0, IScreen.Height));
-        var titles = _titles.Select(b => { var c = new TextCanvas(_font, 0x78, 0x10) { PaletteIndex = 6 }; c.Print(b); return c; }).ToArray();
+        var titles = _titles.Select(b => { var c = new TextCanvas(_font, 0x78, 0x10) { PaletteIndex = 6, Background = 0xFFFFFFFF }; c.Print(b); return c; }).ToArray();   // FUN_0215E7BC(…, 6, 0, 0x78, 1): white
         top.Bg(1, 2, s =>
         {
             _bg0.DrawWrappedAt(s, bx, 0, 0, IScreen.Height);

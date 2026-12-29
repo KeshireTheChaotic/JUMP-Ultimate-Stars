@@ -408,7 +408,7 @@ public sealed class KomaListPanels
             }
             else if(_tab==0&&!_onClose)
             {
-                var name=new TextCanvas(_font,0xD8,0x10){PaletteIndex=0};
+                var name=new TextCanvas(_font,0xD8,0x10){PaletteIndex=0,Background=TileBackground.Black};   // FUN_0215E7BC(…, 0xD8, 0)
                 name.Print(Title(_choices[ChoiceIndex(_cellRow,_cellCol)]));
                 name.Draw(s,X(_tab),Y(_tab)+8);                           // FUN_021533B0: (8, 0x18) in the panel
             }

@@ -1,5 +1,6 @@
 using Jus.Game.Assets;
 using Jus.Game.Engine;
+using Jus.Game.Scenes.Ov06;
 
 namespace Jus.Game.Scenes.Ov01;
 
@@ -42,7 +43,8 @@ namespace Jus.Game.Scenes.Ov01;
 /// Port notes: the A key puts the button into state 4 (the ov12 key dispatch is replaced by the trigger check, as in
 /// <see cref="JGalaxyResultScene"/>); jus_TagDLST sleeps are counted per frame before the widgets update.
 ///
-/// Not translated: CommonEffect_Init(+0x34) (no visible effect found); the empty nodes +0x50 / +0x54 (their delayed slides
+/// The characters' effects are <see cref="CharaDisplay"/>.
+/// Not translated: the empty nodes +0x50 / +0x54 (their delayed slides
 /// move nothing visible); node DrawPrio values (+0x58 0xA0000, +0x4C 0xE0000).
 /// </summary>
 public sealed class ResultScene : ISceneTask
@@ -73,6 +75,7 @@ public sealed class ResultScene : ISceneTask
     private readonly Widget _vsNode = new(), _infoNode = new();
     private readonly TileBackground _vs, _info;
     private readonly List<(Ov06CharaSprite Sprite, int Base)> _charas = [];
+    private readonly CharaDisplay _display;
     private readonly List<(int Sleep, Widget Target, Tween Tween)> _sleeping = [];        // jus_TagDLST
     private readonly List<PaletteAnimation> _paletteAnims = [];
     private readonly byte[] _dirRaw;                                                       // +0x1C, result/result_dir.dtx
@@ -111,6 +114,7 @@ public sealed class ResultScene : ISceneTask
         _dir = new DstxBank(_dirRaw);
         if (_mode != 0) ApplyNcl(_dir.Texture, _res.Read("result/t_result_dir.ncl"));
         _paletteAnims.AddRange(PaletteAnimation.Load(_dir.Texture, _res.Read("result/result_dir.bin")));   // +0x78
+        _display = new CharaDisplay(game, _res, _root);             // CommonEffect_Init(+0x34)
         BuildTop();
         Rank = new ResultRankPanel(game, _mode == 0 ? 0 : 1, _ => CommState());
         if (_mode != 0)
@@ -181,6 +185,7 @@ public sealed class ResultScene : ISceneTask
     /// <summary>Node +0x4C (the win/lose plates) is shown ("Disp").</summary>
     public bool PlatesShown => _disp.Visible;
     /// <summary>The characters' current motion ids, per player.</summary>
+    public IReadOnlyList<BattleEffect> CharaEffects => _display.Effects;
     public IEnumerable<int> CharaMotions => _charas.Select(c => c.Sprite.MotionId);
     /// <summary>The top screen's nodes +0x58 (left) and +0x5C (right).</summary>
     public Widget LeftNode => _left;
@@ -283,16 +288,17 @@ public sealed class ResultScene : ISceneTask
         {
             var node = _nodes[i];
             int flag = PlayerFlag(i);
-            var sprite = ResultMissionPanel.LoadChara(_game, _res, (sbyte)stage[0x12 + i], "Result", out int baseId);
+            var sprite = ResultMissionPanel.LoadChara(_game, _res, (sbyte)stage[0x12 + i], "Result", out int baseId, out var motions);
             if (sprite is not null)
             {
-                sprite.SetMotion(baseId);                                       // FUN_0216638C(chara, 0)
                 _charas.Add((sprite, baseId));
                 var w = _top.Add(new CustomWidget((w, screen) =>
                 {
                     var (wx, wy) = w.WorldPosition;
                     sprite.Draw(screen, wx >> 12, wy >> 12);
-                }) { Layer = LayerObj, DrawPrio = 0x60000, OnUpdate = _ => sprite.Update() });
+                }) { Layer = LayerObj, DrawPrio = 0x60000 });
+                _display.Add(sprite, motions!, baseId, w);
+                _display.SetMotion(sprite, baseId);                             // FUN_0216638C(chara, 0)
                 int tx = (Positions[6].X << 12) + node.X, ty = (Positions[6].Y << 12) + node.Y;
                 w.X = tx + ((i & 1) == 0 ? unchecked((int)0xFFF00000) : 0x100000);
                 w.Y = ty;
@@ -357,7 +363,7 @@ public sealed class ResultScene : ISceneTask
                 else                                                 // 0x02166284
                 {
                     for (int i = 0; i < _charas.Count; i++)
-                        _charas[i].Sprite.SetMotion(_charas[i].Base + (PlayerFlag(i) == 0 ? 0x19 : 0x1A));
+                        _display.SetMotion(_charas[i].Sprite, _charas[i].Base + (PlayerFlag(i) == 0 ? 0x19 : 0x1A));
                     _dispDelay = 4;                                  // FUN_02014080("Disp", 0x1000, 4, 1)
                     _counter = 0;
                     _phase = Phase.Count180;
@@ -400,6 +406,7 @@ public sealed class ResultScene : ISceneTask
         }
         if (_dispDelay > 0 && --_dispDelay == 0) _disp.Visible = true;
         _top.Update();
+        _display.Update();
         foreach (var a in _paletteAnims) a.Update();
         Rank.Update();
         Draw();
@@ -491,7 +498,7 @@ public sealed class ResultScene : ISceneTask
             new(1, 1, DrawDirs),
             new(2, 2, s => _vs.DrawOver(s)),
             new(3, 3, s => _info.Draw(s)),
-        ], _top, LayerObj, LayerG3, new(0, 0, 0, 0, 0));
+        ], _top, LayerObj, LayerG3, new(0, 0, 0, 0, 0), _display);
         Rank.Draw(p.BottomScreen);
     }
 

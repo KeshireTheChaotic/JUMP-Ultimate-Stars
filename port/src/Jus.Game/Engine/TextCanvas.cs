@@ -31,12 +31,11 @@ namespace Jus.Game.Engine;
 /// the 3D text 0x021C7A48 (PLTT_BASE + (n + 1)·0x20, same condition). Palette 0 repeats palette 1 in the ROM's fonts.
 /// A 1bpp font (font/DSFont.aft) has one palette and ignores n.
 ///
-/// Drawing: colour 0 is empty. In the engine's default mode (+0x172 = 0, vfunc_41 0x021C9758 switches it)
-/// Put (0x021C8B18) writes a glyph's colour 0 as colour 1, and the palette upload FUN_021C8510 replaces
-/// entry 1 of each 16-colour palette with the colour at +0x170 (set by FUN_021CA838 / FUN_021CA854; no
-/// ALTextDS constructor sets it). No glyph in the ROM's fonts uses colour 1 itself. How that background
-/// colour shows on screen is not read (unknown: no caller of FUN_021CA838/854 was traced and the BG/blend
-/// setup of the text layer is not read); the port draws colour 1 as empty (to check in melonDS).
+/// Background: a text is transparent by default (+0x172 = 1, colour +0x170 = 0 = black: constructor 0x021C79EC). For a BG
+/// text, vfunc 0xA4(0) (0x021C9758) fills the whole bitmap with colour 1, Put (0x021C8B18) writes a glyph's colour 0 as 1,
+/// and the palette upload in 0x021C8510 puts the colour +0x170 (vfunc 0x98 / 0x9C / 0xA0) into entry 1: the text's box is
+/// opaque (<see cref="Background"/>). OBJ and 3D texts only store the flag (0x021BC194) and never read it. No glyph in the
+/// ROM's fonts uses colour 1 itself.
 /// </summary>
 public sealed class TextCanvas
 {
@@ -117,6 +116,9 @@ public sealed class TextCanvas
     /// font's palette.</summary>
     public uint? Ink { get; set; }
 
+    /// <summary>The colour behind an opaque BG text (vfunc 0xA4(0)); null = transparent, the default.</summary>
+    public uint? Background { get; set; }
+
     public void NewLine()
     {
         CursorX = 0;
@@ -166,11 +168,19 @@ public sealed class TextCanvas
                 int dx = x + tx;
                 if (dx < Math.Max(0,left) || dx >= Math.Min(IScreen.Width,right)) continue;
                 int c = _pixels[ty * Width + tx];
-                if (c <= 1) continue;
-                int index = pal.Length > 16 ? (PaletteAt(tx, ty) + 1) * 16 + c : c;
-                if (index >= pal.Length) continue;
+                uint colour;
+                if (c <= 1)
+                {
+                    if (Background is not { } back) continue;
+                    colour = back;
+                }
+                else
+                {
+                    int index = pal.Length > 16 ? (PaletteAt(tx, ty) + 1) * 16 + c : c;
+                    if (index >= pal.Length) continue;
+                    colour = Ink ?? pal[index];
+                }
                 ref uint dst = ref px[dy * IScreen.Width + dx];
-                uint colour = Ink ?? pal[index];
                 dst = a >= 256 ? colour : Blend(colour, dst, a);
             }
         }
@@ -192,24 +202,30 @@ public sealed class TextLayerOffset
     public bool Pending = true;
 }
 
-/// <summary>A text widget: ALTextDS_021d4a2c::vfunc_07 0x021C8510 (the text node made by FUN_02042BB4, registered as
-/// the ov12 text factory 0x021D52A8 by FUN_02042BA0) writes its glyph tiles into a BG layer. The node's world position
-/// is truncated toward zero to pixels (px, py); if the layer's flag is set, the layer offset becomes (px &amp; 7, py &amp; 7)
-/// (FUN_0203D658). The bitmap goes to tile column trunc((offset.X + px) / 8) and row trunc((offset.Y + py) / 8), so on
-/// screen its top-left is at column·8 − offset.X, row·8 − offset.Y. Without a shared <see cref="TextLayer"/> each widget
-/// has its own.</summary>
+/// <summary>A text widget. The engine picks the drawer from the display or BG layer the node is created on (0x020A0DD0;
+/// ALTextDS CreateDrawFunc 0x021C78EC): OBJ text ALTextDS_021d4b9c::vfunc_07 0x021C9D84 on a display (vfunc 0x74 and 0x78
+/// return 0), 3D text 0x021C7A48 on 0x0203B404 (vfunc 0x74), else BG text 0x021C8510. All three put every glyph at the
+/// node's world position + the glyph's own offset, so the node is the text's top-left corner. OBJ and 3D text sit on the
+/// exact pixel (OBJ: truncated toward zero).
+/// BG text (<see cref="TextLayer"/> set) goes into the layer's tile map: if the layer's flag is set, the layer offset
+/// becomes (px &amp; 7, py &amp; 7) (FUN_0203D658); the bitmap goes to tile column trunc((offset.X + px) / 8) and row
+/// trunc((offset.Y + py) / 8), so on screen its top-left is at column·8 − offset.X, row·8 − offset.Y.</summary>
 public sealed class TextWidget(TextCanvas canvas) : Widget
 {
     public TextCanvas Canvas => canvas;
-    /// <summary>The BG layer the text is written to; widgets on one layer share its offset.</summary>
-    public TextLayerOffset TextLayer { get; set; } = new();
+    /// <summary>The BG layer a BG text is written to (null = OBJ or 3D text); widgets on one layer share its offset.</summary>
+    public TextLayerOffset? TextLayer { get; set; }
 
     public override void Draw(IScreen screen)
     {
         var (x, y) = WorldPosition;
         int px = x / 4096, py = y / 4096;                                  // (v + (v >> 11 >>> 20)) >> 12: toward zero
-        if (TextLayer.Pending) { TextLayer.Pending = false; TextLayer.X = px & 7; TextLayer.Y = py & 7; }
-        int col = (TextLayer.X + px) / 8, row = (TextLayer.Y + py) / 8;          // also toward zero
-        canvas.Draw(screen, col * 8 - TextLayer.X, row * 8 - TextLayer.Y, Alpha / 4096.0);
+        if (TextLayer is { } layer)
+        {
+            if (layer.Pending) { layer.Pending = false; layer.X = px & 7; layer.Y = py & 7; }
+            px = (layer.X + px) / 8 * 8 - layer.X;                         // also toward zero
+            py = (layer.Y + py) / 8 * 8 - layer.Y;
+        }
+        canvas.Draw(screen, px, py, Alpha / 4096.0);
     }
 }

@@ -59,8 +59,7 @@ namespace Jus.Game.Scenes.Ov00;
 /// - Motion vfunc 0x68 (stop flag +0x28) in the land state: where the engine sets it at a motion's end is not
 ///   read; as in the battle port (BattleScene.Fighter.NodeMotionFinished) the end of a non-looping motion stands
 ///   for it.
-/// - CharaData's facing texture swap (CharaData +0x8E from the arm9 table 0x020924B4 bit 0, FUN_020750D0) and
-///   the character table itself: the archive is found from data like the battle does
+/// - The character table 0x020924B4 itself (but for its bit 0, CharaData +0x8E, the facing swap): the archive is found from data like the battle does
 ///   (<see cref="Ov06KomaTable.BattleCharacterBase"/>, <see cref="Ov06CharaArchives.FindByBase"/>).
 /// - CommonEffect_Init, DAT_020AFC41, ComicDeckCreate(0, 1) (+0x134) and the two engine frames
 ///   (DAT_020A0E18) the change task spends while loading: no visible effect on this screen was found.
@@ -78,6 +77,7 @@ public sealed class TopMenuChara
         public Ov06CharaSprite? Sprite;
         public AlmtMotionSet? Motions;
         public int Base;                                    // CharaData +0x88
+        public bool FacingSwap;                             // CharaData +0x8E
         public int BoxX, BoxY, BoxW = 0x20, BoxH = 0x30;    // +0x08 / +0x0A / +0x0C / +0x0E
         public int Request;                                 // +0x10
         public int Index;                                   // +0x14
@@ -264,6 +264,7 @@ public sealed class TopMenuChara
             _charas[baseId] = c;
         }
         s.Base = baseId;
+        s.FacingSwap = CharaDisplay.FacingSwap(_game, character);
         if (c is not { } cd) { s.Sprite = null; s.Node = null; return; }
         var sprite = new Ov06CharaSprite(cd.Bank, cd.Motions, baseId);
         s.Sprite = sprite;
@@ -362,8 +363,7 @@ public sealed class TopMenuChara
         s.X += s.V;
         if (s.Sprite is { } sp)
         {
-            if (s.V < 1) { if (!sp.Flipped) sp.Flipped = true; }                     // FUN_0207506C(chara, 1)
-            else if (sp.Flipped) sp.Flipped = false;                                // FUN_0207506C(chara, 0)
+            sp.SetFacing(s.V < 1, s.FacingSwap);                                     // FUN_0207506C(chara, V < 1)
         }
         if (s.V < 0)
         {

@@ -287,6 +287,77 @@ public sealed class JGalaxyStageInfoTests
         Assert.False(v.ScrollRunning);
     }
 
+    /// <summary>BattleMapBG_Create runs the layers' animations in the preview too: with the camera standing still the
+    /// picture of a stage with animations changes, that of one without does not. The stages cover every record kind.</summary>
+    [Theory]
+    [InlineData(1, true)]                                              // bg_gt: palettes (0, 1) and scrolling bands (2)
+    [InlineData(3, true)]                                              // bg_kk: parallax (3) and an animated cell (5)
+    [InlineData(8, true)]                                              // bg_hh: palettes and a cell on layer 3
+    [InlineData(16, true)]                                             // bg_cu: priority bands (4)
+    [InlineData(19, false)]                                            // bg_old_ig: none
+    public void ThePreviewsBackgroundsAreAnimated(int stage, bool animated)
+    {
+        var p = new FakePlatform();
+        var game = new JusGame(p, new TestExternals());
+        var v = new StageViewPreview(game, new Engine.Stage(), stage);
+        v.EnterScroll();                                               // the camera path stops
+        v.DrawLayers(p.TopScreen);
+        var first = p.TopScreen.Pixels.ToArray();
+        CommuFriendPagesTests.Snapshot(p, $"pv{stage}a");
+        for (int i = 0; i < 90; i++) v.Update(default);
+        v.DrawLayers(p.TopScreen);
+        CommuFriendPagesTests.Snapshot(p, $"pv{stage}b");
+        Assert.Equal(!animated, p.TopScreen.Pixels.SequenceEqual(first));
+        Assert.Equal(0, v.LayerAnims!.Layer(1).Count(a => a.Record.Kind == 5 && !a.Visible));   // no player filter here
+    }
+
+    /// <summary>FUN_02085314 in the preview: below its line 7 bg_cu's layer 2 has priority 2 instead of 3, so it is drawn
+    /// in front of the parts of layer 3 it was behind.</summary>
+    [Fact]
+    public void ThePreviewsPriorityBandsReorderTheLayers()
+    {
+        var p = new FakePlatform();
+        var v = new StageViewPreview(new JusGame(p, new TestExternals()), new Engine.Stage(), 16);
+        v.EnterScroll();
+        v.MoveBy(0, 1000);                                             // the top of the stage
+        v.Update(default);
+        var band = v.LayerAnims!.Layer(1).Single(a => a.Record.Kind == 4);
+        int? line = null;
+        for (int i = 0; i < 1000 && line is null; i++)
+        {
+            v.MoveBy(0, -1);
+            v.Update(default);
+            if (band.PriorityLines.Count == 1 && band.PriorityLines[0].Line == 0x60) line = i;
+        }
+        Assert.NotNull(line);
+        Assert.Equal((3, 2), ((int)band.Priority, (int)band.PriorityLines[0].Priority));
+        v.DrawLayers(p.TopScreen);
+        CommuFriendPagesTests.Snapshot(p, "pvband");
+        var split = p.TopScreen.Pixels.ToArray();
+        band.PriorityLines.Clear();                                    // the same picture without the change
+        v.DrawLayers(p.TopScreen);
+        var flat = p.TopScreen.Pixels.ToArray();
+        Assert.Equal(flat[..(0x60 * 256)], split[..(0x60 * 256)]);
+        Assert.NotEqual(flat[(0x60 * 256)..], split[(0x60 * 256)..]);
+    }
+
+    /// <summary>An animated cell's palettes count from its bank's first used one (0x02040250): the standing frame of
+    /// bg_kk's and bg_ss's cells is the picture that is in the map there.</summary>
+    [Theory]
+    [InlineData("bg_kk", 0, 0)]
+    [InlineData("bg_ss", 1, 5)]
+    public void AnimatedCellsUseTheirBanksPalettes(string stage, int which, int cell)
+    {
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("stage/stage.aar");
+        res.Mount($"stage/{stage}.aar");
+        var r = Scenes.Ov06.BattleLayerAnimRecord.ReadAll(res.Read($"stage/{stage}.bin"))[1].Where(a => a.Kind == 5).ElementAt(which);
+        var bank = Scenes.Ov06.BattleStageLayerView.Bank(res, 0x400101)!;
+        var map = Ov06PackedMap.Load(res.Read(0x400001, (byte)'F'));
+        int first = map.Entries[(r.S16(6) >> 3) * map.Width + (r.S16(4) >> 3)];
+        Assert.Equal(first, bank.Blocks[cell].FirstTile + bank.BlockData(cell)![0] + (bank.Texture!.FirstPalette << 12));
+    }
+
     [Fact]
     public void FixedDeckMissionsHaveNoStagePreview()
     {

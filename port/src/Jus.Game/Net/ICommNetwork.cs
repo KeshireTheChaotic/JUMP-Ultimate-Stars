@@ -48,6 +48,11 @@ public interface ICommNetwork : IRollbackLink
     /// <summary>A number all members share, new for every group.</summary>
     uint GroupId { get; }
 
+    /// <summary>How well the others are heard, 0–3, for the signal icon (<see cref="Comm.CommWrapAntenna"/>); 0 without another
+    /// machine, as WM_GetLinkLevel FUN_020587F4. The DS grades its radio. The port's links have none, so what they grade is their
+    /// own choice: how long the others have been silent.</summary>
+    int LinkLevel { get; }
+
     /// <summary>Announce a group. <paramref name="info"/> is what searching machines see.</summary>
     void Host(ReadOnlySpan<byte> info, int maxMembers);
     /// <summary>Change the announced info.</summary>

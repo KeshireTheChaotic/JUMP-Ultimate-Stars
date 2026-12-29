@@ -44,7 +44,8 @@ public sealed partial class WiFiGame
     /// <summary>0x021665B8.</summary>
     private void StartConnecting()
     {
-        _comm.Wrappers.SleepAllowed = false;                                          // FUN_02086C38; the antenna icon FUN_02087974 is not translated
+        _comm.Wrappers.SleepAllowed = false;                                          // FUN_02086C38
+        _comm.Wrappers.Antenna.Create(true);                                          // FUN_02087974
         Window.Dialog(9);
         if (!_connecting)
         {

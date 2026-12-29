@@ -228,6 +228,40 @@ public sealed class BattleEffects
     public void Register(DstxBank bank, AlmtMotionSet motions, int templateDrawPrio = BattleDrawable.EffectDrawPrio)
         => _sources.Add((bank, motions, templateDrawPrio));
 
+    /// <summary>
+    /// FUN_02074728 / FUN_02074CF4: FUN_02074C74(first) = FUN_02010ADC(0, first), which builds the template from the 'C'
+    /// node found by the ranged search FUN_02010644(first | 0x43000000) (FUN_02010990); with none it returns 0 and the range
+    /// is not registered (no log: the original is silent). The template's widget then plays the first motion from
+    /// <paramref name="resId"/> upward that exists (the FUN_02023894 loop), so its bank is that motion's SP01 TextureID at
+    /// frame 0 (<see cref="BattleShotNodeLookup.TextureId"/>; an '@' bank at the id itself when there is one). The range is
+    /// then FUN_020107F4(FUN_02074540, first, count).
+    /// </summary>
+    internal void RegisterTemplate(ResourceManager res, int resId, ref BattleShotNodeLookup? nodes, Action<string> log)
+    {
+        if (!res.FindRanged(resId, (byte)'C').Any()) return;                    // FUN_02074C74 returned 0
+        try
+        {
+            var (a, e) = res.FindRanged(resId, (byte)'A').First();
+            var motions = new AlmtMotionSet(res.Read(a, e));
+            int first = motions.Motions.Select(m => m.Id).Where(m => m >= resId).DefaultIfEmpty(-1).Min();
+            DstxBank? bank = null;
+            try { bank = new DstxBank(res.Read(resId, (byte)'@'), t => res.Read(t, (byte)'B')); }
+            catch (FileNotFoundException) { }
+            if (bank is null && first >= 0)
+            {
+                nodes ??= new BattleShotNodeLookup(res, log);
+                if (nodes.TextureId(motions, first, 0) is { } tex)
+                    bank = new DstxBank(res.Read(tex, (byte)'@'), t => res.Read(t, (byte)'B'));
+            }
+            if (bank is null) throw new FileNotFoundException("no bank for its first motion");
+            Register(bank, motions, BattleDrawable.DefaultDrawPrio);            // template: the drawable default (FUN_02074C74)
+        }
+        catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or IOException or InvalidDataException or NotSupportedException or InvalidOperationException)
+        {
+            log($"character effect template 0x{resId:X} not loaded ({e.Message})");
+        }
+    }
+
     /// <summary>FUN_0206C7FC(id, x, y, attach): an effect at world pixel (x, y). Null when no known motion set has the
     /// id (the original then has a widget with no motion).</summary>
     public BattleEffect? Spawn(uint id, int x, int y, bool attach = false)

@@ -42,8 +42,9 @@ namespace Jus.Game.Scenes.Ov01;
 /// waits as given; its left end, middle (scaled to the width) and right end are 0x820005–0x820007 (DrawPrio 0x83, behind
 /// the start markers at 0x82).</item>
 /// </list>
-/// Not translated: the BG layer animations (BattleMapBG_Create's SetAnime part: palette, scroll and priority animations),
-/// which run in the preview too. The small map is not reached from scene 17. BG0's priority is
+/// The BG layer animations (BattleMapBG_Create's SetAnime part) run as in a battle (<see cref="BattleMapLayerAnims"/>), with
+/// node +4 as the camera node (BG work +0x40) and the player filter of the animated cells off (param 4 = 1 → +0x60).
+/// The small map is not reached from scene 17. BG0's priority is
 /// not set on this path; the widgets are drawn over the stage layers (priorities 2/3 in every stage).
 /// </summary>
 public sealed class StageViewPreview
@@ -52,6 +53,8 @@ public sealed class StageViewPreview
     public const int SpriteDrawPrio = 0x82000;
 
     private readonly List<(TileBackground Bg, int X, int Y, int Priority, int Index)> _layers = [];
+    private readonly BattleStageLayerView _layerView = new();
+    private readonly BattleLayerBuffer _band = new();
     private readonly short[] _points;
     private readonly int _pointCount, _speed;
     private readonly short _maxX, _maxY, _minX, _minY;               // +0x9C, +0x9E, +0xA0, +0xA2
@@ -78,6 +81,8 @@ public sealed class StageViewPreview
     public IReadOnlyList<SpriteWidget> Items { get; }
     public IReadOnlyList<SpriteWidget> Gimmicks { get; }
     public int LayerCount => _layers.Count;
+    /// <summary>The layers' animations (BG work +0x44); null on the small map.</summary>
+    public BattleMapLayerAnims? LayerAnims { get; }
 
     /// <summary>+0x88: the current camera point.</summary>
     public int PointIndex { get; private set; }
@@ -209,14 +214,17 @@ public sealed class StageViewPreview
         // BattleMapBG_Create(stage, node +4, +0x2C, 1, 0, 0)
         res.Mount($"stage/{name}.aar");
         var info = new Ov06StageInfo(bin);
+        var images = new DsigImage?[3];
         for (int i = 0; !smallMap && i < 3; i++)
         {
             var l = info.Layers[i];
             if (l.Vram == 0) continue;
-            var image = BattleScene.Image(res, 0x400100 + i);
+            var cells = _layerView.Banks[i] = BattleStageLayerView.Bank(res, 0x400100 + i);
+            var image = images[i] = cells?.Texture ?? BattleScene.Image(res, 0x400100 + i);
             if (image is null) continue;
             _layers.Add((new TileBackground(image, Ov06PackedMap.Load(res.Read(0x400000 + i, (byte)'F'))), l.X, l.Y, l.Priority, i + 1));
         }
+        if (!smallMap) LayerAnims = new BattleMapLayerAnims(bin, images, game.Comm.Wrappers.IsActive);   // FUN_02086BD4
         _layers.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : b.Index.CompareTo(a.Index));
 
         // the camera file (+0x34, +0x74 header, +0x78 points)
@@ -332,6 +340,7 @@ public sealed class StageViewPreview
         foreach (var f in _smallFloors) { f.Motion.Apply(f.Node); f.Motion.Step(); }
         if (CameraRunning) CameraStep();
         if (ScrollRunning) Scroll(input);
+        LayerAnims?.Update(Node.X, Node.Y, bgPauseFlag: true);                         // tasks at 0x8A000 / 0x9A000, after the camera's
     }
 
     /// <summary>Task 0x021C4E40: node += velocity; +0x84 + 1; past +0x86 the next point (wrapping at +0xD) and FUN_021C4D68.</summary>
@@ -454,8 +463,8 @@ public sealed class StageViewPreview
         _smallFloors.Add((f, (width * 2 - 0x20) / 2 / 8, node, motion));
     }
 
-    /// <summary>The stage layers (BG1–BG3) behind the widgets, back to front, positioned from node +4; the backdrop as
-    /// the battle takes it (<see cref="BattleScene"/>: the back layer's palette entry 0).</summary>
+    /// <summary>The stage layers (BG1–BG3) behind the widgets, back to front, positioned from node +4, on the black backdrop
+    /// (<see cref="TileBackground.Backdrop"/>).</summary>
     public void DrawLayers(IScreen screen)
     {
         if(_smallMap)
@@ -472,11 +481,44 @@ public sealed class StageViewPreview
             foreach(var m in _smallMarkers)VsSceneArt.Draw(_smallArt,m.Motion,m.X+(Node.X>>12),m.Y+(Node.Y>>12),screen);
             return;
         }
-        uint backdrop = _layers.Count > 0 && _layers[0].Bg.Image.Palette.Length > 0 ? _layers[0].Bg.Image.Palette[0] : 0xFF000000;
-        screen.Clear(backdrop);
+        screen.Clear(TileBackground.Black);
         if (!Node.WorldVisible) return;
         var (nx, ny) = Node.WorldPosition;
-        foreach (var (bg, x, y, _, _) in _layers)
-            bg.DrawAt(screen, x + (nx >> 12), y + (ny >> 12));
+        BattleMapLayerAnims.Anim? Bands(int index) => LayerAnims?.Layer(index - 1).LastOrDefault(a => a.Record.Kind == 4);
+        void Layer(IScreen to, (TileBackground Bg, int X, int Y, int Priority, int Index) l) =>
+            _layerView.Draw(to, l.Bg, l.Index - 1, l.X + (nx >> 12), l.Y + (ny >> 12), LayerAnims?.Layer(l.Index - 1));
+        if (_layers.All(l => Bands(l.Index) is null))
+        {
+            foreach (var l in _layers) Layer(screen, l);
+            return;
+        }
+        // priority bands (FUN_02085314): the layers' order changes from line to line
+        var order = new (int Priority, int Index)[IScreen.Height, _layers.Count];
+        for (int i = 0; i < _layers.Count; i++)
+        {
+            var band = Bands(_layers[i].Index);
+            int priority = band?.Priority ?? _layers[i].Priority, next = 0;
+            for (int y = 0; y < IScreen.Height; y++)
+            {
+                while (band is not null && next < band.PriorityLines.Count && band.PriorityLines[next].Line <= y)
+                    priority = band.PriorityLines[next++].Priority;
+                order[y, i] = (priority, _layers[i].Index);
+            }
+        }
+        var top = new int[IScreen.Width * IScreen.Height];
+        Array.Fill(top, int.MaxValue);
+        for (int i = 0; i < _layers.Count; i++)
+        {
+            _band.Clear(0);
+            Layer(_band, _layers[i]);
+            var px = screen.Pixels;
+            for (int p = 0; p < top.Length; p++)
+            {
+                if (_band.Data[p] == 0) continue;
+                var (priority, index) = order[p / IScreen.Width, i];
+                int key = priority * 4 + index;                                        // lower = in front
+                if (key < top[p]) { top[p] = key; px[p] = _band.Data[p]; }
+            }
+        }
     }
 }
