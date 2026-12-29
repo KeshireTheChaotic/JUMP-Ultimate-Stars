@@ -24,8 +24,7 @@ public interface IBattleCharaBody
     bool NoteTrackMotionEnded { get; }
     /// <summary>FUN_0215D4FC(CharaData) == false, i.e. the motion object's (node +0x68, class jus_Class_0209cac0, whose
     /// vfunc_53 is the motion binder 0x0201F11C) vfunc 0x68 = 0x020127B0 ≠ 0: its stop flag +0x28 (cleared by vfunc
-    /// 0x6C 0x02012354, set by vfunc 0x70 0x02012340). Where the engine sets it at a motion's end is not read; the
-    /// scene reports the end of a non-looping motion.</summary>
+    /// 0x6C 0x02012354, set by vfunc 0x70 0x02012340 from the motion step, <see cref="Engine.SpriteMotionTime"/>).</summary>
     bool NodeMotionFinished { get; }
     /// <summary>The CharaData entry's colour (CommonHSV, entry +4) effect: FUN_0215D6A0(code) sets +0x5C/+0x5D/+0x5E;
     /// FUN_0215D6C0 = +0x5C ≠ 0; the clear writes +0x5C = 0, +0x54 = −1.</summary>
@@ -56,6 +55,8 @@ public interface IBattleCharaHooks
     /// <summary>FUN_02156DDC before the state machine (not in state 0x1B): touch → deck +0x5F3/+0x5F5/+0x5F6,
     /// L/R → FUN_02077BB4(deck, 1/2), then FUN_02158B20, FUN_0215C278, FUN_0215C360, FUN_0215A978(chara, 0).</summary>
     void BeforeStates(BattleCharacter c);
+    /// <summary>FUN_02156DDC after the state machine: +0xD1 = 0.</summary>
+    void AfterStates(BattleCharacter c) { }
     /// <summary>FUN_02157494 flags bit 0x10 → deck current entry (+0x56C) +0x3C bit 1, else cleared.</summary>
     void SetEntryLock(BattleCharacter c, bool locked);
     /// <summary>FUN_0215D2E4 with +0x1E6 == 3 (set by the guard release, 0x0215EAEC): CharaData (+0x174 entry → +0xC →
@@ -228,6 +229,7 @@ public sealed class BattleCharacter
             if (Slot.Id != 3 && Counter102 > 0) Counter102--;                // FUN_0215EF24
         }
         Slot.Run(this);
+        _hooks.AfterStates(this);
     }
 
     /// <summary>FUN_02157494(chara, id, state, exit, flags).</summary>

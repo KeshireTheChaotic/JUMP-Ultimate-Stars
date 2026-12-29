@@ -51,6 +51,11 @@ public sealed class BattleHitTests
         public void SetVisible(BattleFighterCombat c, bool visible) { }
         public int HelpType(BattleFighterCombat c) => 3;
         public bool DeckCanUseHelp(BattleFighterCombat c) => HelpOk;
+        public List<string> Deck { get; } = [];
+        public void DeckMark(BattleFighterCombat c, int flag) => Deck.Add($"mark {flag:X}");
+        public void DeckCancelPending(BattleFighterCombat c) => Deck.Add("cancel");
+        public void OthersGauge(BattleFighterCombat c, int delta) => Deck.Add($"others {delta}");
+        public void ArmedEffect(BattleFighterCombat c, sbyte index) => Log.Add($"armed {index}");
         public bool DeckDamage(BattleFighterCombat c, int damage) { DamageTaken += damage; return Alive; }
         public void DeckGauge(BattleFighterCombat c, int delta) => GaugeDelta += delta;
         public void PlaySe(int arc, int n) => Se.Add((arc, n));
@@ -167,6 +172,86 @@ public sealed class BattleHitTests
         Assert.Equal(1, BattleHitResolver.HitSlot(2, 0));
         Assert.Equal(4 + 2, BattleHitResolver.HitSlot(0x40, 0));
         Assert.Equal(8 + 0, BattleHitResolver.HitSlot(1, 0x40));
+    }
+
+    [Fact]
+    public void TouchingTheKomaInPlayStartsTheSpecialAndAnotherKomaGoesOnWithIt()
+    {
+        var h = new Hooks();
+        var t = AttackTable;
+        var a = new BattleAttack(t, h);
+        var c = Fighter();
+        c.Koma1CC = 1;
+        c.SpecialReady = true;                                                // deck callback code 4
+        Assert.True(a.TryStart(c, 0));
+        Assert.Equal((0xC, 1, true, 0), ((int)c.Attack, c.SpecialKoma1D0, c.SpecialFlag, (int)c.SpecialCount));
+        Assert.Equal(["mark 10"], h.Deck);
+
+        c.Col.Flags78 |= 2;                                                   // grounded
+        c.Koma1CC = 2;                                                        // koma 2 was lined up
+        a.Run(c);
+        Assert.Equal(0, h.Restarts);                                          // not before the cancel window
+        c.SpecialReady = false;
+        c.GroundCancel = true;
+        a.Run(c);
+        Assert.Equal((1, 0xC, 1), (h.Restarts, (int)c.Attack, (int)c.SpecialCount));
+        Assert.Equal(["mark 10", "mark 20"], h.Deck);                         // 0x20: the deck switches now
+
+        c.Koma1CC = 1;                                                        // back to the first koma: ends in 0xD, for a level
+        c.Buffered = 0xC;
+        c.Input = 0;
+        a.Run(c);
+        Assert.Equal((2, 0xD), (h.Restarts, (int)c.Attack));
+
+        c.Attack = 0xC;
+        c.Col.Flags78 &= ~2u;                                                 // in the air nothing goes on
+        c.Buffered = 0xC;
+        c.AirCancel = true;
+        a.Run(c);
+        Assert.Equal((2, 0), (h.Restarts, (int)c.Buffered));
+    }
+
+    [Fact]
+    public void AnAttackCanDrainTheOthersGaugeUntilItEnds()
+    {
+        var h = new Hooks();
+        var a = new BattleAttack(AttackTable, h);
+        var c = Fighter();
+        c.OthersGauge0E2 = -48;                                               // note command 0x11
+        a.Run(c);
+        a.Run(c);
+        BattleAttack.Exit(c);
+        a.Run(c);
+        Assert.Equal(["others -48", "others -48"], h.Deck);
+    }
+
+    [Fact]
+    public void ABoxThatWorksOnceGoesOffWhenItHits()
+    {
+        foreach (bool once in (bool[])[true, false])
+        {
+            var (hurt, attack) = Boxes(10);
+            attack.Node = new BattleColNode { Obj = new BattleColObj { Owner = attack.Owner, Position = () => (0, 0) } };
+            if (once) attack.Flags18 |= 1;                                    // data flag 0x20
+            Assert.True(BattleHitResolver.Classify(new(hurt, attack), new BattleHitResolver.Lists()));
+            Assert.Equal(once ? 2u : 0u, (uint)attack.Node.Flags18 & 2);
+        }
+    }
+
+    [Fact]
+    public void AnArmedCharacterVanishesWhenHit()
+    {
+        var h = new Hooks();
+        var r = Reaction(h);
+        var c = Fighter();
+        c.Flags11D |= 2;                                                      // note command 9
+        c.Held11B = 1;
+        c.Col.Flags40 |= 0x10;
+        r.Update(c, hitStop: false);
+        Assert.Contains((0x14, BattleFighterState.HeldHit), h.Requests.Select(q => ((int)q.Id, q.State)));
+        Assert.Contains("armed 1", h.Log);
+        Assert.Equal((0, -1), (c.Flags11D & 2, (int)c.Held11B));
+        Assert.Equal(0, h.DamageTaken);
     }
 
     private static (BattleHitBox Hurt, BattleHitBox Attack) Boxes(sbyte damage, sbyte kx = 0, sbyte ky = 0, byte reaction = 1)

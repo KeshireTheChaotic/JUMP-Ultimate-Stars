@@ -57,16 +57,6 @@ public static class BattleDrawable
     }
 }
 
-/// <summary>An offscreen 256×192 buffer; 0 = nothing drawn (every palette colour has alpha 0xFF, Bgr555).</summary>
-public sealed class BattleLayerBuffer : IScreen
-{
-    public uint[] Data { get; } = new uint[IScreen.Width * IScreen.Height];
-    public Span<uint> Pixels => Data;
-    public int Brightness { get; set; }
-    public void Clear(uint bgra) => Array.Fill(Data, bgra);
-    public void DrawText(int x, int y, string text, uint bgra = 0xFFFFFFFF) { }
-}
-
 /// <summary>
 /// The battle's top screen as the main 2D engine composes it, done natively per pixel.
 ///
@@ -98,8 +88,6 @@ public sealed class BattleLayerBuffer : IScreen
 /// </summary>
 public sealed class BattleTopCompositor
 {
-    private const int N = IScreen.Width * IScreen.Height;
-
     /// <summary>One stage BG layer: number 1…3, priority, and its draw call into a buffer.</summary>
     public readonly record struct BgLayer(int Number, int Priority, Action<IScreen> Draw,
         IReadOnlyList<(int Line, byte Priority)>? PriorityLines = null);
@@ -110,10 +98,9 @@ public sealed class BattleTopCompositor
     /// null = not traced (always drawn).</summary>
     public readonly record struct Drawable(int DrawPrio, int Alpha8, Action<IScreen> Draw, uint? Group = null);
 
-    // working buffers, rebuilt by every Compose
-    [Net.SharedInSnapshots] private readonly BattleLayerBuffer[] _bg = [new(), new(), new(), new()];
-    [Net.SharedInSnapshots] private readonly BattleLayerBuffer _obj = new(), _g3 = new(), _scratch = new();
-    [Net.SharedInSnapshots] private readonly byte[] _objPrio = new byte[N], _g3Alpha = new byte[N];
+    // working layers, rebuilt by every Compose
+    private readonly DsSurface[] _bg = [new(), new(), new(), new()];
+    private readonly DsSurface _obj = new(), _g3 = new(), _scratch = new();
 
     /// <summary>The BG0 (3D layer) priority: Battle_Add 0x0214CD20.</summary>
     public int Bg0Priority { get; set; } = 1;
@@ -121,13 +108,12 @@ public sealed class BattleTopCompositor
     public void Compose(IScreen top, uint backdrop, IReadOnlyList<BgLayer> layers, IEnumerable<Drawable> objs,
         IEnumerable<Drawable> gfx, BattleDisplay display)
     {
-        var scanlinePriority = new int[4, IScreen.Height];
-        var bgOn = new bool[4];
-        for (int i = 1; i < 4; i++) _bg[i].Clear(0);
+        var stack = new LayerStack { Obj = _obj, G3 = _g3, G3Priority = Bg0Priority, Backdrop = backdrop, First = display.FirstMask };
+        if (display.Mode == 2 && display.Level != 0) (stack.Mode, stack.Lut) = (2, Gfx.BrightnessLut(display.Level));
         foreach (var l in layers)
         {
             if (l.Number is < 1 or > 3) continue;
-            bgOn[l.Number] = true;
+            if (stack.Bg[l.Number] is null) (stack.Bg[l.Number] = _bg[l.Number]).Clear(0);
             int next = 0;
             int priority = l.Priority;
             var changes = l.PriorityLines;
@@ -135,68 +121,38 @@ public sealed class BattleTopCompositor
             {
                 while (changes is not null && next < changes.Count && changes[next].Line <= y)
                     priority = changes[next++].Priority;
-                scanlinePriority[l.Number, y] = priority & 3;
+                stack.Priority[l.Number * IScreen.Height + y] = (byte)(priority & 3);
             }
             l.Draw(_bg[l.Number]);
         }
+        DrawObjs(_obj, _scratch, objs);
+        Draw3D(_g3, _scratch, gfx);
+        Gfx.Compose(top, stack);
+    }
 
-        _obj.Clear(0);
+    /// <summary>The OBJ layer: every pixel keeps its drawable's priority.</summary>
+    internal static void DrawObjs(DsSurface layer, DsSurface scratch, IEnumerable<Drawable> objs)
+    {
+        layer.Clear(0);
         foreach (var o in objs)
         {
-            _scratch.Clear(0);
-            o.Draw(_scratch);
-            byte p = (byte)BattleDrawable.ObjPriority(o.DrawPrio);
-            var s = _scratch.Data;
-            for (int i = 0; i < N; i++)
-                if (s[i] != 0) { _obj.Data[i] = s[i]; _objPrio[i] = p; }
+            scratch.Clear(0);
+            o.Draw(scratch);
+            Gfx.Merge(layer, scratch, tag: 0x80 | (uint)BattleDrawable.ObjPriority(o.DrawPrio));
         }
+    }
 
-        _g3.Clear(0);
-        Array.Clear(_g3Alpha);
+    /// <summary>The 3D layer: every pixel keeps its polygon alpha.</summary>
+    internal static void Draw3D(DsSurface layer, DsSurface scratch, IEnumerable<Drawable> gfx)
+    {
+        layer.Clear(0);
         foreach (var g in gfx)
         {
             int a = BattleDrawable.PolygonAlpha(g.Alpha8);
             if (a == 0) continue;                                             // ITCM 0x01FF804C: alpha 0 → not drawn
-            _scratch.Clear(0);
-            g.Draw(_scratch);
-            var s = _scratch.Data;
-            var d = _g3.Data;
-            for (int i = 0; i < N; i++)
-            {
-                if (s[i] == 0) continue;
-                if (a >= 31) { d[i] = s[i]; _g3Alpha[i] = 31; }
-                else if (_g3Alpha[i] == 0) { d[i] = s[i]; _g3Alpha[i] = (byte)a; }
-                else { d[i] = Blend(s[i], d[i], a); _g3Alpha[i] = (byte)Math.Max(a, (int)_g3Alpha[i]); }
-            }
+            scratch.Clear(0);
+            g.Draw(scratch);
+            Gfx.Merge(layer, scratch, MergeMode.Polygon, a);
         }
-
-        var px = top.Pixels;
-        bool bright = display.Mode == 2 && display.Level != 0;
-        for (int i = 0; i < N; i++)
-        {
-            // candidates: (key, colour, layer bit); key = priority * 8 + rank (OBJ 0, BGn n + 1), backdrop last
-            int k1 = int.MaxValue, k2 = int.MaxValue, l1 = 0x20, l2 = 0x20;
-            uint c1 = backdrop, c2 = backdrop;
-            void Offer(int key, uint c, int bit)
-            {
-                if (key < k1) { k2 = k1; c2 = c1; l2 = l1; k1 = key; c1 = c; l1 = bit; }
-                else if (key < k2) { k2 = key; c2 = c; l2 = bit; }
-            }
-            if (_obj.Data[i] != 0) Offer(_objPrio[i] * 8, _obj.Data[i], 0x10);
-            if (_g3Alpha[i] != 0) Offer(Bg0Priority * 8 + 1, _g3.Data[i], 1);
-            for (int b = 1; b < 4; b++)
-                if (bgOn[b] && _bg[b].Data[i] != 0) Offer(scanlinePriority[b, i / IScreen.Width] * 8 + b + 1, _bg[b].Data[i], 1 << b);
-            uint c = c1;
-            if (l1 == 1 && _g3Alpha[i] < 31) c = Blend(c1, c2, _g3Alpha[i]);
-            else if (bright && (display.FirstMask & l1) != 0) c = Brightness.Apply(c, display.Level);
-            px[i] = c;
-        }
-    }
-
-    /// <summary>(src·(a+1) + dst·(31−a)) / 32 per channel.</summary>
-    public static uint Blend(uint src, uint dst, int a)
-    {
-        uint Ch(int sh) => (uint)((((src >> sh) & 0xFF) * (a + 1) + ((dst >> sh) & 0xFF) * (31 - a)) >> 5);
-        return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
     }
 }

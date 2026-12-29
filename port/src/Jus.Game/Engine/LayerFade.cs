@@ -61,10 +61,7 @@ public sealed class LayerFade
     public static void Shade(IScreen screen, int value)
     {
         if (value == 0) return;
-        var px = screen.Pixels;
-        var mode = value < 0 ? DsBlendMode.Darken : DsBlendMode.Brighten;
-        for (int i = 0; i < px.Length; i++)
-            if (px[i] >> 24 != 0) px[i] = DsDisplay.Color(px[i], 0, mode, 0, 0, Math.Abs(value));
+        Gfx.Shade(screen, Gfx.BlendLut(value));
     }
 
     private void Apply(int level)

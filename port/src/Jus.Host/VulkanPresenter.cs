@@ -9,7 +9,7 @@ namespace Jus.Host;
 /// filtering (vkCmdBlitImage, so no shaders are needed), then presented. Present mode: mailbox, else
 /// immediate, else FIFO (the game paces itself at 59.83 Hz). The swap chain is rebuilt on resize.
 /// </summary>
-internal sealed unsafe class VulkanPresenter : IPresenter
+internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
 {
     private const int W = IScreen.Width, H = IScreen.Height * 2;
     private readonly nint _hwnd, _instance, _phys, _device, _queue, _cmd;
@@ -61,7 +61,7 @@ internal sealed unsafe class VulkanPresenter : IPresenter
             {
                 uint present = 0;
                 vkGetPhysicalDeviceSurfaceSupportKHR(d, i, _surface, &present);
-                if ((q[i].queueFlags & 1) != 0 && present != 0) { chosen = d; family = i; break; }
+                if ((q[i].queueFlags & 3) == 3 && present != 0) { chosen = d; family = i; break; }
             }
             if (chosen != 0) { devName = DeviceName(d); break; }
         }
@@ -102,18 +102,25 @@ internal sealed unsafe class VulkanPresenter : IPresenter
 
     public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom)
     {
-        Win32.GetClientRect(_hwnd, out var rc);
-        if (rc.right <= 0 || rc.bottom <= 0) return;                               // minimised
-        if (rc.right != _sw || rc.bottom != _sh) CreateSwapchain();
-        if (_swapchain == 0) return;
-
         ulong fence = _fence;
         vkWaitForFences(_device, 1, &fence, 1, ulong.MaxValue);
         PresenterFactory.Stack(top, bottom, new Span<uint>(_mapped, W * H));
+        Show(drawn: false);
+    }
 
+    /// <summary>Shows the uploaded screens, or those drawn on the card.</summary>
+    private void Show(bool drawn)
+    {
+        Win32.GetClientRect(_hwnd, out var rc);
+        bool shown = rc.right > 0 && rc.bottom > 0;                                // not minimised
+        if (shown && (rc.right != _sw || rc.bottom != _sh)) CreateSwapchain();
+        if (!shown || _swapchain == 0) { if (drawn) Flush(); return; }
+
+        ulong fence = _fence;
+        vkWaitForFences(_device, 1, &fence, 1, ulong.MaxValue);
         uint index;
         int r = vkAcquireNextImageKHR(_device, _swapchain, ulong.MaxValue, _imageReady, 0, &index);
-        if (r == -1000001004 || r == 1000001003) { CreateSwapchain(); return; }    // out of date / suboptimal
+        if (r == -1000001004 || r == 1000001003) { CreateSwapchain(); if (drawn) Flush(); return; }    // out of date / suboptimal
         Check(r, "vkAcquireNextImageKHR");
         vkResetFences(_device, 1, &fence);
         ulong dst = _images[index];
@@ -125,10 +132,11 @@ internal sealed unsafe class VulkanPresenter : IPresenter
         vkResetCommandBuffer(_cmd, 0);
         var begin = new VkCommandBufferBeginInfo { sType = 42, flags = 1 };
         vkBeginCommandBuffer(_cmd, &begin);
-        // staging buffer → source image
+        if (drawn) Record();
+        // staging or layer buffer → source image
         Barrier(_src, _srcInitialised ? 6 : 0, 7, 0x1000, 0x1000);
         var copy = new VkBufferImageCopy { imageSubresource = Color(), imageExtent = new(W, H, 1) };
-        vkCmdCopyBufferToImage(_cmd, _staging, _src, 7, 1, &copy);
+        vkCmdCopyBufferToImage(_cmd, drawn ? _layers : _staging, _src, 7, 1, &copy);
         Barrier(_src, 7, 6, 0x1000, 0x1000);
         _srcInitialised = true;
         // clear the swap-chain image, blit the screens into the layout rectangle
@@ -225,14 +233,20 @@ internal sealed unsafe class VulkanPresenter : IPresenter
 
     private static VkImageSubresourceLayers Color() => new() { aspectMask = 1, layerCount = 1 };
 
-    private (ulong, ulong, nint) HostBuffer(long size)
+    private (ulong Buffer, ulong Memory) Buffer(long size, uint usage, uint memory)
     {
-        var bci = new VkBufferCreateInfo { sType = 12, size = (ulong)size, usage = 0x1 | 0x2 };
+        var bci = new VkBufferCreateInfo { sType = 12, size = (ulong)size, usage = usage };
         Check(vkCreateBuffer(_device, &bci, null, out ulong buffer), "vkCreateBuffer");
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(_device, buffer, &req);
-        ulong mem = Allocate(req, 0x2 | 0x4);
+        ulong mem = Allocate(req, memory);
         vkBindBufferMemory(_device, buffer, mem, 0);
+        return (buffer, mem);
+    }
+
+    private (ulong, ulong, nint) HostBuffer(long size)
+    {
+        var (buffer, mem) = Buffer(size, 0x1 | 0x2, 0x2 | 0x4);
         void* p;
         Check(vkMapMemory(_device, mem, 0, (ulong)size, 0, &p), "vkMapMemory");
         return (buffer, mem, (nint)p);
@@ -298,6 +312,7 @@ internal sealed unsafe class VulkanPresenter : IPresenter
     {
         if (_device == 0) return;
         vkDeviceWaitIdle(_device);
+        StopDrawing();
         vkDestroyFence(_device, _fence, null);
         vkDestroySemaphore(_device, _imageReady, null);
         vkDestroySemaphore(_device, _renderDone, null);

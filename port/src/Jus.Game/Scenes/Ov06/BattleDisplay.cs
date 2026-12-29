@@ -1,3 +1,5 @@
+using Jus.Game.Engine;
+
 namespace Jus.Game.Scenes.Ov06;
 
 /// <summary>
@@ -64,7 +66,6 @@ public sealed class BattleDisplay
     public void Apply(IScreen screen)
     {
         if (Mode != 2 || (FirstMask & 0x3F) != 0x3F || Level == 0) return;
-        var px = screen.Pixels;
-        for (int i = 0; i < px.Length; i++) px[i] = Brightness.Apply(px[i], Level);
+        Gfx.Shade(screen, Gfx.BrightnessLut(Level), everything: true);
     }
 }

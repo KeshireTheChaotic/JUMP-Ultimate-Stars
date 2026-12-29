@@ -18,8 +18,6 @@ namespace Jus.Game.Scenes.Ov06;
 public sealed class BattleEffect
 {
     private readonly Ov06CharaSprite _sprite;
-    private bool _started;
-    private int _time;
 
     internal BattleEffect(uint id, DstxBank bank, AlmtMotionSet motions)
     {
@@ -66,17 +64,15 @@ public sealed class BattleEffect
     /// (+0x38 / +0x3C); then vfunc 0x6C clears the ended flag.</summary>
     public void Rebind()
     {
-        _time = 0;
-        _started = false;
         Ended = false;
-        _sprite.SetFrame(0);
+        _sprite.SetMotion(_sprite.MotionId);
     }
     /// <summary>The motion is paused (node +0x28 bit 1: FUN_020282F4 sets, FUN_02028330 clears).</summary>
     public bool Paused { get; set; }
     /// <summary>Per-frame callback (FUN_02028384 task callbacks such as FUN_02159BEC), run after the motion step.</summary>
     public Action<BattleEffect>? Task { get; set; }
     /// <summary>The motion time in frames.</summary>
-    public int Time => _time;
+    public int Time => _sprite.Frame;
     public int Cell => _sprite.Cell;
     /// <summary>The drawable's place in the 3D display's draw list (display 0x0203B404): DrawPrio, shown state and the
     /// insertion sequence (FUN_02014DC4 re-inserts on a DrawPrio change, FUN_02014AE0 on show), as
@@ -118,10 +114,8 @@ public sealed class BattleEffect
     internal void Step()
     {
         if (Dead || Ended || Paused) { Task?.Invoke(this); return; }
-        if (_started) _sprite.Update();                                         // the time shown this frame
-        _started = true;
-        _time++;
-        if (!Loops && _time > Length)
+        _sprite.Update();
+        if (_sprite.Ended)
         {
             Ended = true;                                                        // vfunc 0x70
             if (EndAction == -1) Dead = true;                                    // FUN_0201BF90 → FUN_02028868

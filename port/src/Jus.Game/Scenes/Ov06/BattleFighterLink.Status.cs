@@ -6,7 +6,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// <list type="bullet">
 /// <item>Starts: FUN_02158ED0(chara, id), called at the top of FUN_02158B20 with (u16)(−collision +0x173) then collision
 /// +0x172 (the hit pass's smallest negative / positive "down" values), by note command 10 (FUN_02157A44 case 10:
-/// id = 0x0217215C[arg]) and by the support's note callback 0x0215807C (not ported).</item>
+/// id = 0x0217215C[arg]) and by the support's note callback 0x0215807C (<see cref="SupportStatus"/>).</item>
 /// <item>The slot loop of FUN_02158B20 (0x02158C50), skipped in the damage state 8: timer − 1 (− 1 more on odd frames
 /// of a flag-0x20 status when ability bit 0x100 is set or FUN_021613C4(ctrl, 0xF, 2) ≠ 0: mashing shakes it off),
 /// the handler, at 0 the slot ends (FUN_0215911C); hit-stop status 0xC ends when battle +0x16D is clear
@@ -19,8 +19,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// The status icon widgets (slot +8, motion 0x2FD000 + row +5, nodes of FUN_021586D0 with tasks FUN_02159A60 /
 /// FUN_02159AF4) are drawn by BattleScene.CharacterOverlays.cs (battle/status_icon.aar). The chara +0xB0 widget of
 /// status 0x1C (the attacker's chara +0xB4 motion, written by support note command 0x10 FUN_02159C7C) is translated
-/// (<see cref="StatusPictureFrame"/>, hidden at the slot-1 end). Not translated: the drawn object-group filter of display +0x4C
-/// (<see cref="IBattleStatusWorld.ObjectGroups"/> keeps the battle-work masks only). FUN_02087724() (communication
+/// (<see cref="StatusPictureFrame"/>, hidden at the slot-1 end). The object groups the display shows (+0x4C) are
+/// <see cref="IBattleStatusWorld.ObjectGroups"/> and BattleScene.Draw.cs. FUN_02087724() (communication
 /// state; 2 skips statuses 0x11 / 0x1C / 0x1D at 0x02159434 / 0x021596E0 / 0x021597F8) is followed for what is drawn.
 /// "Resisted" (FUN_0215986C) still ends 0x1C / 0x1D on a watching machine, where the original lets them go on: it changes
 /// the battle, and every machine of a rollback session has to compute the same one.
@@ -151,7 +151,7 @@ public sealed partial class BattleFighterLink
     /// <summary>FUN_0215911C(chara, slot). Slot 0: chara +0xBC = 0x100; id 0xC cancels the hit-stop (FUN_0214E26C), id 0x11
     /// shows the character again (FUN_021594BC); collision +0x40 bits 0x40000000 / 0x2000000 off (FUN_021591F4 /
     /// FUN_02159210); deck +0x5CE (infinite gauge) = 0. Slot 1: chara +0x78 = 0 (the Left/Right swap); for the local player
-    /// (+0x1EB) FUN_0214E2F4(0x1FFF) and FUN_0214E30C (brightness off, alpha (1, 0x3E)) — the +0xB0 widget is not ported.
+    /// (+0x1EB) FUN_0214E2F4(0x1FFF) and FUN_0214E30C (brightness off, alpha (1, 0x3E)); the +0xB0 widget is hidden.
     /// Both: id and timer = 0 (the icon widget's hide, vfunc 0xD8, is display).</summary>
     public void ClearStatusSlot(int slot)
     {
@@ -248,10 +248,7 @@ public sealed partial class BattleFighterLink
             case 0x02159260: HealCurrent(Value(s) << 6); return false;           // FUN_020783CC(deck, v << 6)
             case 0x02159280: _deck?.AddGauge(Value(s) << 8); return false;       // FUN_020781E4(deck, v << 8)
             case 0x021592A0:                                                     // FUN_020783DC(deck, v << 6)
-                if (_deck is not null)
-                    foreach (var k in _deck.Nodes)
-                        if (k.Kind == 0 && (k.Flags & BattleDeckKoma.FlagInPlay) == 0)
-                            k.Hp = Math.Min(Math.Max(0, k.Hp + (Value(s) << 6)), k.MaxHp);   // FUN_02078488
+                _deck?.HealBenched(Value(s) << 6);
                 return false;
             case 0x021592C0: HealCurrent(Value(s)); return true;                 // per frame
             case 0x021592DC: _deck?.AddGauge(Value(s)); return true;             // per frame

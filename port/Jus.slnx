@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Jus.Game/Jus.Game.csproj" />
+    <Project Path="src/Jus.Gpu/Jus.Gpu.csproj" />
     <Project Path="src/Jus.Host/Jus.Host.csproj" />
     <Project Path="src/Jus.Nds/Jus.Nds.csproj" />
     <Project Path="src/Jus.Net/Jus.Net.csproj" />

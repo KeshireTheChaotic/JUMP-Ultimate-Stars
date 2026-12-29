@@ -80,11 +80,11 @@ public sealed partial class BattleScene
             else if (cmd == 0x19 && _trackShots[p][1] is { } s19 && _fighterObjs.ElementAtOrDefault(p) is { } o19)
                 BattleShotManager.Attach(s19, o19);                                  // 0x02157DD8: FUN_0216FA9C(slot +0x84, chara +0x1A8)
             else if (cmd == 0x1A && _trackShots[p][1] is { } s1a) BattleShotManager.Detach(s1a);   // 0x02157DF0: FUN_0216FB04
-            else if (cmd == 0x21 && _trackShots[p][1] is { Obj.Node: BattleShotNode n21, Notes: { } t21 })
+            else if (cmd == 0x21 && _trackShots[p][1] is { Obj.Node: BattleShotNode n21, Notes: not null })
             {
                 // 0x02157E14: FUN_02158000(slot +0x84) = shot +0x2C (the object), its note track +0x18 → +0x88 → +4 → +0x68,
                 // vfunc 0xEC(arg); the controller sets the current and previous time (0x0201F9B8)
-                if (n21.JumpToMarker(arg) is { } j21) t21.SyncFrame(j21.Frame);
+                n21.JumpToMarker(arg);
             }
         };
     }
@@ -246,10 +246,12 @@ public sealed partial class BattleScene
             if (node is BattleItemNode item) item.StepGenerators(_effects, o);
             else if (node is BattleSupportNode support) support.StepGenerators(_effects, o);
             node.StepMotion();
-            if (node is BattleItemNode { LoopJumped: true } loop)
+            if (node is BattleItemNode { LoopJumped: true } or BattleSupportNode { Sprite.LoopJumped: true, Paused: false }
+                or BattleShotNode { Sprite.LoopJumped: true, Paused: false } or BattleStageObjNode { Sprite.LoopJumped: true })
             {
-                if (loop.CollisionMotion is { } jump) o.Props?.Apply(jump.Set, jump.MotionId, jump.Starts, jump.Frame);
-                loop.StepGenerators(_effects, o);
+                if (node.CollisionMotion is { } jump) o.Props?.Apply(jump.Set, jump.MotionId, jump.Starts, jump.Frame);
+                if (node is BattleItemNode loop) loop.StepGenerators(_effects, o);
+                else if (node is BattleSupportNode again) again.StepGenerators(_effects, o);
             }
         }
     }

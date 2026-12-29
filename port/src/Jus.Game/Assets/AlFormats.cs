@@ -1,3 +1,4 @@
+using Jus.Game.Engine;
 using System.Buffers.Binary;
 
 namespace Jus.Game.Assets;
@@ -147,6 +148,24 @@ public sealed class DsigImage
         return (i >> 2) < Tiles.Length ? (Tiles[i >> 2] >> ((i & 3) * 2)) & 3 : 0;
     }
 
+    [Net.SharedInSnapshots] private byte[]? _tiled;
+
+    /// <summary>The picture as 8x8 tiles, as <see cref="Pixel"/> numbers them.</summary>
+    public byte[] TileData => !IsLinear ? Tiles : _tiled ??= CutTiles();
+    public int TileBits => Is8Bpp ? 8 : 4;
+
+    private byte[] CutTiles()
+    {
+        var r = new byte[(Width / 8) * (Height / 8) * 32];
+        for (int i = 0; i < r.Length * 2; i++) r[i >> 1] |= (byte)(Pixel(i >> 6, i & 7, i >> 3 & 7) << (i & 1) * 4);
+        return r;
+    }
+
+    /// <summary>The picture as texels: tiles from <paramref name="tile"/> on with <paramref name="stride"/> tiles per row.</summary>
+    public Engine.Texels TileTexels(int tile, int stride) => new(TileData, TileBits, true, tile * 64, stride, true);
+    /// <summary>A linear picture as texels, read as 4bpp or (<see cref="PixelAt2Bpp"/>) 2bpp.</summary>
+    public Engine.Texels LinearTexels(bool twoBpp = false) => new(Tiles, twoBpp ? 2 : 4, false, 0, twoBpp ? Width * 2 : Width, true);
+
     /// <summary>Colour index of pixel (x, y) of tile <paramref name="tile"/>.</summary>
     public int Pixel(int tile, int x, int y)
     {
@@ -226,41 +245,28 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     private void Render(IScreen screen, bool wrap, bool opaque, int ox, int oy, int y0 = 0, int y1 = IScreen.Height)
     {
         if (!Visible) return;
-        var px = screen.Pixels;
-        int mapW = map.Width * 8, mapH = map.Height * 8;
-        for (int y = Math.Max(0, y0); y < Math.Min(IScreen.Height, y1); y++)
+        Gfx.Tiles(screen, Layer(map.Entries, map.Width, map.Height) with
         {
-            int sy = wrap ? ((y + ScrollY - oy) % mapH + mapH) % mapH : y - oy;
-            if (sy < 0 || sy >= mapH) continue;
-            for (int x = 0; x < IScreen.Width; x++)
-            {
-                int sx = wrap ? ((x + ScrollX - ox) % mapW + mapW) % mapW : x - ox;
-                if (sx < 0 || sx >= mapW) continue;
-                if (Sample(sx, sy, out uint colour)) px[y * IScreen.Width + x] = colour;
-                else if (opaque) px[y * IScreen.Width + x] = Backdrop;
-            }
-        }
+            RefX = ((wrap ? ScrollX : 0) - ox) * 0x100, RefY = ((wrap ? ScrollY : 0) - oy) * 0x100, Wrap = wrap,
+            Backdrop = opaque ? Backdrop : 0, Left = _x0, Right = _x1, Top = y0, Bottom = y1,
+        });
     }
 
-    /// <summary>The colour of map pixel (<paramref name="sx"/>, <paramref name="sy"/>); false for colour 0.</summary>
-    private bool Sample(int sx, int sy, out uint colour) =>
-        SampleEntry(map.Entries[(sy >> 3) * map.Width + (sx >> 3)], sx & 7, sy & 7, out colour);
+    private int _x0, _x1 = IScreen.Width;
 
-    /// <summary>The colour of pixel (<paramref name="tx"/>, <paramref name="ty"/>) of a tile drawn by map entry
-    /// <paramref name="e"/> (tile bits 0–9, flips 10 / 11, palette 12–15); false for colour 0.</summary>
-    public bool SampleEntry(ushort e, int tx, int ty, out uint colour)
+    /// <summary><see cref="DrawAt(IScreen, int, int, int, int)"/> limited to the columns <paramref name="x0"/> ≤ x &lt; <paramref name="x1"/>
+    /// too.</summary>
+    public void DrawAt(IScreen screen, int x, int y, int y0, int y1, int x0, int x1)
     {
-        if ((e & 0x400) != 0) tx = 7 - tx;
-        if ((e & 0x800) != 0) ty = 7 - ty;
-        int c = image.Pixel(e & 0x3FF, tx, ty);
-        colour = 0;
-        if (c == 0) return false;
-        // 8bpp maps use extended palettes (entry bits 12-15 pick a 256-colour bank);
-        // 4bpp maps pick a 16-colour palette
-        int index = image.Is8Bpp ? (e >> 12) * 256 + c : ((e >> 12) % Math.Max(1, image.PaletteCount)) * 16 + c;
-        colour = index < image.Palette.Length ? image.Palette[index] : 0xFF000000;
-        return true;
+        (_x0, _x1) = (x0, x1);
+        Render(screen, wrap: false, opaque: false, x, y, y0, y1);
+        (_x0, _x1) = (0, IScreen.Width);
     }
+
+    /// <summary>This picture under other map entries (tile bits 0–9, flips 10 / 11, palette 12–15). 8bpp maps use extended palettes
+    /// (entry bits 12–15 pick a 256-colour bank); 4bpp maps pick a 16-colour palette.</summary>
+    public TileLayer Layer(ushort[] entries, int width, int height) =>
+        new(image.TileData, image.TileBits, image.Palette, entries, width, height) { Palettes = Math.Max(1, image.PaletteCount), Missing = Black };
 
     /// <summary>
     /// Draw as a DS affine (rotation/scaling) BG over what is below: reference point (<paramref name="refX"/>,
@@ -272,24 +278,7 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     public void DrawAffine(IScreen screen, int refX, int refY, short pa, short pb, short pc, short pd, bool wrap)
     {
         if (!Visible) return;
-        var px = screen.Pixels;
-        int mapW = map.Width * 8, mapH = map.Height * 8;
-        refX = refX << 4 >> 4;
-        refY = refY << 4 >> 4;
-        for (int y = 0; y < IScreen.Height; y++)
-        {
-            int lx = refX + pb * y, ly = refY + pd * y;
-            for (int x = 0; x < IScreen.Width; x++)
-            {
-                int sx = (lx + pa * x) >> 8, sy = (ly + pc * x) >> 8;
-                if (wrap)
-                {
-                    sx = (sx % mapW + mapW) % mapW;
-                    sy = (sy % mapH + mapH) % mapH;
-                }
-                else if (sx < 0 || sy < 0 || sx >= mapW || sy >= mapH) continue;
-                if (Sample(sx, sy, out uint colour)) px[y * IScreen.Width + x] = colour;
-            }
-        }
+        Gfx.Tiles(screen, Layer(map.Entries, map.Width, map.Height) with
+            { RefX = refX << 4 >> 4, RefY = refY << 4 >> 4, Pa = pa, Pb = pb, Pc = pc, Pd = pd, Wrap = wrap });
     }
 }

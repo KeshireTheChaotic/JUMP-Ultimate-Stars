@@ -21,15 +21,19 @@ public sealed class CommWrappers
     {
         (_game, _s) = (game, session);
         Antenna = new CommWrapAntenna(game, session);
+        Loading = new CommWrapLoading(game);
     }
 
     /// <summary>The signal strength icon.</summary>
     public CommWrapAntenna Antenna { get; }
+    /// <summary>The loading icon.</summary>
+    public CommWrapLoading Loading { get; }
 
     internal void Reboot()
     {
         SleepAllowed = true;
         Antenna.Remove();
+        Loading.Remove();
         _received = 0;
         _barrier = null;
     }

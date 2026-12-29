@@ -60,7 +60,6 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     private Ov06CharaSprite? _sprite;
     private AlmtMotionSet? _set;
     private int _starts;
-    private List<(int Frame, int Value)> _markers = [];
     private BattleGenerators? _generators;
     public int? DrawPrio => drawPrio;
 
@@ -79,8 +78,8 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     /// <summary>The motion's ended flag (+0x28: vfunc 0x68 reads it, vfunc 0x70 sets it, vfunc 0x6C clears it).</summary>
     public bool Ended { get; private set; }
     /// <summary>Motion +0x32 bit 2 (vfunc 0x100 = 0x0201C108).</summary>
-    public bool Flag32Bit4 { get; private set; }
-    internal bool LoopJumped { get; private set; }
+    public bool Flag32Bit4 => _sprite?.PassingMarker ?? false;
+    internal bool LoopJumped => _sprite?.LoopJumped ?? false;
     public int MotionId => _sprite?.MotionId ?? -1;
     public int Frame => _sprite?.Frame ?? 0;
     public (AlmtMotionSet Set, int MotionId, int Starts, int Frame)? CollisionMotion =>
@@ -102,8 +101,6 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
                 _generators = BattleGenerators.Item(set);
             }
             _set = set;
-            _markers = MarkerKeys(set, id);
-            Flag32Bit4 = false;
             _starts++;
             return;
         }
@@ -114,82 +111,25 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     /// <summary>vfunc 0xB8 (FUN_02155998 reads the time with vfunc 0xA0 before a motion change).</summary>
     public void SetFrame(int frame) => _sprite?.SetFrame(frame);
     /// <summary>vfunc 0x100.</summary>
-    public void SetFlag32Bit4() => Flag32Bit4 = true;
+    public void SetFlag32Bit4() => _sprite?.PassMarker();
 
     /// <summary>vfunc 0xEC(target).</summary>
     public void MarkerJump(int target)
     {
         if (_set is null || _sprite is null) return;
-        if (BattleNoteBranch.MarkerJump(_set, _sprite.MotionId, target) is { } j) _sprite.SetFrame(j.Frame);
+        if (BattleNoteBranch.MarkerJump(_set, _sprite.MotionId, target) is { } j) _sprite.SetFrame(j.Frame, j.CurrentOnly);
     }
 
-    /// <summary>vfunc 0xFC = 0x0201C06C: from the current key index (vfunc 0x108 = 0x0201FCD0: the last key whose frame
-    /// is ≤ the time) on, the first later key (vfunc 0x10C = count, 0x104 = value) with value &amp; 0xFFF0 == 0xFF80 sets the
-    /// time to its frame (vfunc 0xF4 = 0x0201C01C → 0xF8 = 0x0201F9E8). Without a keyed "Marker" track nothing happens.</summary>
-    public void MarkerNext()
-    {
-        if (_set is null || _sprite is null) return;
-        var keys = MarkerKeys(_set, _sprite.MotionId);
-        if (keys.Count == 0) return;
-        int cur = 0;
-        for (int i = 0; i < keys.Count; i++) if (keys[i].Frame <= _sprite.Frame) cur = i;
-        for (int i = cur + 1; i < keys.Count; i++)
-            if ((keys[i].Value & 0xFFF0) == 0xFF80) { _sprite.SetFrame(keys[i].Frame); return; }
-    }
+    /// <summary>vfunc 0xFC = 0x0201C06C (<see cref="SpriteMotionTime.NextMarker"/>).</summary>
+    public void MarkerNext() => _sprite?.NextMarker();
 
-    internal static List<(int Frame, int Value)> MarkerKeys(AlmtMotionSet set, int motionId)
-    {
-        var list = new List<(int, int)>();
-        int prop = set.PropertyIndex("Marker");
-        if (prop < 0) return list;
-        foreach (var (_, t) in set.MotionTracks(motionId))
-        {
-            if (!t.Keyed || t.Property != prop) continue;
-            var d = set.Data;
-            for (int p = t.Offset; ; p += 4)
-            {
-                int f = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(p));
-                if (f == 0xFFFF) break;
-                list.Add((f, BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(p + 2))));
-            }
-            break;
-        }
-        return list;
-    }
-
-    /// <summary>The motion task (FUN_0201C118 → FUN_0201BDEC): a non-looping motion whose time passes its length ends
-    /// (vfunc 0x70) and holds.</summary>
+    /// <summary>The motion task (FUN_0201C118, <see cref="SpriteMotionTime"/>).</summary>
     public void StepMotion()
     {
-        LoopJumped = false;
-        if (_sprite is null || _set is null) return;
-        var m = _set.Get(_sprite.MotionId);
-        if (!m.Loop && _sprite.Frame + 1 > m.Length) Ended = true;
-        int before = _sprite.Frame;
+        if (_sprite is null) return;
         _sprite.Update();
-        if (_sprite.Frame == before || _markers.Count == 0) return;
-        // FUN_0201F7EC: the current FF8n marker jumps to FF0n. Bit 2
-        // bypasses the next new loop marker once, allowing strike release.
-        int MarkerAt(int frame)
-        {
-            int marker = -1;
-            foreach (var key in _markers)
-            {
-                if (key.Frame > frame) break;
-                marker = key.Value;
-            }
-            return marker;
-        }
-        int marker = MarkerAt(_sprite.Frame);
-        if ((marker & 0xFFF0) != 0xFF80 || marker == MarkerAt(before)) return;
-        if (Flag32Bit4) { Flag32Bit4 = false; return; }
-        int target = marker & 0xF | 0xFF00;
-        if (BattleNoteBranch.MarkerJump(_set, _sprite.MotionId, target) is { } jump)
-        {
-            _sprite.SetFrame(jump.Frame);
-            LoopJumped = true;
-            Ended = false;
-        }
+        if (_sprite.Ended) Ended = true;
+        else if (_sprite.LoopJumped) Ended = false;
     }
 
     public void Draw(IScreen screen, int x, int y)
@@ -815,7 +755,7 @@ public sealed class BattleMapItems
             m.FrictionX = 0x14;
             obj.Props?.Reset();
             m.Flags |= 2;                                                         // FUN_02165D10(obj, 1)
-            FloorKeep(obj.Col);                                                   // FUN_0207D11C(col, 1)
+            obj.Col.PassFloors(true);                                              // FUN_0207D11C(col, 1)
             m.Ax = 0; m.Ay = 0;
             m.PrevX = m.X; m.PrevY = m.Y;
             m.X = tx; m.Y = ty;
@@ -828,14 +768,6 @@ public sealed class BattleMapItems
             it.Motion1C = 0x50000D + n;
             AddHurt3C(obj, 0x10000000);
         }
-    }
-
-    /// <summary>FUN_0207D11C(col, 1): unless +0x78 bit 0x20000, +0x98 = +0x90 and +0x78 |= 0x20000.</summary>
-    private static void FloorKeep(BattleHitObject col)
-    {
-        if ((col.Flags78 & 0x20000) != 0) return;
-        for (int i = 0; i < 2; i++) col.FloorRec98[i] = col.FloorRec90[i];
-        col.Flags78 |= 0x20000;
     }
 
     /// <summary>FUN_02166A30: after the timer (the call that finds it at 0): +0x3C &amp;= ~0x10000000, motion vfunc 0x100,

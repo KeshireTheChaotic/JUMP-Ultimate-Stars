@@ -748,10 +748,7 @@ public sealed class CommuMenuTopPage : ISceneTask
     /// <summary>A wrapping BG layer whose colour 0 is transparent (Backdrop 0 marks it).</summary>
     private static void DrawLayer(IScreen screen, TileBackground bg)
     {
-        Span<uint> under = screen.Pixels.ToArray();
-        bg.Draw(screen);
-        var px = screen.Pixels;
-        for (int i = 0; i < px.Length; i++) if (px[i] == 0) px[i] = under[i];
+        bg.DrawOver(screen);
     }
 }
 

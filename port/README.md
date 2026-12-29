@@ -24,6 +24,12 @@ To extract your own ROM to a **new** directory (the extractor overwrites existin
 dotnet run --project src/Jus.Port -- extract "D:\JUS-Data" "D:\MyGames\JUS.nds"
 ```
 
+This also copies the `.sav` beside the ROM (the ROM's name, or `JUS.sav`) to
+where the port keeps its save: `%LOCALAPPDATA%\JUS\JUS.sav`, or `Save` from
+`jus.json`. A save the port already has is kept; `--replace-save` uses the ROM's
+instead and keeps the old one as `JUS.sav.bak-<time>`. `--no-save` leaves saves
+alone, `--save-to <file>` copies elsewhere. The ROM's save is never changed.
+
 Saves and logs default to `%LOCALAPPDATA%\JUS`. Use `--save <path>` to select a
 different save file. Use `--save-seed <JUS.sav>` to
 seed a first run from an existing save. An existing local save takes precedence;
@@ -34,12 +40,16 @@ Startup data-source errors are recorded in `jus.log` and return exit code 2.
 ## Host settings and release build
 
 `%LOCALAPPDATA%\JUS\jus.json` is created on the first interactive run. It holds
-`Renderer` (vulkan, d3d12, gdi), `Scale` (initial window size, 1–8 × 256x384),
+`Renderer` (vulkan, d3d12, gdi), `Draw` (gpu, cpu), `Scale` (initial window size, 1–8 × 256x384),
 `Fullscreen`, `Mute`, `PlayerName`, and the paths `Data`, `Rom`, `Save` and `SaveSeed` (null =
 the defaults above; environment variables are expanded). Command-line options
-(`--renderer`, `--scale N`, `--fullscreen` / `--windowed`, `--mute`, `--data`,
+(`--renderer`, `--draw`, `--scale N`, `--fullscreen` / `--windowed`, `--mute`, `--data`,
 `--rom`, `--save`, `--save-seed`, `--player-name`) override it. Scripted `--frames` runs ignore the
 file. Key bindings stay in `controls.json` (F1).
+
+`Draw` says who draws the game: the graphics card (`gpu`, the default) or the processor (`cpu`). The pictures are the
+same. With `gpu` the app compares a few test pictures when it starts and uses the processor by itself when the card
+cannot do it; `jus.log` then says why. The `gdi` renderer always draws on the processor.
 
 `PlayerName` is your name in the game, up to 10 characters. A DS takes it from its own settings, so there is no screen for
 it in the game. It replaces the name in the save at every start, and other players see it when you play together. With

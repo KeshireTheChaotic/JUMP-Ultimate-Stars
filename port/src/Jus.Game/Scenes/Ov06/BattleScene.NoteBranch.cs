@@ -24,7 +24,7 @@ public sealed partial class BattleScene
         notes.JumpToMarker = target =>
         {
             var j = BattleNoteBranch.MarkerJump(f.Motions, f.Sprite.MotionId, target);
-            if (j is { } jj) f.Sprite.SetFrame(jj.Frame);                         // vfunc 0xB8 / 0xBC
+            if (j is { } jj) f.Sprite.SetFrame(jj.Frame, jj.CurrentOnly);                       // vfunc 0xB8 / 0xBC
             return j;
         };
     }

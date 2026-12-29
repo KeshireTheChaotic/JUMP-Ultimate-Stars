@@ -522,9 +522,7 @@ public sealed class OptionScene : ISceneTask
     /// <summary>Blend mode 3 (darken) with EVY = −level, as the display's +0x8F4 field sets it.</summary>
     internal static void Darken(IScreen s, int level)
     {
-        if (level >= 0) return;
-        var px = s.Pixels;
-        for (int i = 0; i < px.Length; i++) px[i] = Brightness.Apply(px[i], level);
+        if (level < 0) Gfx.Shade(s, Gfx.BrightnessLut(level), everything: true);
     }
 
     internal Widget Root => _root;

@@ -115,7 +115,11 @@ public sealed class JusGame
         Register(SceneId.Option, d => new Scenes.Ov00.OptionScene(this));                                  // Option_Add 0x02157138 (direct)
         Register(SceneId.Ending, d => new Scenes.Ov00.EndingScene(this));                                  // Ending_Add 0x0214E860 (direct)
         // overlay 6, battle. Stage table 0x02092D08 from the exported JUS tables.
-        Register(SceneId.Battle11, d => new Scenes.Ov06.BattleScene(this, Scenes.Ov06.BattleSetup.FromGlobals(this, 5), StageTable));
+        Register(SceneId.Battle11, d =>
+        {
+            var setup = Scenes.Ov06.BattleSetup.FromGlobals(this, 5);
+            return new Scenes.Ov06.BattleLoading(this, () => new Scenes.Ov06.BattleScene(this, setup, StageTable));
+        });
         Register(SceneId.Battle12, d => Battle(Scenes.Ov06.BattleSetup.Scene12(this, d.D)));
         Register(SceneId.Battle44, d => Battle(Scenes.Ov06.BattleSetup.FromGlobals(this, 6)));
         // overlay 4, J Quiz
@@ -125,8 +129,8 @@ public sealed class JusGame
     }
 
     /// <summary>Battle_Add on this machine alone, or with the machines of the communication session.</summary>
-    private ISceneTask Battle(Scenes.Ov06.BattleSetup setup) =>
-        setup.Net ? new Net.NetBattle(this, setup, StageTable) : new Scenes.Ov06.BattleScene(this, setup, StageTable);
+    private ISceneTask Battle(Scenes.Ov06.BattleSetup setup) => new Scenes.Ov06.BattleLoading(this, () =>
+        setup.Net ? new Net.NetBattle(this, setup, StageTable) : new Scenes.Ov06.BattleScene(this, setup, StageTable));
 
     public IPlatform Platform { get; private set; }
 
@@ -183,12 +187,28 @@ public sealed class JusGame
     private void Boot(bool communication)
     {
         NewGame.ResetSave(this);                                                      // FUN_02070D64
+        Globals.Stage.Reset();                                                        // FUN_020704F4: FUN_020704A8,
+        Globals.Battle.Reset();                                                       // FUN_020703D8,
+        Globals.Session.ResetSlots();                                                 // FUN_0207062C, 0x020AFE40 = 0
+        Globals.Session.Unk00 = 0;
         var result = Globals.Save.Load(Platform.Save);
         Platform.Log($"save: {result} (progress flags 0x{Globals.Save.ProgressFlags:X}, play {Globals.Save.PlayFrames / 60} s)");
+        BootTask = BootLoadTask.Needed(result) ? new BootLoadTask(this, result) : null;   // FUN_02075DF0
+        _bootForCommunication = communication;
+        if (BootTask is null) FinishBoot();
+    }
+
+    /// <summary>The message about a damaged save, while the boot waits for it; then no scene runs.</summary>
+    public BootLoadTask? BootTask { get; private set; }
+    private bool _bootForCommunication;
+
+    /// <summary>The rest of FUN_0206DF9C, then the director's start FUN_0206E134.</summary>
+    private void FinishBoot()
+    {
         ApplyConsoleSettings();
         Globals.Battle.Raw[0x20] = (byte)(Scenes.Ov05.DeckSaveData.DeckCount(Globals.Save.Image.Data) == 0 ? 1 : 0);   // 0x0206E024
         Globals.Battle.Raw[0x24] = 0;
-        Director.Init(communication);
+        Director.Init(_bootForCommunication);
     }
 
     /// <summary>FUN_02071DAC (boot, after the load in FUN_0206DF9C, and after "erase all data"): the console's owner name goes
@@ -297,12 +317,24 @@ public sealed class JusGame
         // FUN_0206DF9C → FUN_02073134, then FUN_0206E134); its run order relative to the director and the
         // scene tasks (task priorities) is not traced. It runs first here.
         Platform.Sound.FrameTick();
+        if (BootTask is { } boot)
+        {
+            boot.Update();
+            if (boot.Finished)
+            {
+                BootTask = null;
+                FinishBoot();
+            }
+            FrameCount++;
+            return;
+        }
         // the objects CommInit creates with priority 0x2000; their order among the tasks is not traced either
         Comm.Update();
         Director.Update();
         Director.Current?.Update();
         Comm.Wrappers.Antenna.Update();
         Comm.Wrappers.Antenna.Draw(Platform.TopScreen);
+        Comm.Wrappers.Loading.Draw(Platform.TopScreen);
         FrameCount++;
     }
 

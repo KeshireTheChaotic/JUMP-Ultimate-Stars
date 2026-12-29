@@ -1,49 +1,47 @@
-using Jus.Game.Assets;
 using Jus.Game.Engine;
-using Jus.Game.Scenes.Ov00;
-using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov03;
 
-/// <summary>JARankBtlAft_Add (021517CC), jobs 9..12. A ends at job 0xD; scoring happens there.</summary>
-public sealed class JArenaRankAfterJob : IJArenaJob
+/// <summary>
+/// Jobs 9..0xC: <c>JArenaRankBtlAfter::JARankBtlAft_Add</c> 0x021517CC (<see cref="JArenaDirectionPage"/> has the common part).
+/// - Music fades out (8), auxiliary sequence 0x39; JArena +0x1E = group; emblem 0x830004, CommonInfo 5 with message 0x36.
+/// - The button works as soon as the direction plate has arrived (0x02152478).
+/// - Plate 0x820011 at (164, 96) [0x80]: that motion builds it up, then it idles in 0x820012 and 0x820019 at (176, 136) appears
+///   (0x02152568).
+/// - The end (0x02152334): the auxiliary sequence fades out (8), job 9 + group (table 0x0215D4E4) ends with next 0xD, where the
+///   scoring happens.
+/// </summary>
+public sealed class JArenaRankAfterJob : JArenaNoticePage
 {
-    private readonly JArenaScene _host;
-    private readonly JusGame _game;
-    private readonly TileBackground _bg,_direction;
-    private readonly SpriteActor _emblem,_plate,_button;
-    private readonly CommonInfo _info;
-    private int _frame,_phase,_slide,_delay;
-    public int Group{get;}
-    public bool Ready=>_phase==1&&_slide==8;
-    public JArenaRankAfterJob(JArenaScene host,int job)
+    private readonly SpriteWidget _plate, _second;                            // +0x40, +0x44
+
+    public int Group { get; }
+    public int PlateMotion => _plate.MotionId;
+    public bool SecondShown => _second.Visible;
+
+    public JArenaRankAfterJob(JArenaScene host, int job) : base(host, 4, 5)
     {
-        _host=host;_game=host.Game;Group=job-9;host.TournamentGroup=Group;
-        var r=new ResourceManager(_game.Platform.Assets);
-        foreach(var path in new[]{"JArena/JArena.aar","JArena/dir_obj00.aar","JArena/dir_obj01.aar","Common/button.aar"})r.Mount(path);
-        _bg=VsSceneArt.Background(r,"info/bg");_direction=VsSceneArt.Background(r,"JArena/direction");
-        var emblem=VsSceneArt.Bank(r,0x830000);var art=VsSceneArt.Bank(r,0x820000);var buttons=VsSceneArt.Bank(r,0x510000);
-        _emblem=new(emblem.Item1,emblem.Item2,0x830004){X=59,Y=96};
-        _plate=new(art.Item1,art.Item2,0x820011){X=164,Y=96};
-        _button=new(buttons.Item1,buttons.Item2,0x510014){X=256,Y=192};
-        _info=new(_game,5,-1,title: 1);_info.Show(0x36);
-        _game.Platform.Sound.FadeOutMusic(8);_game.Platform.Sound.PlayAuxiliarySequence(0x39);
-        _game.Fade.Start(FadeKind.FromBlack,1);
+        Group = job - 9;
+        host.TournamentGroup = Group;                                         // JArena +0x1E
+        var sound = Game.Platform.Sound;
+        sound.FadeOutMusic(8);                                                // FUN_0207367C
+        sound.PlayAuxiliarySequence(0x39);
+        SlideGroup.State.OnStart(0x10, () => SetInput(SlideGroup, false));    // 0x02152468
+        SlideGroup.State.OnEnd(0x10, () => { SetInput(SlideGroup, true); EnableButton(); });   // 0x02152478
+        _plate = Plates.Add(new SpriteWidget(Art.Bank, Art.Motions, 0x820011) { Layer = SpritePlane, DrawPrio = 0x80 << 12, Visible = false });
+        _plate.SetPixelPosition(0xA4, 0x60);
+        _plate.State.SetShowMotion(0x820011);
+        _plate.State.SetIdleMotion(0x820012);
+        _second = Stage.Add(new SpriteWidget(Art.Bank, Art.Motions, 0x820019) { Layer = SpritePlane, DrawPrio = 0x80 << 12, Visible = false });
+        _second.SetPixelPosition(0xB0, 0x88);
+        _plate.State.OnEnd(0x10, () => _second.Visible = true);
+        Info.Show(0x36);
+        Open();
     }
-    public void Update()
+
+    protected override void Finish()
     {
-        ++_frame;if(_slide<8)_slide++;
-        if(_phase==0){if(_game.Fade.Step())_phase=1;}
-        else if(Ready&&((_game.Platform.Input.Trigger&PadButtons.A)!=0||JArenaScene.TouchesButton(_game.Platform.Input)))   // box 0x0215DFF4
-        { _button.SetMotion(0x510015);_game.Platform.Sound.PlayEffect(0x78,0);_phase=2;_delay=4; }
-        else if(_phase==2&&--_delay<=0){_game.Fade.Start(FadeKind.ToBlack,1);_phase=3;}
-        else if(_phase==3&&_game.Fade.Step()){_host.EndJob(9+Group,0xD,-1);return;}
-        var p=_game.Platform;var s=p.BottomScreen;
-        _bg.ScrollX=-(_frame>>2);_bg.ScrollY=_frame>>2;_bg.Draw(s);
-        _direction.DrawAt(s,-32*(8-_slide),0);
-        _emblem.X=59-32*(8-_slide);_emblem.Update();_emblem.Draw(s);
-        _plate.X=164+24*(8-_slide);_plate.Update();_plate.Draw(s);
-        _button.Update();_button.Draw(s);_info.Update();_info.Draw(p.TopScreen);
+        Game.Platform.Sound.FadeOutAuxiliary(8);                              // FUN_0207372C
+        Host.EndJob(9 + Group, 0xD, -1);
     }
 }
-

@@ -1,3 +1,4 @@
+using Jus.Game.Engine;
 using Jus.Game.Assets;
 
 namespace Jus.Game.Scenes.Ov06;
@@ -74,18 +75,8 @@ public sealed class BattleStageRing
     public void Draw(IScreen screen, TileBackground bg, int hofs, int vofs, int y0, int y1)
     {
         if (!bg.Visible) return;
-        var px = screen.Pixels;
-        var entries = bg.Map.Entries;
-        for (int y = Math.Max(0, y0); y < Math.Min(IScreen.Height, y1); y++)
-        {
-            int by = y + vofs;
-            for (int x = 0; x < IScreen.Width; x++)
-            {
-                int bx = x + hofs;
-                int cell = Cell(bx >> 3, by >> 3);
-                ushort e = cell < 0 ? (ushort)0 : entries[cell];
-                if (bg.SampleEntry(e, bx & 7, by & 7, out uint colour)) px[y * IScreen.Width + x] = colour;
-            }
-        }
+        var entries = new ushort[Size * Size];
+        for (int i = 0; i < entries.Length; i++) entries[i] = _cells[i] < 0 ? (ushort)0 : bg.Map.Entries[_cells[i]];
+        Gfx.Tiles(screen, bg.Layer(entries, Size, Size) with { RefX = hofs * 0x100, RefY = vofs * 0x100, Wrap = true, Top = y0, Bottom = y1 });
     }
 }

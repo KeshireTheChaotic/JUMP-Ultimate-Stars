@@ -113,6 +113,44 @@ public sealed class Ov05FlowTests
         Assert.Equal(s.Deck.Placed.Count, again.Deck.Placed.Count);
     }
 
+    /// <summary>Battle_Add case 5: the edited deck against deck/test/000.bin (index 0x020AFF4A), items on, no teams.</summary>
+    [Fact]
+    public void TestBattleLoadsTheOpponentsDeckAndSwitchesItemsOn()
+    {
+        var (_, g) = GameWithSave();
+        var raw = g.Globals.Battle.Raw;
+        DeckSaveData.Deck(g.Globals.Save.Image.Data, 0).CopyTo(DeckSaveData.TempDeck(g.Globals));
+        raw[0x2B] = 0; raw[0x2D] = 1;                                            // the last battle: no items, teams
+        for (sbyte n = 0; n < 3; n++)
+        {
+            g.Globals.Stage.Set8(0x6E, (byte)n);
+            var setup = Jus.Game.Scenes.Ov06.BattleSetup.FromGlobals(g, 5);
+            Assert.Equal((2, 0, 0xD), (setup.PlayerCount, setup.LocalPlayer, setup.Stage));
+            Assert.Equal(DeckSaveData.TempDeck(g.Globals), setup.Decks[0]);
+            Assert.Equal(Jus.Game.Scenes.Ov06.BattleSetup.ReadDeck(g, 6, n), setup.Decks[1]);
+            Assert.NotEmpty(Slots(setup.Decks[1]!));
+            Assert.Equal((1, n == 0 ? 0 : 1), (raw[0x2B], setup.RestoreItems));
+            Assert.False(setup.Teams(g));
+        }
+    }
+
+    /// <summary>The whole way: scene 11 with the edited deck, retry from its menu is code 3, any other code goes back to the
+    /// editor, and the items setting is what it was.</summary>
+    [Fact]
+    public void TestBattleRunsWithBothDecks()
+    {
+        var (p, g) = GameWithSave();
+        var raw = g.Globals.Battle.Raw;
+        DeckSaveData.Deck(g.Globals.Save.Image.Data, 0).CopyTo(DeckSaveData.TempDeck(g.Globals));
+        raw[0x2B] = 0;
+        var setup = Jus.Game.Scenes.Ov06.BattleSetup.FromGlobals(g, 5);
+        var s = new Jus.Game.Scenes.Ov06.BattleScene(g, setup, new Jus.Game.Assets.Ov06JusTablesStageTable(g.Tables!));
+        for (int i = 0; i < 300; i++) Frame(p, s);
+        Assert.False(s.Finished);
+        Assert.Equal(2, s.Fighters.Count(f => f is not null));
+        Assert.Equal(1, raw[0x2B]);
+    }
+
     [Fact]
     public void AnUnusableDeckWarnsThenAsksAndBGivesBackToTheList()
     {
@@ -401,6 +439,7 @@ public sealed class Ov05FlowTests
         for(int i=0;i<5;i++)
         {
             Assert.Equal(i,s.StatePage);
+            Frame(p,s);                                                      // pages 0, 2 and 4 are complete on their second frame
             Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>2,$"page {i}: {p.TopScreen.Pixels.ToArray().Distinct().Count()} colors");
             s.ListEvent(0,2);Frame(p,s);
         }
@@ -445,9 +484,51 @@ RunUntil(p,s,()=>s.Help?.Ready==true);
         for(int page=0;page<5;page++)
         {
             Assert.Equal(page,s.StatePage);
+            Frame(p,s);
             Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>2);
+            CommuFriendPagesTests.Snapshot(p,$"koma{kind}_{page}");
+            // FUN_02157968: only a battle koma's page 4 has a character, in motion base + 0
+            if(page==4&&kind==0)Assert.Equal((int)(g.Tables!.BattleCharaNames![s.OwnedKoma[index].Character].Base&0xFFFF00),s.StateCharaMotion);
+            else Assert.Null(s.StateCharaMotion);
             s.ListEvent(0,2);Frame(p,s);
         }
+    }
+
+    /// <summary>FUN_02156578 / FUN_02157A7C / FUN_0215765C run on the frame after the page's show function.</summary>
+    [Fact]
+    public void SlowStatusPagesTakeTwoFrames()
+    {
+        var(p,g)=GameWithSave();var s=new KomaBookScene(g);
+        RunUntil(p,s,()=>s.Idle);
+        int i=s.OwnedKoma.ToList().FindIndex(k=>k.Kind==0);
+        s.List!.SetCursor(i);
+        int Changed(){var before=p.TopScreen.Pixels.ToArray();Frame(p,s);return before.Zip(p.TopScreen.Pixels.ToArray()).Count(x=>x.First!=x.Second);}
+        Frame(p,s);Assert.Null(s.Status);
+        Assert.True(Changed()>500);Assert.NotNull(s.Status);                  // the bars and the face
+        s.ListEvent(0,2);Frame(p,s);Assert.Equal(1,s.StatePage);
+        Assert.Equal(0,Changed());
+        s.ListEvent(0,2);Frame(p,s);Assert.Equal(2,s.StatePage);
+        Assert.True(Changed()>500);                                          // the explanation
+        s.ListEvent(0,2);s.ListEvent(0,2);Frame(p,s);Assert.Equal(4,s.StatePage);
+        Assert.NotNull(s.StateCharaMotion);
+        Assert.True(Changed()>1000);                                         // the koma
+    }
+
+    [Fact]
+    public void EveryCharacterOfTheKomaPageLoads()
+    {
+        var(p,g)=GameWithSave();var s=new KomaBookScene(g);
+        RunUntil(p,s,()=>s.Idle);
+        for(int i=0;i<4;i++)s.ListEvent(0,2);
+        var seen=new HashSet<int>();
+        for(int i=0;i<s.OwnedKoma.Count;i++)
+        {
+            var k=s.OwnedKoma[i];
+            if(k.Kind!=0||!seen.Add(k.Character))continue;
+            s.List!.SetCursor(i);Frame(p,s);
+            Assert.Equal((int)(g.Tables!.BattleCharaNames![k.Character].Base&0xFFFF00),s.StateCharaMotion);
+        }
+        Assert.NotEmpty(seen);
     }
 
     [Fact]
@@ -456,13 +537,30 @@ RunUntil(p,s,()=>s.Help?.Ready==true);
         var(p,g)=GameWithSave();var s=new KomaBookScene(g);
         RunUntil(p,s,()=>s.Idle);
         int i=s.OwnedKoma.ToList().FindIndex(k=>k.Kind==0);
-        s.List!.SetCursor(i);Frame(p,s);
+        s.List!.SetCursor(i);Frame(p,s);Frame(p,s);
         var k=s.OwnedKoma[i];var stat=s.Status!.Value;
         Assert.Equal(Math.Clamp((int)p.Assets.Read("bin/chr_b.bin")[k.Character*0x3c+(k.ShapeGroup-3)*4+0x10],64,256),stat.Base);
         Assert.Equal(-1,stat.Effective);
         Assert.Equal((k.HighNibble==3?0x5f1000:0x5f2000)+k.Character,stat.FaceMotion);
         Assert.Equal(0,stat.SP);
         Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>16);
+    }
+
+    /// <summary>FUN_02155064: a koma placed in the deck comes as its node and shows its HP there as well, a held one comes as
+    /// its record and does not.</summary>
+    [Fact]
+    public void OnlyAPlacedKomaShowsItsDeckHp()
+    {
+        var(p,g)=GameWithSave();var s=new DeckMakeScene(g,1);
+        RunUntil(p,s,()=>s.Idle);
+        s.ListEvent(0,1,null);RunUntil(p,s,()=>s.Editor?.Ready==true);
+        var node=s.Deck.Placed.First(n=>n.Kind==0);
+        s.EditEvent(3,0,node,null);Frame(p,s);Frame(p,s);
+        CommuFriendPagesTests.Snapshot(p,"komaedit");
+        Assert.Equal(0,s.StatePage);
+        var stat=s.Status!.Value;Assert.InRange(stat.Effective,stat.Base,256);Assert.True(stat.SP>0);
+        s.EditEvent(5,0,null,node.Koma);Frame(p,s);Frame(p,s);
+        Assert.Equal((stat.Base,-1,stat.FaceMotion),(s.Status!.Value.Base,s.Status.Value.Effective,s.Status.Value.FaceMotion));
     }
 
     [Fact]

@@ -18,7 +18,7 @@ public abstract class JQuizResultPage : JQuizPage
     private readonly JQuizBank _plateBank;
     private readonly PaletteAnimation[] _colours;
     private readonly SpriteWidget? _full;                                             // every point there is
-    private readonly Ov06.BattleLayerBuffer _bg1 = new(), _sprite = new();
+    private readonly DsSurface _bg1 = new(), _sprite = new();
     private JQuizSlide _frameSlide = new(-0x100, 0, 8), _groupSlide = new(0x100, 0, 8, 8), _fullKeys = new(0, 0, 0, 0x18);
 
     public int Score { get; }
@@ -86,13 +86,8 @@ public abstract class JQuizResultPage : JQuizPage
             _plate.DrawAt(_bg1, x, 0);
             _sprite.Clear(0);
             _plateBank.Draw(_sprite, 0, x + 0x80, 0x38);
-            var px = screen.Pixels;
-            for (int i = 0; i < _bg1.Data.Length; i++)
-            {
-                uint map = _bg1.Data[i], sprite = _sprite.Data[i];
-                if (sprite != 0) px[i] = map != 0 ? ResultScreenCompositor.AlphaBlend(sprite, map, 8, 8) : sprite;
-                else if (map != 0) px[i] = map;
-            }
+            Gfx.Merge(_bg1, _sprite, MergeMode.Blend, 8, 8);
+            Gfx.Merge(screen, _bg1);
         }
         Top.Draw(screen);
     }

@@ -5,7 +5,7 @@ namespace Jus.Game.Scenes.Ov06;
 
 /// <summary>The battle fields of one deck node (ComicDeck.cpp, 0x50 bytes; the page layout comes from
 /// <see cref="DeckNode"/>). HP, rank and regeneration come from the battle data tables (FUN_02077C0C battle /
-/// FUN_02077CB8 support, from the chr_b/chr_s data at 0x0214BD80 +0x40/+0x48), which are not ported, so
+/// FUN_02077CB8 support, from the chr_b/chr_s data at 0x0214BD80 +0x40/+0x48), which are read elsewhere, so
 /// the battle sets them.</summary>
 public sealed class BattleDeckKoma(DeckNode node, int index)
 {
@@ -597,6 +597,21 @@ public sealed class BattleDeck
         if (Current is not { } c || c.MaxHp > 0x3FFF) return false;
         c.MaxHp = Math.Min(c.MaxHp + n, 0x4000);
         return true;
+    }
+
+    /// <summary>FUN_020783DC: the HP of every battle koma that is not in play changes by <paramref name="delta"/> (FUN_02078488).</summary>
+    public void HealBenched(int delta)
+    {
+        foreach (var k in _nodes)
+            if (k.Kind == 0 && (k.Flags & BattleDeckKoma.FlagInPlay) == 0) k.Hp = Math.Min(Math.Max(0, k.Hp + delta), k.MaxHp);
+    }
+
+    /// <summary>FUN_02078618: the battle koma that are down get up, but for the one in play and those with +0x3C bit 0x2000 or
+    /// 0x4000.</summary>
+    public void BenchedUp()
+    {
+        foreach (var k in _nodes)
+            if (k.Kind == 0 && (k.Flags & (0x6000 | BattleDeckKoma.FlagInPlay)) == 0) k.Flags &= ~BattleDeckKoma.FlagDown;
     }
 
     /// <summary>FUN_02078A70.</summary>

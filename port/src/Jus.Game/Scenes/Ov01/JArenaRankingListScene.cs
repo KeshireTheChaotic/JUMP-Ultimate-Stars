@@ -15,6 +15,7 @@ public sealed class ArenaRankingData
     private readonly GameGlobals _g;
     public readonly record struct Entry(int Participant,int Rank,int Score,bool Player);
     private readonly Entry[][] _entries=new Entry[Groups][];
+    private readonly int[] _playerRow=new int[Groups];
     private readonly bool[,] _flags=new bool[Groups,Count],_initial=new bool[Groups,Count];
     public ArenaRankingData(GameGlobals g)
     {
@@ -41,6 +42,7 @@ public sealed class ArenaRankingData
                     (ids[i],ids[j])=(ids[j],ids[i]);
                     if(j==player)player=i;
                 }
+            _playerRow[group]=player;
             _entries[group]=ids.Select((id,row)=>new Entry(id,ranks[row],scores[id],Personal(group,id)[0x36]==0)).ToArray();
             foreach(int id in ids)_initial[group,id]=_flags[group,id]=(BinaryPrimitives.ReadUInt32LittleEndian(g.Save.Image.Data.AsSpan(FlagOffset(group,id),4))&0x02000000)!=0;
         }
@@ -51,6 +53,9 @@ public sealed class ArenaRankingData
     public ReadOnlySpan<byte> Personal(int group,int id)=>_g.Save.Image.Data.AsSpan(PersonalOffset(group,id),0x40);
     public ReadOnlySpan<byte> Deck(int group,int id)=>_g.Save.Image.Data.AsSpan(DeckOffset(group,id),0x5C);
     public IReadOnlyList<Entry> Entries(int group)=>_entries[group];
+    /// <summary>The row the original keeps as the player's (0x02152EF4, +0x580). Its sort of equal scores can move the player on
+    /// without following, so with a tie another participant's row may be meant.</summary>
+    public int PlayerRow(int group)=>_playerRow[group];
     public bool Revealed(int group)=>(_g.Save.ProgressFlags&(0x10000u<<group))!=0;
     public bool Flag(int group,int id)=>_flags[group,id];
     public bool CanToggle(int group,int id)=>Revealed(group)&&Personal(group,id)[0x36] is not (0 or 1);

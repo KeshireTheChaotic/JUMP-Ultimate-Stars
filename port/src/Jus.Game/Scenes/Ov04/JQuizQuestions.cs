@@ -30,7 +30,7 @@ public abstract class JQuizQuestions
     private readonly JQuizTimeGauge _gauge;
     private readonly JQuizTimePlate _timePlate;
     private int _counter;
-    [SharedInSnapshots] private readonly Ov06.BattleLayerBuffer _layer = new();
+    private readonly DsSurface _layer = new();
 
     protected JQuizQuestions(JusGame game, JQuizTables tables, JQuizWriter writer)
     {
@@ -86,7 +86,7 @@ public abstract class JQuizQuestions
         _layer.Clear(0);
         _question.DrawOver(_layer);
         if (_viewShown) _view!.DrawTop(_layer);
-        Merge(top, (x, y) => _questionDark && x is >= 9 and < 0xF7 && y is >= 0x1F and < 0x91);
+        Merge(top, _questionDark ? y => y is >= 0x1F and < 0x91 ? (9, 0xF7) : (0, 0) : null);
         _stage.Draw(top, Top);
         if (_viewShown) _view!.DrawSecret(top);
 
@@ -94,25 +94,24 @@ public abstract class JQuizQuestions
         _layer.Clear(0);
         _plate.Draw(_layer);
         if (_viewShown) _view!.DrawBottom(_layer);
-        Merge(bottom, (_, y) => _lightRow is { } row && (row < 0 || y < row * 0x30 || y >= (row + 1) * 0x30));
+        Merge(bottom, _lightRow is { } row ? y => row < 0 || y < row * 0x30 || y >= (row + 1) * 0x30 ? (0, IScreen.Width) : (0, 0) : null);
         _stage.Draw(bottom, Bottom);
     }
 
-    private void Merge(IScreen screen, Func<int, int, bool> dark)
+    /// <summary>The layer over the screen; the colour effect "darker" with EVY = 8 applies to the columns [left, right) that
+    /// <paramref name="dark"/> gives for a line.</summary>
+    private void Merge(IScreen screen, Func<int, (int Left, int Right)>? dark)
     {
-        var px = screen.Pixels;
-        for (int i = 0; i < _layer.Data.Length; i++)
+        if (dark is not null)
         {
-            uint c = _layer.Data[i];
-            if (c == 0) continue;
-            px[i] = dark(i % IScreen.Width, i / IScreen.Width) ? Half(c) : c;
+            var bright = new uint[IScreen.Height * 4];
+            for (int y = 0; y < IScreen.Height; y++)
+            {
+                var (left, right) = dark(y);
+                (bright[y * 4], bright[y * 4 + 1]) = ((uint)left << 16, (uint)right | (uint)IScreen.Width << 16);
+            }
+            Gfx.Shade(_layer, Gfx.BlendLut(-8), except: bright);
         }
-    }
-
-    /// <summary>The colour effect "darker" with EVY = 8 on 5-bit channels: c − c · 8 / 16.</summary>
-    private static uint Half(uint c)
-    {
-        uint Ch(int s) { uint v = c >> s + 3 & 0x1F; v -= v * 8 >> 4; return v << 3 | v >> 2; }
-        return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
+        Gfx.Merge(screen, _layer);
     }
 }

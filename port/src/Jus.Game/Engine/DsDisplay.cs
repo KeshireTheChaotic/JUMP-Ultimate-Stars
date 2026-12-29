@@ -38,13 +38,25 @@ public readonly record struct DsScanline(
             (DsLayers)(bldcnt&63),(DsLayers)((bldcnt>>8)&63),bldalpha&31,(bldalpha>>8)&31,bldy&31){ObjectWindowEnabled=objWin,ObjectWindowMask=M(winout>>8)};
     }
 }
+/// <summary>An offscreen 256×192 layer; 0 = nothing drawn (every colour has alpha 0xFF). It lives where the game is drawn: on the
+/// graphics card when the thread has <see cref="NewTarget"/>, else in memory. Working memory, so no part of a scene's state.</summary>
+[Net.SharedInSnapshots]
 public sealed class DsSurface : IScreen
 {
-    private readonly uint[] _pixels=new uint[IScreen.Width*IScreen.Height];
-    public Span<uint> Pixels=>_pixels;
+    /// <summary>Makes layers on the graphics card; set by the host on the thread that draws.</summary>
+    [ThreadStatic] public static Func<IDrawTarget>? NewTarget;
+    private readonly uint[]? _pixels;
+    public IDrawTarget? Target{get;}
+    public DsSurface()
+    {
+        Target=NewTarget?.Invoke();
+        if(Target is null)_pixels=new uint[IScreen.Width*IScreen.Height];
+    }
+    public Span<uint> Pixels=>_pixels??throw new NotSupportedException("the layer is on the graphics card");
     public int Brightness{get;set;}
-    public void Clear(uint bgra)=>Pixels.Fill(bgra);
-    public void DrawText(int x,int y,string text,uint bgra=0xFFFFFFFF)=>throw new NotSupportedException("No host debug text in DS layers.");
+    public void Clear(uint bgra)=>Gfx.Fill(this,0,0,IScreen.Width,IScreen.Height,bgra);
+    /// <summary>Debug texts are left out of layers.</summary>
+    public void DrawText(int x,int y,string text,uint bgra=0xFFFFFFFF){}
 }
 public readonly record struct DsLayer(DsLayers Kind,DsSurface Surface,int Priority=0,int OffsetX=0,int OffsetY=0,bool SemiTransparent=false);
 public static class DsDisplay
@@ -97,11 +109,7 @@ public static class DsDisplay
     /// <summary>Apply brightness to an already resolved layer group. Caller must draw excluded layers later.</summary>
     public static void DimGroup(IScreen screen,int amount,DsWindow? w0=null,DsWindow? w1=null)
     {
-        if(amount<=0)return;
-        var px=screen.Pixels;
-        for(int y=0;y<192;y++)for(int x=0;x<256;x++)
-            if((px[y*256+x]>>24)!=0&&!(w0?.Contains(x,y)??false)&&!(w1?.Contains(x,y)??false))
-                px[y*256+x]=Color(px[y*256+x],0,DsBlendMode.Darken,0,0,amount);
+        if(amount>0)Gfx.Shade(screen,Gfx.BlendLut(-amount),false,w0 is null&&w1 is null?default:Gfx.Windows(w0,w1));
     }
     public static void WindowedOverlay(IScreen dst,IScreen source,DsLayers layer,Func<int,DsScanline> registers)
     {
@@ -118,11 +126,6 @@ public static class DsDisplay
     }
     public static void Overlay(IScreen dst,DsSurface source,int x,int y)
     {
-        for(int dy=Math.Max(0,y);dy<Math.Min(192,192+y);dy++)
-        for(int dx=Math.Max(0,x);dx<Math.Min(256,256+x);dx++)
-        {
-            uint c=source.Pixels[(dy-y)*256+dx-x];
-            if((c>>24)!=0)dst.Pixels[dy*256+dx]=c;
-        }
+        Gfx.MergeRect(dst,source,-x,-y,IScreen.Width-x,IScreen.Height-y,MergeMode.Over,x,y);
     }
 }

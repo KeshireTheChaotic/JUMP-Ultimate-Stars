@@ -1,4 +1,5 @@
 using Jus.Game.Assets;
+using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov06;
 
 namespace Jus.Game.Tests;
@@ -41,7 +42,7 @@ public sealed class BattleDrawOrderTests
     public void LayersComposeByPriorityAnd3DBlendsWithItsAlpha()
     {
         var c = new BattleTopCompositor();
-        var top = new BattleLayerBuffer();
+        var top = new DsSurface();
         var display = new BattleDisplay();
         display.SetAlphaBlend(1, 0x3E);
         // BG3 prio 3 everywhere, BG1 prio 2 on x 0..9; a character (OBJ prio 2) on x 0..19; 3D: opaque blue on x 30..39,
@@ -54,28 +55,28 @@ public sealed class BattleDrawOrderTests
             new BattleTopCompositor.Drawable(0x80000, 127, s => { Fill(Blue, 10, 20)(s); Fill(Blue, 40, 50)(s); }),
         };
         c.Compose(top, 0xFF000000, layers, objs, gfx, display);
-        uint At(int x) => top.Data[50 * IScreen.Width + x];
+        uint At(int x) => top.Pixels[50 * IScreen.Width + x];
         Assert.Equal(Green, At(5));                                               // OBJ prio 2 in front of BG1 prio 2
         Assert.Equal(Red, At(25));                                                // BG3
         Assert.Equal(Blue, At(35));                                               // BG0 prio 1 in front
-        Assert.Equal(BattleTopCompositor.Blend(Blue, Red, 15), At(45));           // 3D alpha 15 over BG3
+        Assert.Equal(Gfx.BlendPolygon(Blue, Red, 15), At(45));           // 3D alpha 15 over BG3
         // BG0 prio 1 is in front of the OBJ: the translucent cell over the character blends with it
         c.Compose(top, 0xFF000000, layers, objs, [gfx[1]], display);
-        Assert.Equal(BattleTopCompositor.Blend(Blue, Green, 15), At(15));
+        Assert.Equal(Gfx.BlendPolygon(Blue, Green, 15), At(15));
     }
 
     [Fact]
     public void BrightnessMaskSelectsLayers()
     {
         var c = new BattleTopCompositor();
-        var top = new BattleLayerBuffer();
+        var top = new DsSurface();
         var display = new BattleDisplay();
         display.SetBrightnessBlend(0xE, -0x10);                                   // FUN_0214E35C(−0x10): BG1–BG3 to black
         var layers = new List<BattleTopCompositor.BgLayer> { new(2, 3, Fill(Red, 0, 256)) };
         var objs = new[] { new BattleTopCompositor.Drawable(0xA2000, 0xFF, Fill(Green, 0, 10)) };
         c.Compose(top, 0xFF000000, layers, objs, [], display);
-        Assert.Equal(Green, top.Data[5]);                                         // OBJ (0x10) not in the mask
-        Assert.Equal(0xFF000000, top.Data[20]);                                   // BG2 fully darkened
+        Assert.Equal(Green, top.Pixels[5]);                                         // OBJ (0x10) not in the mask
+        Assert.Equal(0xFF000000, top.Pixels[20]);                                   // BG2 fully darkened
     }
 
     [Fact]

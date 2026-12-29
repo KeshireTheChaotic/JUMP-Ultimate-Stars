@@ -94,12 +94,7 @@ public sealed partial class BattleScene
     private void AttachPursuer(Fighter fighter)
     {
         string name = Path.GetFileNameWithoutExtension(fighter.Archive);
-        if (!_pursuerFiles.TryGetValue(name, out var bytes))
-        {
-            try { bytes = _res.Read($"chr/effect/{name}.bin"); }
-            catch (FileNotFoundException) { bytes = []; }
-            _pursuerFiles.Add(name, bytes);
-        }
+        byte[] bytes = EffectRecords(name);
         var state = new CharaPursuer(bytes);                                        // 0x02161608 / 0x02161758
         _pursuers[fighter] = state;
         fighter.Notes.Note += note =>

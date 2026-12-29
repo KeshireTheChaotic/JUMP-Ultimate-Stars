@@ -312,7 +312,6 @@ public sealed class BattleDeckUiDisplay
     /// Not the original's look.</summary>
     private void DrawDebugCells(IScreen bottom)
     {
-        var px = bottom.Pixels;
         for (int y = 0; y < 4; y++)
             for (int x = 0; x < 5; x++)
             {
@@ -321,12 +320,8 @@ public sealed class BattleDeckUiDisplay
                 var (_, value) = Tint(k);
                 c = Scale(c, value);
                 bool hi = Highlighted(k);
-                for (int yy = 1; yy < 47; yy++)
-                    for (int xx = 1; xx < 47; xx++)
-                    {
-                        bool edge = xx < 3 || yy < 3 || xx >= 45 || yy >= 45;
-                        px[(y * 48 + yy) * IScreen.Width + 8 + x * 48 + xx] = edge ? (hi ? 0xFFFF2020 : 0xFFFFFFFF) : c;
-                    }
+                Gfx.Fill(bottom, 9 + x * 48, y * 48 + 1, 46, 46, hi ? 0xFFFF2020 : 0xFFFFFFFF);
+                Gfx.Fill(bottom, 11 + x * 48, y * 48 + 3, 42, 42, c);
             }
         bottom.DrawText(8, 180, "debug: koma panels not attached", 0xFFFFD166);
     }

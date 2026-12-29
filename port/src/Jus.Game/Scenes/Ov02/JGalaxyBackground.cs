@@ -81,9 +81,6 @@ public sealed class JGalaxyBackground
         if (!blend || _galaxy == 0) { _picture.DrawAffine(screen, r.RefX, r.RefY, r.Pa, r.Pb, r.Pc, r.Pd, wrap); return; }
         _layer.Clear(0);
         _picture.DrawAffine(_layer, r.RefX, r.RefY, r.Pa, r.Pb, r.Pc, r.Pd, wrap);
-        var src = _layer.Pixels;
-        var dst = screen.Pixels;
-        for (int i = 0; i < src.Length; i++)
-            if ((src[i] >> 24) != 0) dst[i] = DsDisplay.Color(src[i], dst[i], DsBlendMode.Alpha, 0xB, 5, 0);
+        Gfx.Merge(screen, _layer, MergeMode.Blend, 0xB, 5);
     }
 }

@@ -86,6 +86,22 @@ public sealed class OfflineScriptSceneTests
         }
         Assert.Equal(50,played);
     }
+    /// <summary>Command 15 (0x02159B44) sets the layers' tile memory and format, not their order: the priorities of the load
+    /// commands hold (demo/bb.mdf commands 3-9: the title picture, priority 0 on BG3, over the space picture, 3 on BG2).</summary>
+    [Fact]
+    public void DemoLayersKeepTheirLoadPriorities()
+    {
+        var(p,g)=Setup();
+        var player=new MdfPlayer(g,Array.IndexOf(MdfPlayer.Names,"bb"));
+        while(player.Positions[0]<14)player.Step();
+        Assert.Equal([(1,2),(2,3)],player.DrawOrder(0));
+        player.Draw();CommuFriendPagesTests.Snapshot(p,"demo_bb_title");
+        while(player.Positions[0]<42)player.Step();
+        Assert.Equal([(0,1),(2,3),(3,2)],player.DrawOrder(0));             // priorities 2, 1, 0
+        for(int i=0;i<40;i++)player.Step();
+        player.Draw();CommuFriendPagesTests.Snapshot(p,"demo_bb_panels");
+        Assert.Equal(4177,MdfPlayer.NodeScale(102));
+    }
     [Fact]
     public void SeenDemoCanSkipAndSetsNativeBit()
     {

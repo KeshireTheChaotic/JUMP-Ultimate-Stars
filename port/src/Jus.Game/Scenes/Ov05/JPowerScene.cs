@@ -30,8 +30,10 @@ namespace Jus.Game.Scenes.Ov05;
 ///   fade, focuses groups +0x78/+0x80 and the root widget, and unlocks input (0x021B65CC).</item>
 /// </list>
 /// The cursor sits on the focused widget: 0x021B6044 hands the skin the box (0, 0, width, height) of that widget. The
-/// preview koma is entry 0 of a cleared deck record (FUN_02078AA0: position byte 0), so it lies at cell (0, 0) of the display
-/// at (8, 0) (FUN_0207903C).
+/// preview koma is entry 0 of a cleared deck record (FUN_02078AA0: position and flags 0), so FUN_02076E38 puts it at cell (0, 0)
+/// without seals; ComicDeckCreate(1, 1) makes FUN_020790F0 hang its parts under the display's node at (8, 0) (FUN_0207903C),
+/// which slides with JPowerInfo +0xC, and leaves the other cells empty. A cost panel's transform parent is its node (vfunc 0xD4,
+/// FUN_021500CC), so it is hidden with it (FUN_02014CC4).
 /// Layers, back to front. Bottom: BG3 info/bg (priority 3), BG2 jpower/jp (2), BG0 = the 3D tree (1), the back button (OBJ
 /// 0x60: 1). Top: BG2 info/bg (3), BG1 jp_top (2), the OBJs and texts (0xA1-0xA5: 2), BG3 deck_base (1), BG0 with the
 /// root and preview koma (0) (0x021624F0-0x021626AC, 0x02165494-0x02165688).</summary>

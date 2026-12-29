@@ -54,11 +54,6 @@ namespace Jus.Game.Scenes.Ov00;
 ///   back to 0x021566C8.
 ///
 /// Not translated (with the reason):
-/// - The jump's call of motion vfunc 0xFC (0x0201C06C, jump to the next "Marker" key) once the character
-///   starts falling: the Marker track is not read (the battle port has the same gap); the jump motion plays on.
-/// - Motion vfunc 0x68 (stop flag +0x28) in the land state: where the engine sets it at a motion's end is not
-///   read; as in the battle port (BattleScene.Fighter.NodeMotionFinished) the end of a non-looping motion stands
-///   for it.
 /// - The character table 0x020924B4 itself (but for its bit 0, CharaData +0x8E, the facing swap): the archive is found from data like the battle does
 ///   (<see cref="Ov06KomaTable.BattleCharacterBase"/>, <see cref="Ov06CharaArchives.FindByBase"/>).
 /// - CommonEffect_Init, DAT_020AFC41, ComicDeckCreate(0, 1) (+0x134) and the two engine frames
@@ -295,9 +290,8 @@ public sealed class TopMenuChara
         if (ms.Motions.Any(m => m.Id == id)) sp.SetMotion(id);
     }
 
-    /// <summary>The land state's motion vfunc 0x68 stand-in: a non-looping motion at its end (see the class notes).</summary>
-    private static bool MotionStopped(Slot s) =>
-        s.Sprite is not { } sp || s.Motions is not { } ms || sp.Frame >= ms.Get(sp.MotionId).Length;
+    /// <summary>The land state's motion vfunc 0x68: the end flag.</summary>
+    private static bool MotionStopped(Slot s) => s.Sprite is not { } sp || sp.Ended;
 
     /// <summary>FUN_02156960: draw priority (rank + 0x60) &lt;&lt; 12.</summary>
     private static void SetPrio(Slot s, int rank)
@@ -441,7 +435,10 @@ public sealed class TopMenuChara
         s.Vy += 5;
         Step(s);
         if (s.Rising && s.Y - s.PrevY > 0)
-            s.Rising = false;                       // + motion vfunc 0xFC (Marker jump): not translated
+        {
+            s.Rising = false;
+            s.Sprite?.NextMarker();                 // motion vfunc 0xFC (0x0201C06C)
+        }
         if (s.Y < 1) return;
         s.Y = 0;
         s.Vy = 0;

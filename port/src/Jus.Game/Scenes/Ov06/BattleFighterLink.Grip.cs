@@ -107,7 +107,7 @@ public sealed partial class BattleFighterLink
             _grip1E8 = 10;
             _grip1E7 = 0;
             _grip1E9 = 0;
-            PassFloors(true);                                                         // FUN_0207D11C(col, 1)
+            GCol.PassFloors(true);                                                         // FUN_0207D11C(col, 1)
         }
         if (_grip1E8 != 0) { _grip1E8--; return; }
         uint bits = Chara.Bits;
@@ -122,14 +122,14 @@ public sealed partial class BattleFighterLink
         else if (_grip1E7 != 0)
         {
             Chara.Request(0x10, _climb!, _hangExit, 0x10);
-            PassFloors(true);
+            GCol.PassFloors(true);
         }
     }
 
     /// <summary>0x0215E828 (exit of 0x0215E5C0 and 0x0215E724).</summary>
     private void HangExit()
     {
-        PassFloors(false);
+        GCol.PassFloors(false);
         SetObjectFlags(Combat, 0x10000000, false);                                   // FUN_0207CEC8
     }
 
@@ -149,7 +149,7 @@ public sealed partial class BattleFighterLink
         }
         if (!_f.NodeMotionFinished) return;                                          // FUN_0215D4FC
         GripWorld?.Detach(GCol);
-        PassFloors(false);
+        GCol.PassFloors(false);
         if (_grip1E7 == 1) Chara.Request(0x10, _hop!, _hopExit, 0x10);
         else if (_grip1E7 == 2) Chara.Request(0x10, _pull!, _pullExit, 0x10);
     }
@@ -177,15 +177,5 @@ public sealed partial class BattleFighterLink
     {
         if (Chara.Slot.FirstFrame()) Chara.SetMotion(8);
         if (_f.NodeMotionFinished) Chara.Land();
-    }
-
-    /// <summary>FUN_0207D11C(col, on).</summary>
-    private void PassFloors(bool on)
-    {
-        var col = GCol;
-        if (!on) { col.Flags78 &= 0xFFFDFFFF; return; }
-        if ((col.Flags78 & 0x20000) != 0) return;
-        for (int i = 0; i < 2; i++) col.FloorRec98[i] = col.FloorRec90[i];
-        col.Flags78 |= 0x20000;
     }
 }

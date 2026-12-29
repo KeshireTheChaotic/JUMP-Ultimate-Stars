@@ -243,8 +243,23 @@ public static class JusTablesExport
                 // ov03 J Arena help messages (Scenes/Ov03): menu 0x0215D448 (4 × s32, FUN_0214ED1C), rank menu 0x0215D498
                 // (5 × s32, FUN_021502D8), after a battle 0x0215D554 (3 × 3 s32, FUN_02159C04)
                 ["0215D448"] = Hex(OvRaw(3, 0x0215D448u, 16)),
+                ["0215D470"] = Hex(OvRaw(3, 0x0215D470u, 20)),
                 ["0215D498"] = Hex(OvRaw(3, 0x0215D498u, 20)),
                 ["0215D554"] = Hex(OvRaw(3, 0x0215D554u, 36)),
+                ["0215D530"] = Hex(OvRaw(3, 0x0215D530u, 36)),
+                ["0215E740"] = Hex(OvRaw(3, 0x0215E740u, 12)),
+                // J Arena congratulations page (JArenaCongratsJob.cs): flash colours 0x0215D5B0 (4 × u16), the window's widths
+                // 0x0215D5C0 (10 × s16) and 0x0215D61C (11 × s16); challenge conditions 0x021D0260 (4 × 5 × {s8 kind, u8, s8})
+                ["0215D5B0"] = Hex(OvRaw(3, 0x0215D5B0u, 8)),
+                ["0215D5C0"] = Hex(OvRaw(3, 0x0215D5C0u, 20)),
+                ["0215D61C"] = Hex(OvRaw(3, 0x0215D61Cu, 22)),
+                ["021D0260"] = Hex(OvRaw(12, 0x021D0260u, 60)),
+                // JAGetJPower 0x0215B550 (JArenaJPowerJob): the prizes, 4 groups × 4 places × 6 s32
+                ["0215D648"] = Hex(OvRaw(3, 0x0215D648u, 0x180)),
+                // CommonWindow kind 8, FUN_021BB624 (Ov05MessageWindow.ShowJPower): the six line beginnings with their pointer
+                // table 0x021D3E80, and the line end 0x021D3FA8
+                ["021D3E14"] = Hex(OvRaw(12, 0x021D3E14u, 0x84)),
+                ["021D3FA8"] = Hex(OvRaw(12, 0x021D3FA8u, 16)),
                 // ov02 DeckCheck.cpp (Scenes/Ov02/DeckCheckScene.cs): DeckCheck_Add's five obj.aar widgets 0x0215B090
                 // (5 × {u8 motion − 0x800000, u8 x, u8 y}); FUN_020797E4's help-arrow offsets 0x02092E3C (4 × {s8 dx, s8 dy})
                 ["0215B090"] = Hex(OvRaw(2, 0x0215B090u, 15)),
@@ -401,7 +416,10 @@ public static class JusTablesExport
                     ["0216D5D0"] = Hex(OvRaw(5, 0x0216D5D0u, 8)),
                     // KomaState: DAT_0216FA0C, the text pointer FUN_02156004 shows for a partner whose save bit is clear
                     // (FUN_0215654C), and the string it points to (0x0216FA74)
-                    ["0216FA0C"] = Hex(OvRaw(5, 0x0216FA0Cu, 4)),
+                    // 0x0216FA08 is the dash for an empty entry, DAT_0216FA10 the pointer to it; 0x0216FC28 the help ability's
+                    // heading (FUN_02157188)
+                    ["0216FA08"] = Hex(OvRaw(5, 0x0216FA08u, 0xC)),
+                    ["0216FC28"] = Hex(OvRaw(5, 0x0216FC28u, 0x10)),
                     ["0216FA74"] = Hex(OvRaw(5, 0x0216FA74u, 8)),
                     ["0216F6BC"] = Hex(Ov05StaticInit(rom, 0x0216F6BCu, 7 * 0x24, 0x0216D828u)),
                     // J Power (JPower.cpp / JPowerInfo.cpp): 0x0216D738 4 × s8 predecessor-row offset by node link

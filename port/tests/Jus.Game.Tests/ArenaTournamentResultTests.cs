@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov03;
 using Jus.Game.Scenes.Ov06;
 
@@ -76,7 +77,14 @@ public sealed class ArenaTournamentResultTests
         for(int i=0;i<60&&host.CurrentJob is not JArenaRankResultsJob;i++)host.Update();
         var job=Assert.IsType<JArenaRankResultsJob>(host.CurrentJob);
         Assert.Equal(1,g.Globals.ArenaTournamentStatus[1]);Assert.Equal(1,job.Group);
-        for(int i=0;i<100;i++)host.Update();
+        while(!job.Ready)host.Update();
+        Assert.Equal((0,0x20,0),(job.Scroll,job.WindowEdges.Top,job.WindowEdges.Bottom));     // both windows are still closed
+        CommuFriendPagesTests.Snapshot(p,"rankall0");
+        for(int i=0;i<40;i++)host.Update();
+        Assert.Equal((240,0xC0,80),(job.Scroll,job.WindowEdges.Top,job.WindowEdges.Bottom));  // 6 pixels a frame
+        CommuFriendPagesTests.Snapshot(p,"rankall40");
+        for(int i=0;i<60;i++)host.Update();
+        Assert.Equal((0xC0,0xA0),job.WindowEdges);
         CommuFriendPagesTests.Snapshot(p,"rankall");
         Assert.True(job.Ready);Assert.True(job.Scroll>0);
         Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>16);
@@ -98,6 +106,30 @@ public sealed class ArenaTournamentResultTests
         for(int i=0;i<60&&!host.Finished;i++)host.Update();
         Assert.True(host.Finished);Assert.Equal(0x10000E,g.Globals.Director.ExitCode);
         Assert.Equal(1,g.Globals.ArenaTournamentStatus[1]);
+    }
+    /// <summary>0x02154B78: 640 pixels up, 40 frames of rest, then back until the player's row is in sight.</summary>
+    [Theory]
+    [InlineData(19,320)]
+    [InlineData(8,544)]
+    [InlineData(3,640)]
+    public void TheRankingScrollsToTheTopAndBackToThePlayer(int place,int end)
+    {
+        var(p,g)=Setup();ArenaTournamentSetup.Prepare(g,1);
+        new byte[]{0,1,2,3}.CopyTo(g.Globals.Stage.Raw,0xA);
+        int o=ArenaTournamentSetup.Base(1),player=g.Globals.Save.Image.Data[ArenaTournamentSetup.MetaOffset(1)+1];
+        var result=ArenaTournamentResult.Apply(g,1);
+        for(int i=0,s=100;i<20;i++)if(i!=player){g.Globals.Save.Image.Data[o+0xC80+i]=(byte)s;s-=2;}
+        g.Globals.Save.Image.Data[o+0xC80+player]=(byte)(101-place*2);
+        var host=new JArenaScene(g,10);
+        void Set(string name,object value)=>typeof(JArenaScene).GetProperty(name)!.SetValue(host,value);
+        Set(nameof(JArenaScene.TournamentGroup),1);Set(nameof(JArenaScene.TournamentResult),result with{PlayerRank=place});
+        var job=new JArenaRankResultsJob(host);
+        Assert.Equal(place,job.PlayerRow);
+        int frames=0,highest=0;
+        while(!job.ScrollComplete&&frames++<600){job.Update();highest=Math.Max(highest,job.Scroll);}
+        Assert.Equal(640,highest);Assert.Equal(end,job.Scroll);
+        CommuFriendPagesTests.Snapshot(p,"rankend"+place);
+        AlWidgetState.InputLockAll=false;
     }
     [Theory]
     [InlineData(0, true)]
@@ -129,7 +161,7 @@ public sealed class ArenaTournamentResultTests
         Wait(()=>host.CurrentJob is JArenaJPowerJob {Ready:true});
         var reward=Assert.IsType<JArenaJPowerJob>(host.CurrentJob);
         Assert.Equal(champion?0:1,reward.Result.PlayerRank);
-        Assert.Equal(JArenaJPowerJob.Reward(group,reward.Result.PlayerRank),reward.Rewards);
+        Assert.Equal(JArenaJPowerJob.Reward(g,group,reward.Result.PlayerRank),reward.Rewards);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count()>8);
         for(int i=0;i<6;i++)Assert.Equal(Math.Min(99999,before[i]+reward.Rewards[i]),BinaryPrimitives.ReadInt32LittleEndian(save.AsSpan(balance+i*4)));
         for(int i=0;i<20;i++)host.Update();A();Wait(()=>host.Finished);

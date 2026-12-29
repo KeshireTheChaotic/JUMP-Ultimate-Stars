@@ -16,16 +16,46 @@ public sealed class Ov00EngineStandInTests
         // FUN_0201BDEC: loop → time −= length once time ≥ length (FUN_02013A3C); otherwise clamp to the length
         var loop = new SpriteMotion(1, 3, [(0, 0)], Loop: true);
         var hold = new SpriteMotion(2, 3, [(0, 0)]);
-        int a = 0, b = 0;
+        SpriteMotionTime a = default, b = default;
         var seqA = new List<int>();
         var seqB = new List<int>();
+        var ended = new List<bool>();
         for (int i = 0; i < 5; i++)
         {
-            seqA.Add(a = SpriteMotionClock.Step(loop, a));
-            seqB.Add(b = SpriteMotionClock.Step(hold, b));
+            a.Step(loop, loop.Loop);
+            b.Step(hold, hold.Loop);
+            seqA.Add(a.Frame);
+            seqB.Add(b.Frame);
+            ended.Add(b.Ended);
         }
         Assert.Equal([1, 2, 0, 1, 2], seqA);
         Assert.Equal([1, 2, 3, 3, 3], seqB);
+        Assert.Equal([false, false, false, true, true], ended);          // one step after the last frame was reached
+        Assert.False(a.Ended);
+    }
+
+    [Fact]
+    public void AMotionRunsBetweenItsMarkersUntilItIsSentOn()
+    {
+        // 0x0201F7EC on the guard motion's markers (0: 0, 4: FF00, 6: FF80, length 12), then vfunc 0xFC = 0x0201C06C
+        var m = new SpriteMotion(3, 12, [(0, 0)]) { Markers = [(0, 0), (4, 0xFF00), (6, 0xFF80)] };
+        SpriteMotionTime t = default;
+        var times = new List<int>();
+        var shown = new List<int>();
+        for (int i = 0; i < 10; i++)
+        {
+            t.Step(m, m.Loop);
+            times.Add(t.Frame);
+            shown.Add(t.Shown);
+        }
+        Assert.Equal([1, 2, 3, 4, 5, 4, 5, 4, 5, 4], times);
+        Assert.Equal([0, 1, 2, 3, 4, 4, 4, 4, 4, 4], shown);             // evaluated again after going back
+        t.NextMarker(m);
+        Assert.Equal((6, 6), (t.Frame, t.Previous));
+        for (int i = 0; i < 6; i++) t.Step(m, m.Loop);
+        Assert.Equal((12, false), (t.Frame, t.Ended));
+        t.Step(m, m.Loop);
+        Assert.Equal((12, true), (t.Frame, t.Ended));
     }
 
     [Fact]

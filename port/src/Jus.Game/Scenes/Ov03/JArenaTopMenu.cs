@@ -72,8 +72,7 @@ namespace Jus.Game.Scenes.Ov03;
 /// Touch (FUN_021B6FE4, touch-down): the boxes 0x0215DB50 = (-0x40, -0xE)-(0x40, 0xF) and 0x0215DB58 =
 /// (-0x30, -0x10)-(0, 0) are filled by the static initializer 0x0215D8A8. The back button is pressed at once (+0xAA); an item
 /// takes the focus first and is pressed when it already has it (<see cref="TouchItems"/>).
-/// The Info/bg scroll is not applied (the BG widget position → scroll register path through FUN_0204781C is
-/// not resolved).
+/// Focus skin glow: palette colours 0x21 / 0x22 of 0x810000 to 0x8DF in 30 steps (CommonPaletteAnime kind 5).
 /// </summary>
 public sealed class JArenaTopMenu : IJArenaJob
 {
@@ -94,7 +93,9 @@ public sealed class JArenaTopMenu : IJArenaJob
     private bool _fadingIn = true;
     private bool _fadingOut;
     private int _waitFrames = -1;
-    private readonly PadRepeat _pad = new();                                  // the pad object's repeat (ctor 0x02028B90)                                             // the four DAT_020A0E18 frames
+    private readonly PadRepeat _pad = new();                                  // the pad object's repeat (ctor 0x02028B90)
+    private readonly PaletteAnimation _glow;
+    private int _scroll;                                                      // +0x68
 
     /// <summary>+0: the next job (0x21 = none yet).</summary>
     public int NextJob { get; private set; } = 0x21;
@@ -129,6 +130,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         var jpMotions = new AlmtMotionSet(res.Read(0x800000, (byte)'A'));
         var objBank = new DstxBank(res.Read(0x810000, (byte)'@'));
         var objMotions = new AlmtMotionSet(res.Read(0x810000, (byte)'A'));
+        _glow = new PaletteAnimation(objBank.Texture, 0x21, 2, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
 
         // group +0x20 (id 0x100): back button, band
         _root = _stage.Add(new Widget { IsGroup = true });
@@ -239,7 +241,7 @@ public sealed class JArenaTopMenu : IJArenaJob
 
     public void Update()
     {
-        if (_fadingIn && _game.Fade.Step()) _fadingIn = false;       // task 0x0214E6C4
+        if (_fadingIn && !_fadingOut && _game.Fade.Step()) _fadingIn = false;       // task 0x0214E6C4, replaced by 0x0214E6EC
         if (_fadingOut)
         {
             if (_game.Fade.Step())
@@ -260,6 +262,8 @@ public sealed class JArenaTopMenu : IJArenaJob
         else HandleInput();                                            // scene key dispatch before the widget tasks
         _stage.Update();
         FollowFocus();
+        _scroll++;                                                     // 0x0214ED44
+        _glow.Update();
         _info.Update();
         Draw();
     }
@@ -362,10 +366,11 @@ public sealed class JArenaTopMenu : IJArenaJob
     {
         var p = _game.Platform;
         var menu = p.BottomScreen;                                     // main engine, screens swapped
-        _bg.Draw(menu);                                                // unscrolled (see the class notes)
-        _arena.DrawAt(menu, _arenaWidget.X >> 12, 0);
-        _stage.Draw(menu, SpritePlane);
-        _stage.Draw(menu, ObjPlane);
+        _bg.ScrollX = -(_scroll >> 2); _bg.ScrollY = _scroll >> 2;     // node (n / 4, −n / 4); BG1, priority 3
+        _bg.Draw(menu);
+        _arena.DrawAt(menu, _arenaWidget.X >> 12, 0);                  // BG2, priority 2
+        _stage.Draw(menu, ObjPlane);                                   // OBJ priority 2
+        _stage.Draw(menu, SpritePlane);                                // BG0, priority 0
         _info.Draw(p.TopScreen);
     }
 }

@@ -183,8 +183,8 @@ public sealed partial class BattleShotManager
 
     /// <summary>FUN_0216E6D4(shooter, &amp;pos, &amp;out): out = pos; when the floor under (x, shooter's y) (FUN_02083788) is more
     /// than 1 px from the shooter's y, x = FUN_0216E730: 4 px inside the shooter's floor edge on the point's side
-    /// (edges = collision +0x88 / +0x8C; for a point at the shooter's x, the nearer edge). Without a floor record (the
-    /// original reads an uninitialised word) or without the edge distances (0x0207F050 is not translated) x stays.</summary>
+    /// (edges = collision +0x88 / +0x8C; for a point at the shooter's x, the nearer edge). The distances come from FUN_0207F050
+    /// (<see cref="BattleStageEdge"/>). Without a floor record (the original reads an uninitialised word) x stays.</summary>
     private int KeepOnFloor(BattleObj shooter, int x)
     {
         var m = shooter.Move!;
@@ -312,7 +312,7 @@ public sealed partial class BattleShotManager
         MoveSetup(obj, shot, true, false, false);
         var col = obj.Col!;
         if ((col.Flags38 & 8) == 0) col.Flags78 |= 0x30000;
-        else PassFloors(col, true);
+        else col.PassFloors(true);
         col.Flags78 |= 0x100000;
     }
 
@@ -527,7 +527,7 @@ public sealed partial class BattleShotManager
             var t = new BattleNoteTrack(node.Motions) { SeArcA4 = (short)shot.SeArc22, SeArcA6 = (short)shot.SeArc24 };
             t.Note += n => NoteShotNote(shot, n);
             t.Reset += old => NoteShotReset(shot, old);
-            t.Watch = new BattleNoteWatchHost(() => col.Flags78, d => BattleStageEdge.EdgeWithin(col, d), obj.SetFacing);   // track +0x7C
+            t.Watch = new BattleNoteWatchHost(() => col.Flags78, d => BattleStageEdge.EdgeWithin(col, d), obj.SetFacing, () => col);   // track +0x7C
             t.SetMotion(node.Sprite.MotionId);
             shot.Notes = t;
             obj.Notes = t;
@@ -539,7 +539,7 @@ public sealed partial class BattleShotManager
                 bits = (bits & 0xFF) >> 1;
             }
             shot.NoteGroup = p >= 0 ? 0x1000u << p : 0;                                // FUN_02155634
-            t.Update(node.Sprite.Frame, col.Move, node.FacingLeft);                    // Battle_NoteTrackCreate's FUN_02155688 call
+            t.Update(node.Sprite, node.Ended, col.Move, node.FacingLeft);              // Battle_NoteTrackCreate's FUN_02155688 call
         }
         PlaceFrom(col.Move, sm.X, sm.Y, a.X, a.Y);
         shot.Owner = shooter;
@@ -562,7 +562,7 @@ public sealed partial class BattleShotManager
                 t.SetMotion(node.Sprite.MotionId);
                 node.Paused = false;
             }
-            t.Update(node.Sprite.Frame, m, node.FacingLeft);
+            t.Update(node.Sprite, node.Ended, m, node.FacingLeft);
         }
     }
 

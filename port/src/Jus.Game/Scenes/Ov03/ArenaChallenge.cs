@@ -9,16 +9,16 @@ public static class ArenaChallenge
 {
     public const int UnlockOffset=0xA14, NewOffset=0xA18;
     public readonly record struct Criterion(int Kind,int Threshold,int Deck);
-    // 021D0260, signed kind, threshold, signed deck.
-    private static readonly Criterion[][] Criteria=[
-        [new(0,15,0),new(1,40,1),new(2,30,2),new(3,30,3),new(7,70,4)],
-        [new(0,15,10),new(1,30,11),new(4,20,12),new(5,0,13),new(6,20,14)],
-        [new(0,15,5),new(1,20,6),new(4,20,7),new(5,1,8),new(7,80,9)],
-        [new(0,20,15),new(1,50,16),new(2,30,17),new(3,30,18),new(4,10,19)]];
-    public static IReadOnlyList<Criterion> ForGroup(int group)=>Criteria[group];
+    /// <summary>Table 021D0260: five entries {s8 kind, u8 threshold, s8 deck} per arena.</summary>
+    public static IReadOnlyList<Criterion> ForGroup(JusGame game,int group)
+    {
+        if(game.Tables is not {} t)return [];
+        var raw=t.ReadRange(0x021D0260u+(uint)(group*15),15);
+        return [..Enumerable.Range(0,5).Select(i=>new Criterion((sbyte)raw[i*3],raw[i*3+1],(sbyte)raw[i*3+2]))];
+    }
     public static bool Meets(ReadOnlySpan<byte> data,Criterion c)
     {
-        // Function pointer table 021D4598 (021C5624..56BC).
+        // Function pointer table 021D4598: 021C5624, 5638, 564C, 5660, 5674, 5688, 56A8, 56BC (Thumb).
         return c.Kind switch
         {
             0=>data[0xC98]>=c.Threshold,
@@ -32,20 +32,21 @@ public static class ArenaChallenge
             _=>throw new InvalidDataException("Unknown J Arena challenge criterion")
         };
     }
-    public static int Select(GameGlobals g,int group)
+    public static int Select(JusGame game,int group)
     {
         if(group is <0 or >3)throw new ArgumentOutOfRangeException(nameof(group));
+        var g=game.Globals;
         var save=g.Save.Image.Data;
         uint unlocked=BinaryPrimitives.ReadUInt32LittleEndian(save.AsSpan(UnlockOffset,4));
         var record=save.AsSpan(ArenaTournamentSetup.Base(group),0xCA4);
-        foreach(var c in Criteria[group])
+        foreach(var c in ForGroup(game,group))
             if((unlocked&(1u<<c.Deck))==0&&Meets(record,c))return c.Deck;
         return -1;
     }
     public static int Prepare(JusGame game,int group)
     {
         var g=game.Globals;var s=g.Stage.Raw;var save=g.Save.Image.Data;
-        int o=ArenaTournamentSetup.Base(group),id=Select(g,group);
+        int o=ArenaTournamentSetup.Base(group),id=Select(game,group);
         g.Save.Dirty.Add((o,0xCA4));s[0x4A]=0;
         // 020AFEFc+0x14: player's overall tournament rank, not match placement.
         if(id<0||s[0x34]!=0){s[0x48]=0xFF;return -1;}

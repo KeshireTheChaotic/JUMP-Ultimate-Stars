@@ -77,7 +77,7 @@ public sealed partial class BattleHitResolver
                 var (hx, hy) = HitPoint(p.BoxA, ao.PixelX, ao.PixelY, p.BoxB, bo.PixelX, bo.PixelY);
                 Events?.HitReport(bo, d.Element, d.EffectArg, hx, hy, bo.FacingLeft, d.Extra10, d.Extra11, 0);
             }
-            if ((b.Flags18 & 1) != 0 && b.Node is { } bn) bn.Flags18 |= 2;
+            b.SpendOnce();
             if (ao.Reaction < d.Reaction)
             {
                 ao.Reaction = d.Reaction;

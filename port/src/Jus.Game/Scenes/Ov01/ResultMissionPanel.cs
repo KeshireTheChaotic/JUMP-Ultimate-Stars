@@ -336,7 +336,7 @@ public sealed class ResultMissionPanel
         => LoadChara(game, res, character, who, out baseId, out _);
 
     internal static Ov06CharaSprite? LoadChara(JusGame game, ResourceManager res, int character, string who, out int baseId,
-        out AlmtMotionSet? motions)
+        out AlmtMotionSet? motions, bool archives = true)
     {
         baseId = -1;
         motions = null;
@@ -345,7 +345,7 @@ public sealed class ResultMissionPanel
         int b = (int)(names[character].Base & 0xFFFF00);                                // +0x88
         string? arc = Ov06CharaArchives.FindByBase(game.Platform.Assets, b);
         if (arc is null) { game.Platform.Log($"{who}: no archive for character {character}"); return null; }
-        res.Mount("chr/ChrArc.aar");
+        if (archives) res.Mount("chr/ChrArc.aar");                                      // else the scene has it open
         res.Mount(arc);
         try { res.Mount(arc[..^4] + "c.aar"); } catch (IOException) { }
         var bank = new DstxBank(res.Read(b, (byte)'@'), id => res.Read(id, (byte)'B'));

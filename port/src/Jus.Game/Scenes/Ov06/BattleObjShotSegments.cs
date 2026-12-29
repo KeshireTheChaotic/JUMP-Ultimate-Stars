@@ -264,7 +264,7 @@ public sealed partial class BattleShotManager
         else
         {
             col.Flags78 &= 0xFFFCFFFF;
-            PassFloors(col, true);
+            col.PassFloors(true);
         }
         col.Flags78 |= 0x100000;
         m.FrictionX = m.FrictionY = 0;

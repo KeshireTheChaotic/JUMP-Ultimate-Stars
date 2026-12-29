@@ -37,7 +37,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     public event Action<BattleFighterLink>? Ko;
     public bool KnockedOut { get; private set; }
     /// <summary>Chara +0x1CC: the index of the battle koma in play (deck callback codes 1 / 4).</summary>
-    public int KomaIndex { get; private set; }
+    public int KomaIndex { get => Combat.Koma1CC; private set => Combat.Koma1CC = value; }
 
     public BattleFighterLink(int player, BattleScene.Fighter f, BattleHitObject col, BattleAttackTable table,
         sbyte[] stunByState, uint[] reactionMotions, sbyte[] heavierReaction, BattleDeck? deck, Action<int, int> se)
@@ -46,12 +46,12 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         _f = f;
         _deck = deck;
         _se = se;
-        Combat = new BattleFighterCombat { Col = col };
+        Combat = new BattleFighterCombat { Col = col, Koma1CC = deck?.Current?.Index ?? 0 };   // 0x02156A38: CharaData +0x174 +0x16
         _attack = new BattleAttack(table, this);
         _reaction = new BattleHitReaction(this, stunByState, reactionMotions, heavierReaction);
         // the slot compares states by identity (function pointers in the original), so the delegates are cached
         _attackRun = _ => _attack.Run(Combat);
-        _attackExit = _ => { ShotSlotsClear?.Invoke(); BattleAttack.Exit(Combat); };   // 0x0215A6AC: FUN_021585B8 first
+        _attackExit = _ => { _deck?.CancelPending(); ShotSlotsClear?.Invoke(); BattleAttack.Exit(Combat); };   // 0x0215A6AC: FUN_02078A70, FUN_021585B8
         _damageRun = _ =>
         {
             if ((Chara.Slot.StateFlags & 1) == 0) ClearStatusIf(0, 0x11);       // 0x0215AF34 first frame: FUN_021590FC(chara, 0, 0x11)
@@ -131,8 +131,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     /// <summary>The gauge-level part of FUN_02158B20: when deck +0x5CD rose above chara +0xDF, effect 0x220008 on the
     /// character (FUN_0215F6E4(chara, id, 1)) and SE 0x7A/10; then +0xDF = the level (FUN_021607C0 records it in the
     /// BattleCharaInfo statistics). The ability events and the attack rate are in
-    /// BattleFighterLink.Ability.cs; the status starts and ticks and the item heal/gauge of collision +0x40 bit 0x800
-    /// (+0xE8 / +0x130) belong to the status / item systems that are not ported.</summary>
+    /// BattleFighterLink.Ability.cs, the status starts and ticks in BattleFighterLink.Status.cs.</summary>
     private void GaugeLevelFeedback()
     {
         if (_deck is not null)
@@ -150,13 +149,17 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         if (_buzzE0 != 0) _buzzE0--;                                             // FUN_02158B20 end: +0xE0 − 1
     }
 
-    public void SetEntryLock(BattleCharacter c, bool locked) { }
-    /// <summary>FUN_0215D2E4 with +0x1E6 == 3: the motion object's vfunc 0xFC (0x0201C06C, jump to the next "Marker"
-    /// key with value &amp; 0xFFF0 == 0xFF80). The sprite's marker track belongs to the scene: it is called through
-    /// <see cref="MarkerSkip"/>; without it nothing happens (the motion keeps playing; not translated).</summary>
-    public void LandingMotion3(BattleCharacter c) => MarkerSkip?.Invoke();
-    /// <summary>Set by the scene: 0x0201C06C on the fighter's sprite motion.</summary>
-    public Action? MarkerSkip { get; set; }
+    /// <summary>FUN_02157494: states requested with flag 0x10 (attack, damage, KO …) lock the koma in play; a touch on another
+    /// battle koma is then refused and tried again every frame (FUN_02076510). Empty until 2026-12-29.</summary>
+    public void SetEntryLock(BattleCharacter c, bool locked)
+    {
+        if (_deck?.Current is not { } k) return;
+        if (locked) k.Flags |= BattleDeckKoma.FlagLocked;
+        else k.Flags &= ~BattleDeckKoma.FlagLocked;
+    }
+    /// <summary>FUN_0215D2E4 with +0x1E6 == 3 (guard released): the motion's vfunc 0xFC (0x0201C06C) leaves the guard
+    /// motion's loop for its last part.</summary>
+    public void LandingMotion3(BattleCharacter c) => _f.Sprite.NextMarker();
 
     // ---- IBattleFighterHooks (called by the attack / damage code) ----
     public void RequestState(BattleFighterCombat c, byte id, BattleFighterState state)
@@ -177,7 +180,9 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
                 else Chara.Request(id, _pitNoRules!, _pitExit, 0x10);
                 break;
             case BattleFighterState.Status12: Chara.Request(id, _status12, _status12Exit, 0x10); break;
-            case BattleFighterState.Status20: Chara.Request(id, _status20, _status20Exit, 0x10); break;
+            case BattleFighterState.Status20:
+                _f.Sprite.Stop();                                                // 0x0215B0EC: FUN_0215F2D8(CharaData, 0), after the colour 0x20
+                Chara.Request(id, _status20, _status20Exit, 0x10); break;
             case BattleFighterState.HeldHit: Chara.Request(id, _held, _heldExit, 0x10); break;
             case BattleFighterState.State15:                                     // FUN_0215C278
                 ResetGenerators();                                               // FUN_0206C650 before the request
@@ -227,6 +232,19 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         if (_deck?.Current is not { } k) return;
         k.Hp = Math.Min(Math.Max(0, k.Hp + delta), k.MaxHp);
     }
+    public void DeckMark(BattleFighterCombat c, int flag) { if (_deck?.Current is { } k) k.Flags |= flag; }
+    public void DeckCancelPending(BattleFighterCombat c) => _deck?.CancelPending();
+    public void OthersGauge(BattleFighterCombat c, int delta) => GaugeToOthers?.Invoke(delta);
+    /// <summary>Set by the scene: FUN_020781E4 on the other players' decks (battle +0x118).</summary>
+    public Action<int>? GaugeToOthers { get; set; }
+    /// <summary>Set by the scene: <see cref="BattleCamera.Quake"/>.</summary>
+    public Action<short, byte, byte>? CameraQuake { get; set; }
+    public void Quake(BattleFighterCombat c, short frames, byte ax, byte ay) => CameraQuake?.Invoke(frames, ax, ay);
+    public void ResetDash(BattleFighterCombat c) => Chara.ResetDashDetector();
+    public void ArmedEffect(BattleFighterCombat c, sbyte index) => OwnEffect?.Invoke(index);
+    /// <summary>Set by the scene: the effect record of the character's chr/effect file (BattleScene.CharacterNotes.cs).</summary>
+    public Action<int>? OwnEffect { get; set; }
+    public void AfterStates(BattleCharacter c) => Combat.SpecialReady = false;
     public void PlaySe(int arc, int n) => _se(arc, n);
 
     // ---- IBattleGuardHooks ----
@@ -259,7 +277,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     /// <summary>The deck callback FUN_021574CC. Its result starts at 1 (uVar10) and only codes 2, 8, 0xB and 0xC can
     /// return 0. Code 1 (switched to a koma): FUN_02157328 swaps the character (the scene's
     /// <see cref="IBattleKoWorld.SwapCharacter"/>), SE 0x7A/0x36 unless in state 0xB, +0x1CC = index. Code 2: 1 when chara
-    /// +0xDE bit 0 or status slot 1 = 0x18 (FUN_02159950), else 0. Code 4 (re-selected): +0xD1 = 1 (not modelled),
+    /// +0xDE bit 0 or status slot 1 = 0x18 (FUN_02159950), else 0. Code 4 (the koma in play touched, or another one lined up): +0xD1 = 1,
     /// +0x1CC = index. Code 7 (support call): the statistics counter 0x1C and the support object (BattleFighterLink.Support.cs).
     /// Code 8: 1 when +0xDE bit 1, status 0x19 (FUN_02159970), state &gt; 0x16, airborne with a support whose data +0x1B
     /// ≠ 2, a support object (+0x1AC) or help object (+0x1B0, never set); else 0. Code 10: the support's target. Code 0xB: 0 unless
@@ -273,6 +291,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         {
             case 1:
                 if (koma is not null) World?.SwapCharacter(Player, koma);
+                BattleHitReaction.ReleaseHold(Combat);                           // FUN_0215C050
                 foreach (short st in (ReadOnlySpan<short>)[0xC, 0xE, 0xF, 0x23, 0x24]) ClearStatusIf(0, st);   // FUN_02157328 0x02157370..0x021573B0
                 Chara.Info?.Count(0x1B);                                         // FUN_02157908(+0x1A4, 0x1B)
                 if (b != 0) Chara.Info?.Inc16(0x3E);                             // param_5 ≠ 0 → info +0x3E
@@ -282,6 +301,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
                 KomaIndex = a;
                 return 1;
             case 4:
+                Combat.SpecialReady = true;                                      // +0xD1 = 1
                 KomaIndex = a;
                 return 1;
             case 2:
@@ -345,10 +365,11 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     }
 
     /// <summary>Exit 0x0215BE64: the CharaData colour cleared (entry +4: +0x5C = 0, +0x54 = −1), FUN_0215F2D8(CharaData,
-    /// 1) (node vfunc 0x6C; not translated, its meaning is not read), then FUN_021590FC(chara, 1, 0x20).</summary>
+    /// 1) (the motion's vfunc 0x6C: it goes on), then FUN_021590FC(chara, 1, 0x20).</summary>
     private void Status20Exit()
     {
         _f.ClearHsv();
+        _f.Sprite.ClearEnded();
         ClearStatus1(0x20);
     }
 

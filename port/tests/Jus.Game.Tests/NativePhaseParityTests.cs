@@ -133,7 +133,7 @@ public sealed class NativePhaseParityTests
         for (int i=0; i<200_000 && !piece.RequestStaffRoll; i++)
         {
             int id=piece.CurrentSeries;
-            if (visited.Count==0 || visited[^1]!=id)
+            if (id!=0 && (visited.Count==0 || visited[^1]!=id))     // 0 until the first page is built
             {
                 visited.Add(id);
                 piece.Draw(p.TopScreen,p.BottomScreen);

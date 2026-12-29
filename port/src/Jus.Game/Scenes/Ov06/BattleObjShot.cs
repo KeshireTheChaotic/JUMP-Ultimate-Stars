@@ -395,7 +395,7 @@ public sealed partial class BattleShotManager
             else
             {
                 col.Flags78 &= 0xFFFCFFFF;                                             // FUN_0216F338(obj, 0)
-                PassFloors(col, true);                                                 // FUN_0207D11C(col, 1)
+                col.PassFloors(true);                                                 // FUN_0207D11C(col, 1)
                 PlaceFrom(m, x0, y0, a.X, a.Y);
             }
             obj.AddCol3CBits(0x800);                                                   // FUN_0207CFE0
@@ -419,16 +419,6 @@ public sealed partial class BattleShotManager
         m.X = x0; m.Y = y0;
         m.Flags |= BattleMoveObject.FlagKeepPrevious;
         m.X = x; m.Y = y;
-    }
-
-    /// <summary>FUN_0207D11C(col, on): on → unless +0x78 bit 0x20000 already: +0x98 = +0x90 and +0x78 |= 0x20000; off →
-    /// +0x78 &amp;= ~0x20000.</summary>
-    private static void PassFloors(BattleHitObject col, bool on)
-    {
-        if (!on) { col.Flags78 &= 0xFFFDFFFF; return; }
-        if ((col.Flags78 & 0x20000) != 0) return;
-        for (int i = 0; i < 2; i++) col.FloorRec98[i] = col.FloorRec90[i];
-        col.Flags78 |= 0x20000;
     }
 
     /// <summary>FUN_0216E988: the angle (in 1/65536 half turns · 2) as 20.12 radians, in single-precision float like the
@@ -809,7 +799,7 @@ public sealed partial class BattleShotManager
         var col = obj.Col!;
         col.Flags78 &= 0xFFEFFFFF;
         col.Flags78 &= 0xFFFCFFFF;
-        PassFloors(col, false);
+        col.PassFloors(false);
         obj.ClearCol3CBits(0x800);
         if (s.Counter is { } c) c.Value++;
         Fire(obj, s.Data, index, 0, 0, s.Counter, -1, s.SeArc24, s.SeArc22, s.Parent, obj.Byte39);
@@ -836,10 +826,9 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
     public void StepMotion()
     {
         if (Paused) return;
-        int f = sprite.Frame + 1;
         sprite.Update();
-        var m = motions.Get(sprite.MotionId);
-        if (!m.Loop && f > m.Length) Ended = true;
+        if (sprite.Ended) Ended = true;
+        else if (sprite.LoopJumped) Ended = false;
     }
     public void Draw(IScreen screen, int x, int y) => sprite.Draw(screen, x, y);
     /// <summary>FUN_02023738(node, angle) (<see cref="BattleShotRotation"/>): the node transform's angle; null until the
@@ -864,7 +853,7 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
     public BattleMotionJump? JumpToMarker(int n)
     {
         var j = BattleNoteBranch.MarkerJump(motions, sprite.MotionId, n);
-        if (j is { } jj) sprite.SetFrame(jj.Frame);
+        if (j is { } jj) sprite.SetFrame(jj.Frame, jj.CurrentOnly);
         return j;
     }
     /// <summary>FUN_0216E3D0 / 0x0216CB04: the node drawable's vfunc 0x10 with 0x8A000 before it is shown (FUN_0216C5F0

@@ -136,7 +136,7 @@ public sealed class BattleAi
     {
         var o = Players[p];
         o.HasChara = true;                                  // +0x20 = chara; per-player task woken (FUN_02028330)
-        if (isCpu) { o.FlagsD4 |= 1; Flags34 |= (byte)(1 << p); }   // FUN_0217D008: command node reset (not translated)
+        if (isCpu) { o.FlagsD4 |= 1; Flags34 |= (byte)(1 << p); }   // FUN_0217D008: Attack.OnBind below
         else { o.FlagsD4 &= ~1u; Flags34 &= (byte)~(1 << p); }
         o.Action = 1;                                       // +0x105
         o.D8 = 0;
@@ -524,8 +524,8 @@ public sealed class BattleAi
 
     private void ResetAttack(BattleAiPlayer o) => Attack.Reset(o);   // FUN_0217AA58 (BattleAiAttack.cs)
 
-    /// <summary>FUN_0217F5B8: reacts to the probe contacts +0x7C / +0x80 of the current koma (always 0 while the probes
-    /// are not translated, so it only counts +0x96 down).</summary>
+    /// <summary>FUN_0217F5B8: reacts to the probe contacts +0x7C / +0x80 of the current koma (<see cref="BattleAiProbes"/>)
+    /// and counts +0x96 down.</summary>
     private void DodgeCheck(BattleAiPlayer o)
     {
         if (o.F96 != 0) o.F96--;
@@ -564,7 +564,7 @@ public sealed class BattleAi
     }
 
     /// <summary>FUN_0217FBCC(obj, sensingOnly): the grounded flags and the Down hold while falling onto a floor, then
-    /// (mode 1) the triggers of the sub-states +0xA0 (handlers 0x021815E0, not translated). True while a sub-state runs.</summary>
+    /// (mode 1) the triggers of the sub-states +0xA0 (handlers 0x021815E0, <see cref="BattleAiAttack"/>). True while a sub-state runs.</summary>
     private bool JumpControl(BattleAiPlayer o, bool sensingOnly)
     {
         int p = o.Index;

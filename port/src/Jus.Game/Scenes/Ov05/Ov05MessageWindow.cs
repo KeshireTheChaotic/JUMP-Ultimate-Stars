@@ -51,7 +51,7 @@ public sealed class Ov05MessageWindow
     private bool _decided;     // +0xA6
     private bool _closed;      // +0xA7
     private int _dimFrame;
-    private readonly DsSurface _underlay=new(),_windowLayer=new();
+    private readonly DsSurface _windowLayer=new();
     public bool DimBackground{get;set;}=true;
     public bool Animated{get;set;}=true;
     public bool WaitIndicator{get;set;}
@@ -149,14 +149,16 @@ public sealed class Ov05MessageWindow
     public void ShowJPower(IReadOnlyList<int> rewards)
     {
         if(rewards.Count!=6)throw new ArgumentException("Six J Power channels required");
-        string[] prefixes=["817597cd817682f0","8175926d817682f0","81758fce817682f0","81759745817682f0","817596b2817682f0","81758269817682f0"];
+        var tables=_game.Tables!;
+        byte[] Text(uint address,int most){var b=tables.ReadRange(address,most);return b[..Array.IndexOf(b,(byte)0)];}
+        byte[] pointers=tables.ReadRange(0x021D3E80,24),end=Text(0x021D3FA8,16);
         var lines=new List<byte[]>();
         for(int i=0;i<6;i++)
         {
-            if(rewards[i]<=0)continue;
-            var line=new List<byte>(Convert.FromHexString(prefixes[i]));
+            if(rewards[i]==0)continue;
+            var line=new List<byte>(Text(BitConverter.ToUInt32(pointers,i*4),12));
             foreach(char c in rewards[i].ToString()){line.Add(0x82);line.Add((byte)(0x4F+c-'0'));}
-            line.AddRange(Convert.FromHexString("8cc28ee882c993fc82ea82bd8149"));
+            line.AddRange(end);
             lines.Add(line.ToArray());
         }
         Show(1);_rewardLines=lines.ToArray();
@@ -312,7 +314,7 @@ public sealed class Ov05MessageWindow
         if(_state==State.SlideIn&&Animated)x0+=256-_step*32;
         else if(_state==State.SlideOut&&Animated)x0-=_step*32;
         _rewardWindowArt??=DsigImage.Load(_game.Platform.Assets,"Common/win_c00.dig");
-        screen.Pixels.CopyTo(_underlay.Pixels);_windowLayer.Clear(0);
+        _windowLayer.Clear(0);
         UpdateFocusPalette();
         DrawRewardArt(_windowLayer,x0,y0,w/8,h/8);
         for (int i = 0; i < lines; i++)
@@ -327,25 +329,23 @@ public sealed class Ov05MessageWindow
             canvas.Draw(_windowLayer, x0 + 8, y0 + (tall ? 0x10 : 8) + i * 16);
         }
         // 021BA49C / 021BAD90: engine-1 BG0 excluded from target 0x3E.
-        var registers=DsScanline.Default with {Blend=DsBlendMode.Darken,First=(DsLayers)0x3e,Evy=DimAmount};
-        DsDisplay.Compose(screen,[new(DsLayers.Bg0,_windowLayer,0),new(DsLayers.Bg1,_underlay,1)],
-            0xFF000000,_=>registers);
+        DsDisplay.DimGroup(screen,DimAmount);
+        Gfx.Merge(screen,_windowLayer);
     }
 
     // 021BC4C4: CommonWindow kind-8 border, palette 15, title strip 0x30.
     private void DrawRewardArt(IScreen s,int x0,int y0,int w,int h)
     {
         var art=_rewardWindowArt!;
+        // two maps: the buttons and prompts go over the window
+        int mw=w,mh=h+2;
+        ushort[] window=new ushort[mw*mh],front=new ushort[mw*mh];
+        var map=window;
         void Tile(int x,int y,int tile,bool fx=false,bool fy=false)
         {
-            for(int py=0;py<8;py++)for(int px=0;px<8;px++)
-            {
-                int dx=x0+x*8+px,dy=y0+y*8+py;
-                if((uint)dx>=IScreen.Width||(uint)dy>=IScreen.Height)continue;
-                int c=art.Pixel(tile,fx?7-px:px,fy?7-py:py);
-                if(c!=0)s.Pixels[dy*IScreen.Width+dx]=art.Palette[15*16+c];
-            }
+            if((uint)x<(uint)mw&&(uint)y<(uint)mh)map[y*mw+x]=(ushort)(0xF000|tile|(fx?0x400:0)|(fy?0x800:0));
         }
+        void Show(ushort[] entries)=>Gfx.Tiles(s,new(art.TileData,art.TileBits,art.Palette,entries,mw,mh){RefX=-x0*0x100,RefY=-y0*0x100});
         int center=w/2-4;
         bool tall=Kind is 3 or 4 or >=6 and <=9;
         int title=Kind is 3 or 4 or 6?0x10:0x30;
@@ -363,6 +363,8 @@ public sealed class Ov05MessageWindow
             else if(tall&&y==1&&x>1&&x<w-2)n=0xE;
             Tile(x,y,n,right||(x==w-2&&(y==0||y==h-1||(tall&&y==1))),y==h-1||(y==h-2&&edge));
         }
+        Show(window);
+        map=front;
         if(Buttons>0)
         {
             for(int i=0;i<Buttons;i++)
@@ -380,13 +382,11 @@ public sealed class Ov05MessageWindow
         else if(Kind is not(5 or 6))
         {int prompt=w-10,baseTile=(_promptFrame&32)==0?0x50:0x59,count=baseTile==0x50?9:5;
          for(int i=0;i<count;i++){Tile(prompt+i,h,baseTile+i);Tile(prompt+i,h+1,baseTile+0x20+i);}}
+        Show(front);
     }
 
     private static void Fill(IScreen s, int x, int y, int w, int h, uint c)
     {
-        var px = s.Pixels;
-        for (int yy = Math.Max(0, y); yy < Math.Min(IScreen.Height, y + h); yy++)
-            for (int xx = Math.Max(0, x); xx < Math.Min(IScreen.Width, x + w); xx++)
-                px[yy * IScreen.Width + xx] = c;
+        Gfx.Fill(s, x, y, w, h, c);
     }
 }

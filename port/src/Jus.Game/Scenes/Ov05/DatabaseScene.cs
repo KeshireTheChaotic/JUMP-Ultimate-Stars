@@ -436,10 +436,12 @@ public sealed class DbScreen
     /// <summary>A self-drawing screen (CommonInfo), drawn first; the blend applies to all of it.</summary>
     public void Custom(Action<IScreen> draw) => _custom.Add(draw);
 
+    /// <summary>Only used while drawing.</summary>
+    [ThreadStatic] private static DsSurface? _surface;
+
     public void Render(IScreen output, (int Mask, int Value) blend)
     {
-        var px = output.Pixels;
-        px.Fill(0xFF000000);
+        output.Clear(0xFF000000);
         foreach (var c in _custom) c(output);
         if (_custom.Count > 0 && blend.Value != 0) LayerFade.Shade(output, blend.Value);
         var all = new List<(int Key, int Seq, DsLayers Kind, Action<IScreen> Draw)>(_layers);
@@ -453,7 +455,7 @@ public sealed class DbScreen
             var items = g.OrderByDescending(o => o.DrawPrio).ThenBy(o => o.Seq).ToArray();
             all.Add((g.Key * 8, -1, DsLayers.Obj, s => { foreach (var i in items) i.Draw(s); }));
         }
-        var surface = new DsSurface();
+        var surface = _surface ??= new();
         foreach (var l in all.OrderByDescending(l => l.Key))
         {
             surface.Clear(0);

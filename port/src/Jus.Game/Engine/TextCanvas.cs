@@ -156,41 +156,20 @@ public sealed class TextCanvas
 
     public void DrawClipped(IScreen screen,int x,int y,int left,int top,int right,int bottom,double alpha=1.0)
     {
-        var px = screen.Pixels;
+        left = Math.Max(0, left); top = Math.Max(0, top); right = Math.Min(IScreen.Width, right); bottom = Math.Min(IScreen.Height, bottom);
+        int x0 = Math.Max(x, left), y0 = Math.Max(y, top), w = Math.Min(x + Width, right) - x0, h = Math.Min(y + Height, bottom) - y0;
+        if (w <= 0 || h <= 0) return;
+        Span<short> cols = stackalloc short[w], rows = stackalloc short[h];
+        for (int i = 0; i < w; i++) cols[i] = (short)(x0 - x + i);
+        for (int i = 0; i < h; i++) rows[i] = (short)(y0 - y + i);
         var pal = Font.Image.Palette;
-        int a = (int)Math.Round(Math.Clamp(alpha, 0, 1) * 256);
-        for (int ty = 0; ty < Height; ty++)
+        Gfx.Blit(screen, new(_pixels, 8, false, 0, Width, false), new(pal)
         {
-            int dy = y + ty;
-            if (dy < Math.Max(0,top) || dy >= Math.Min(IScreen.Height,bottom)) continue;
-            for (int tx = 0; tx < Width; tx++)
-            {
-                int dx = x + tx;
-                if (dx < Math.Max(0,left) || dx >= Math.Min(IScreen.Width,right)) continue;
-                int c = _pixels[ty * Width + tx];
-                uint colour;
-                if (c <= 1)
-                {
-                    if (Background is not { } back) continue;
-                    colour = back;
-                }
-                else
-                {
-                    int index = pal.Length > 16 ? (PaletteAt(tx, ty) + 1) * 16 + c : c;
-                    if (index >= pal.Length) continue;
-                    colour = Ink ?? pal[index];
-                }
-                ref uint dst = ref px[dy * IScreen.Width + dx];
-                dst = a >= 256 ? colour : Blend(colour, dst, a);
-            }
-        }
+            Skip = 1, Background = Background ?? 0, Solid = Ink ?? 0, Alpha = (int)Math.Round(Math.Clamp(alpha, 0, 1) * 256),
+            TilePalettes = pal.Length > 16 ? _tilePalette : null, TilePaletteStride = Width >> 3,
+        }, x0, cols, y0, rows);
     }
 
-    private static uint Blend(uint src, uint dst, int a)
-    {
-        uint Ch(int shift) => (uint)((((src >> shift) & 0xFF) * a + ((dst >> shift) & 0xFF) * (256 - a)) >> 8);
-        return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
-    }
 }
 
 /// <summary>A BG text layer's offset (jus_HwBgLayer +0x918 / +0x91C = BGxHOFS / BGxVOFS, written by FUN_0203D36C) and

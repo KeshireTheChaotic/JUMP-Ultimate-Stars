@@ -9,6 +9,8 @@ internal sealed class HostConfig
 {
     /// <summary>vulkan, d3d12 or gdi.</summary>
     public string Renderer { get; set; } = "vulkan";
+    /// <summary>Where the pictures are made: gpu (the graphics card, with vulkan and d3d12) or cpu (the processor).</summary>
+    public string Draw { get; set; } = "gpu";
     /// <summary>Initial window size as a multiple of the 256x384 screen pair (1..8).</summary>
     public int Scale { get; set; } = 2;
     /// <summary>Start in borderless fullscreen (F11 / Alt+Enter toggles).</summary>
@@ -67,6 +69,8 @@ internal sealed class HostConfig
         string r = (Renderer ?? "vulkan").ToLowerInvariant();
         if (r is not ("vulkan" or "d3d12" or "gdi")) { log($"jus.json: unknown renderer '{Renderer}', using vulkan."); r = "vulkan"; }
         Renderer = r;
+        Draw = (Draw ?? "gpu").ToLowerInvariant();
+        if (Draw is not ("gpu" or "cpu")) { log($"jus.json: unknown draw '{Draw}', using gpu."); Draw = "gpu"; }
         if (Scale is < 1 or > 8) { log($"jus.json: scale {Scale} out of range 1..8, using 2."); Scale = 2; }
         WifiServer = Blank(WifiServer);
         PlayerName = string.IsNullOrWhiteSpace(PlayerName) ? null : PlayerName.Trim();
@@ -81,6 +85,7 @@ internal sealed class HostConfig
     public Options Apply(Options cli) => cli with
     {
         Renderer = cli.Renderer ?? Renderer,
+        Draw = cli.Draw ?? Draw,
         Mute = cli.Mute || Mute,
         Data = cli.Data ?? (cli.Rom is null ? Data : null),
         Rom = cli.Rom ?? (cli.Data is null ? Rom : null),

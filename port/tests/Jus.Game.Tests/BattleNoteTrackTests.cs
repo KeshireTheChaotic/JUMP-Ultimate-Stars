@@ -59,6 +59,38 @@ public sealed class BattleNoteTrackTests
         Assert.Fail("no type-1 subtype-3 note with a vy in bb_b_01");
     }
 
+    [Theory]
+    [InlineData(2, 0x4000000u)]                                        // 0x02156630 → FUN_02155604: stop at the floor's edge
+    [InlineData(6, 0x20000u)]                                          // 0x02156664 → FUN_0207D11C: pass through floors
+    public void CollisionNotesSetAFlagUntilTheMotionChanges(int subtype, uint bit)
+    {
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("chr/ChrArc.aar");
+        foreach (string name in (string[])["bb_b_01", "db_b_01", "op_b_01", "nr_b_01", "db_b_02", "nr_b_02", "bl_b_01", "yh_b_01", "hh_b_01", "kn_b_01", "bc_b_01", "bl_b_02", "db_b_04"])
+        {
+            AlmtMotionSet set;
+            try { set = Motions(name); } catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or InvalidOperationException) { continue; }
+            foreach (var m in set.Motions)
+            {
+                var n = BattleNoteTrack.Read(set, m.Id).FirstOrDefault(x => x.Type == 1 && x.Subtype == subtype && x.S16(2) != 0);
+                if (n.Data is null) continue;
+                var col = new BattleHitObject();
+                col.FloorRec90[0] = 5;
+                var track = new BattleNoteTrack(set) { Watch = new BattleNoteWatchHost(() => col.Flags78, _ => false, _ => { }, () => col) };
+                track.SetMotion(m.Id);
+                for (int f = 0; f < n.Frame; f++) track.Update(f, new BattleMoveObject(), false);
+                Assert.Equal(0u, col.Flags78 & bit);
+                track.Update(n.Frame, new BattleMoveObject(), false);
+                Assert.Equal(bit, col.Flags78 & bit);
+                if (subtype == 6) Assert.Equal(5, col.FloorRec98[0]);
+                track.SetMotion(set.Motions[0].Id);                    // FUN_021554E0 takes it back
+                Assert.Equal(0u, col.Flags78 & bit);
+                return;
+            }
+        }
+        Assert.Fail("no such note in these sets");
+    }
+
     [Fact]
     public void OtherNoteTypesAreRaised()
     {

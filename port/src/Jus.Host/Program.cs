@@ -15,6 +15,8 @@ namespace Jus.Host;
 ///   Settings: %LOCALAPPDATA%\JUS\jus.json (created on first run; see <see cref="HostConfig"/>); the
 ///   command line overrides it, and scripted --frames runs ignore it.
 ///   --renderer vulkan|d3d12|gdi  presentation backend (default vulkan; falls back to GDI);
+///   --draw gpu|cpu   where the pictures are made: the graphics card (default; not with gdi) or the processor;
+///   --seed N      a fixed random seed and a clock that counts frames, so that scripted runs repeat exactly;
 ///   --present-capture file       with --frames: write the last presented frame as it is in the swap chain.
 ///   --resize "WxH@N,…"           set the client area to W x H at frame N (0x0 minimises), for testing.
 ///   --wifi-server s  the Wi-Fi server: empty = WiiLink WFC, dns:1.2.3.4 = another DNS server, else one address for all;
@@ -28,6 +30,7 @@ internal static class Program
 
     private static HostPlatform? _platform;
     private static IPresenter? _presenter;
+    private static GameScreens? _screens;
     private static Win32.WndProc? _wndProc;       // kept alive for the native callback
     private static nint _hwnd;
     private static Exception? _stepError;
@@ -96,11 +99,13 @@ internal static class Program
         _hwnd = CreateWindow(opt.Scale ?? 2);
         if (opt.Fullscreen == true) Win32.SetFullscreen(_hwnd, true);
         nint dc = Win32.GetDC(_hwnd);
-        using var top = new GdiScreen(dc);
-        using var bottom = new GdiScreen(dc);
         using var controlsTop = new GdiScreen(dc);
         using var controlsBottom = new GdiScreen(dc);
         _controlsTop = controlsTop; _controlsBottom = controlsBottom;
+        using var presenter = PresenterFactory.Create(opt.Renderer, _hwnd, logLine);
+        _presenter = presenter;
+        using var screens = new GameScreens(presenter, opt.Draw is not "cpu", dc, logLine);
+        _screens = screens;
         Win32.ReleaseDC(_hwnd, dc);
         _controls = new ControlsPanel(Path.Combine(data, "controls.json"), logLine);
         var controller = new XInputController();
@@ -108,13 +113,12 @@ internal static class Program
 
         string? seed = opt.SaveSeed ?? (opt.Rom is { } rom
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rom))!, "JUS.sav") : null);
-        var save = new FileSave(opt.SavePath ?? Path.Combine(data, "JUS.sav"), seed);
+        var save = new FileSave(opt.SavePath ?? Path.Combine(data, "JUS.sav"), seed, logLine);
         // native SDAT player on the default output device; scripted runs (--frames) and --mute stay silent
         using var sound = opt.Frames is null && !opt.Mute ? HostSound.TryCreate(assets, output: true, logLine) : null;
-        _platform = new HostPlatform(top, bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName };
-        using var presenter = PresenterFactory.Create(opt.Renderer, _hwnd, logLine);
-        _presenter = presenter;
+        _platform = new HostPlatform(screens.Top, screens.Bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName, FrameClock = opt.Seed is not null };
         var game = new JusGame(_platform);
+        if (opt.Seed is { } fixedSeed) game.BattleRandom.Seed(fixedSeed);
         // local wireless: other machines on the own network; nothing is opened before a communication menu asks for it
         using var lan = new Net.LanNetwork();
         game.Comm.Network = lan;
@@ -204,10 +208,11 @@ internal static class Program
 
     private static void Snapshot(string dir, string prefix)
     {
-        if (_platform is null) return;
+        if (_screens is null) return;
         Directory.CreateDirectory(dir);
-        Bmp.Write(Path.Combine(dir, prefix + "top.bmp"), _platform.Top.Presented);
-        Bmp.Write(Path.Combine(dir, prefix + "bottom.bmp"), _platform.Bottom.Presented);
+        var (top, bottom) = _screens.Read();
+        Bmp.Write(Path.Combine(dir, prefix + "top.bmp"), top);
+        Bmp.Write(Path.Combine(dir, prefix + "bottom.bmp"), bottom);
     }
 
     private static nint CreateWindow(int scale)
@@ -247,10 +252,13 @@ internal static class Program
     /// <summary>Hand both screens (brightness applied) to the selected presenter.</summary>
     private static void Present()
     {
-        if (_platform is null || _presenter is null) return;
+        if (_screens is null || _presenter is null) return;
         if (_controls?.Open == true && _controlsTop is not null && _controlsBottom is not null)
+        {
+            _screens.Skip();
             _presenter.Present(_controlsTop.Presented, _controlsBottom.Presented);
-        else _presenter.Present(_platform.Top.Presented, _platform.Bottom.Presented);
+        }
+        else _screens.Present();
     }
 
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
@@ -362,6 +370,12 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
     public Dictionary<long, (int W, int H)> Resizes { get; init; } = [];
     /// <summary>--scale N: initial window size as N x (256x384); null = jus.json / 2.</summary>
     public int? Scale { get; init; }
+    /// <summary>--draw: gpu or cpu; null = jus.json / the graphics card.</summary>
+    public string? Draw { get; init; }
+
+    /// <summary>--seed; the game then also counts its time in frames, so runs repeat exactly.</summary>
+    public uint? Seed { get; init; }
+
     /// <summary>--fullscreen / --windowed; null = jus.json.</summary>
     public bool? Fullscreen { get; init; }
 
@@ -372,9 +386,10 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
 
     public static Options Parse(string[] args)
     {
-        string? wifiServer = null, playerName = null;
+        string? wifiServer = null, playerName = null, draw = null;
         long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
+        uint? seed = null;
         int? scale = null; bool? fullscreen = null;
         var resizes = new Dictionary<long, (int, int)>();
         var presses = new Dictionary<long, PadButtons>();
@@ -391,11 +406,16 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--save-seed": saveSeed = args[++i]; break;
                 case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
+                case "--seed": seed = uint.Parse(args[++i]); break;
                 case "--wifi-server": wifiServer = args[++i]; break;
                 case "--player-name": playerName = args[++i]; break;
                 case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); break;
                 case "--fullscreen": fullscreen = true; break;
                 case "--windowed": fullscreen = false; break;
+                case "--draw":
+                    draw = args[++i].ToLowerInvariant();
+                    if (draw is not ("gpu" or "cpu")) throw new ArgumentException($"--draw {draw}: gpu or cpu");
+                    break;
                 case "--renderer": renderer = args[++i]; break;
                 case "--present-capture": capture = args[++i]; break;
                 case "--resize":
@@ -417,7 +437,7 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer, PlayerName = playerName };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Seed = seed, Draw = draw, Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer, PlayerName = playerName };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

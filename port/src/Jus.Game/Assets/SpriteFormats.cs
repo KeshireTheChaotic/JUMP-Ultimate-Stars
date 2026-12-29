@@ -161,11 +161,23 @@ public sealed class DstxBank
 }
 
 /// <summary>One motion of an "ALMT" set: keyed values of the "BoundsIndex" track (the cell to show),
-/// in 1/60 s frames. <paramref name="Loop"/> is the motion's flag bit 0 (record +7); playback of
-/// looping motions is not ported yet (no translated scene has a keyed looping motion).</summary>
+/// in 1/60 s frames. <paramref name="Loop"/> is the motion's flag bit 0 (record +7). Playback:
+/// <see cref="Engine.SpriteMotionTime"/>.</summary>
 [Net.SharedInSnapshots]
 public sealed record SpriteMotion(int Id, int Length, IReadOnlyList<(int Frame, int Value)> Keys, bool Loop = false)
 {
+    /// <summary>The keys of the motion's keyed "Marker" track (binder 0x0201F11C: controller +0x54, count +0x68); empty
+    /// without one. FF0n / FF8n are the start and end of loop n (0x0201F7EC).</summary>
+    public IReadOnlyList<(int Frame, int Value)> Markers { get; init; } = [];
+
+    /// <summary>The index of the marker key the time is in (0x0201FCD0), or −1 without keys.</summary>
+    public int MarkerIndex(int frame)
+    {
+        int at = Markers.Count == 0 ? -1 : 0;
+        for (int i = 1; i < Markers.Count && Markers[i].Frame <= frame; i++) at = i;
+        return at;
+    }
+
     /// <summary>Value at <paramref name="frame"/> (step interpolation: the last key at or before it).</summary>
     public int ValueAt(int frame)
     {
@@ -226,6 +238,7 @@ public sealed class AlmtMotionSet
         TargetClasses = Enumerable.Range(0, targets).Select(t => System.Text.Encoding.ASCII.GetString(data, 0xC + 4 * t, 4)).ToArray();
         int table = 0xC + 4 * targets;               // one 4-character target class per target, then the offsets
         var list = new List<SpriteMotion>(count);
+        int marker = PropertyIndex("Marker");
         for (int i = 0; i < count; i++)
         {
             int o = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(table + 4 * i));
@@ -250,9 +263,24 @@ public sealed class AlmtMotionSet
                 }
             }
             if (keys.Count == 0 || keys[0].Item1 != 0) keys.Insert(0, (0, 0));
-            list.Add(new SpriteMotion(id, length, keys, loop));
+            IReadOnlyList<(int, int)> markers = [];
+            if (marker >= 0)
+                foreach (var (_, t) in TracksAt(o))                                // the binder keeps the last one it meets
+                    if (t.Keyed && t.Property == marker) markers = Keys16(t.Offset);
+            list.Add(new SpriteMotion(id, length, keys, loop) { Markers = markers });
         }
         Motions = list;
+
+        List<(int, int)> Keys16(int p)
+        {
+            var k = new List<(int, int)>();
+            for (; ; p += 4)
+            {
+                int f = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p));
+                if (f == 0xFFFF) return k;
+                k.Add((f, BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p + 2))));
+            }
+        }
     }
 
     /// <summary>One track of a block: property index, keyed or constant, absolute offset of its value or
@@ -283,10 +311,15 @@ public sealed class AlmtMotionSet
     /// record +8, relative to o − 0x20, cumulative from version 2 on (a 0 entry = no block).</summary>
     public List<(int Target, Track Track)> MotionTracks(int id)
     {
-        int targets = TargetClasses.Count, table = 0xC + 4 * targets;
+        int table = 0xC + 4 * TargetClasses.Count;
         int index = Motions.ToList().FindIndex(m => m.Id == id);
         if (index < 0) throw new KeyNotFoundException($"motion 0x{id:X6}");
-        int o = BinaryPrimitives.ReadInt32LittleEndian(Data.AsSpan(table + 4 * index));
+        return TracksAt(BinaryPrimitives.ReadInt32LittleEndian(Data.AsSpan(table + 4 * index)));
+    }
+
+    private List<(int Target, Track Track)> TracksAt(int o)
+    {
+        int targets = TargetClasses.Count;
         var list = new List<(int, Track)>();
         int cum = 0;
         for (int t = 0; t < targets; t++)

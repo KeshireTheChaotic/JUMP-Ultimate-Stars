@@ -88,6 +88,57 @@ public sealed class SaveTests
             string.Join(", ", created.Select(c => $"{c.Id}@{c.Frame}")));
     }
 
+    /// <summary>FUN_02075DF0 and the save after it in FUN_0206DF9C: "data corrupted" until A, "save in progress", "data
+    /// initialized"; then both copies hold a new game and the boot goes on.</summary>
+    [Fact]
+    public void ADamagedSaveIsAnnouncedAndReplacedByANewGame()
+    {
+        var data = RealSave();
+        data[0x100] ^= 0xFF;
+        data[0x8100] ^= 0xFF;
+        var before = data.ToArray();
+        var p = new FakePlatformWithSave(new BytesSave(data));
+        var game = new JusGame(p, new TestExternals());
+        var created = new List<SceneId?>();
+        game.Director.SceneCreated += created.Add;
+        game.Start();
+        void Frame(PadButtons keys = 0) { p.Input = InputState.Next(p.Input, keys, false, 0, 0); game.Frame(); }
+        void Until(Func<bool> done, bool press)
+        {
+            for (int f = 0; !done(); f++) { Assert.True(f < 600); Frame(press && f % 40 == 30 ? PadButtons.A : 0); }
+        }
+
+        for (int f = 0; f < 200; f++) Frame();
+        Assert.Equal(0x13, game.BootTask?.Message);                  // it waits for the player
+        Assert.Equal(before, data);
+        Assert.True(((FakeScreen)p.BottomScreen).Pixels.ToArray().Any(c => c != 0xFF000000));
+        Until(() => game.BootTask?.Message == 0x10, true);
+        Until(() => game.BootTask?.Message == 0x7B, false);
+        Assert.Empty(created);
+        Until(() => game.BootTask is null, true);
+        var saved = new SaveImage();
+        Assert.Equal(SaveLoadResult.Ok, saved.Load(new BytesSave(data)));
+        Assert.Equal((0u, 0u), (saved.ProgressFlags, saved.PlayFrames));
+        Frame();
+        Assert.Equal([SceneId.Copyright], created);
+    }
+
+    /// <summary>A backup that cannot be read: message 0x14 for ever.</summary>
+    [Fact]
+    public void AReadErrorStopsTheBoot()
+    {
+        var p = new FakePlatformWithSave(new BytesSave([]));
+        var game = new JusGame(p, new TestExternals());
+        game.Start();
+        for (int f = 0; f < 400; f++)
+        {
+            p.Input = InputState.Next(p.Input, f % 40 == 30 ? PadButtons.A : 0, false, 0, 0);
+            game.Frame();
+        }
+        Assert.Equal(0x14, game.BootTask?.Message);
+        Assert.Null(game.Director.Current);
+    }
+
     [Fact]
     public void BootLoadsProgressIntoTheGame()
     {

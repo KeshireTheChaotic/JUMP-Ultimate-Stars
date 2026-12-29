@@ -14,6 +14,10 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
     private readonly List<Quad> _quads = [];
     public IReadOnlyList<Quad> Quads => _quads;
 
+    /// <summary>The parts' vertex colour (FUN_0202B9E4's fourth argument through FUN_02019874), BGR555; it multiplies the
+    /// texture.</summary>
+    public int Colour { get; init; } = 0x7FFF;
+
     /// <summary>Part-list vfunc 0x60/0x64 (begin, clear).</summary>
     public void Clear() => _quads.Clear();
     /// <summary>FUN_0215515C + FUN_0202B9E4(parts, 1, rect, colour, uv).</summary>
@@ -23,31 +27,31 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
     {
         var (wx, wy) = WorldPosition;
         int ox = wx >> 12, oy = wy >> 12;
-        var px = screen.Pixels;
+        var texels = texture.LinearTexels();
+        var paint = new Paint(texture.Palette, palette * 16) { Colour = Colour };
+        Span<short> columns = stackalloc short[IScreen.Width], lines = stackalloc short[IScreen.Height];
         foreach (var q in _quads)
         {
-            int w = q.X1 - q.X0, h = q.Y1 - q.Y0;
-            if (w <= 0 || h <= 0) continue;
-            for (int y = 0; y < h; y++)
-            {
-                int sy = oy + q.Y0 + y;
-                if ((uint)sy >= IScreen.Height) continue;
-                // texel row: v0 + (y + 0.5)/h of the span, in texels
-                long vFx = q.V0 * 2L * h + (q.V1 - q.V0) * (2L * y + 1);
-                int ty = (int)(vFx * texture.Height / (0x1000L * 2 * h));
-                for (int x = 0; x < w; x++)
-                {
-                    int sx = ox + q.X0 + x;
-                    if ((uint)sx >= IScreen.Width) continue;
-                    long uFx = q.U0 * 2L * w + (q.U1 - q.U0) * (2L * x + 1);
-                    int tx = (int)(uFx * texture.Width / (0x1000L * 2 * w));
-                    int c = texture.PixelAt(tx, ty);
-                    if (c == 0) continue;
-                    int index = palette * 16 + c;
-                    if (index < texture.Palette.Length) px[sy * IScreen.Width + sx] = texture.Palette[index];
-                }
-            }
+            int x0 = ox + q.X0, y0 = oy + q.Y0;
+            var cols = Positions(columns, ref x0, q.X1 - q.X0, q.U0, q.U1, texture.Width);
+            var rows = Positions(lines, ref y0, q.Y1 - q.Y0, q.V0, q.V1, texture.Height);
+            Gfx.Blit(screen, texels, paint, x0, cols, y0, rows);
         }
+    }
+
+    /// <summary>The texel of each pixel of a span that is <paramref name="size"/> pixels long from <paramref name="at"/> on: u0 + (i + 0.5) / size
+    /// of the way to u1.</summary>
+    private static ReadOnlySpan<short> Positions(Span<short> table, ref int at, int size, int u0, int u1, int texSize)
+    {
+        int first = Math.Max(0, -at), end = Math.Min(size, table.Length - at);
+        if (first >= end) return default;
+        for (int i = first; i < end; i++)
+        {
+            int t = (int)((u0 * 2L * size + (u1 - u0) * (2L * i + 1)) * texSize / (0x1000L * 2 * size));
+            table[i - first] = (short)(t < 0 || t >= texSize ? -1 : t);
+        }
+        at += first;
+        return table[..(end - first)];
     }
 }
 

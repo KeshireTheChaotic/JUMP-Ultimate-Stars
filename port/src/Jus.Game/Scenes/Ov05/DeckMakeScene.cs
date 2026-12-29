@@ -220,7 +220,8 @@ public sealed class DeckMakeScene : ISceneTask
                     case 3: OpenHelp(1); break;                // FUN_0214f24c(work, 1)
                 }
                 break;
-            case 3: case 4: _state.Select(node?.Koma); break;  // FUN_02155064(state, 0, node, …)
+            case 3: _state.Select(null, node); break;          // FUN_02155064(state, 0, node, 0)
+            case 4: _state.Select(null, node, true); break;    // FUN_02155064(state, 0, node, 1)
             case 5: _state.Select(record); break;              // FUN_02155064(state, record, 0, 0)
         }
         return result;
@@ -274,12 +275,13 @@ public sealed class DeckMakeScene : ISceneTask
                         if (from == 0)
                         {
                             _list?.FocusList();                // FUN_0214fe9c
-                            _state.Select(_list?.Current);     // FUN_0214fec8
+                            _state.Select(_list?.Current, force: true);   // FUN_0214fec8
                         }
                         else if (_editor is { } e)
                         {
                             e.Refocus();                       // FUN_0215909c
-                            _state.Select(e.Held >= 0 ? _deck.Komas.Get(e.Held) : e.CursorNode?.Koma);   // FUN_02159bb4 / FUN_02159bbc
+                            if (e.Held >= 0) _state.Select(_deck.Komas.Get(e.Held));   // FUN_02159bb4
+                            else _state.Select(null, e.CursorNode, true);              // FUN_02159bbc
                         }
                         _step = () =>                          // FUN_0214f544
                         {

@@ -25,6 +25,7 @@ public sealed class CharaDisplay(JusGame game, ResourceManager res, Widget paren
         public readonly Widget Node = node;
         public readonly BattleGenerators Generators = generators;
         public int Starts;
+        public bool Playing = true;
     }
 
     private readonly BattleEffects _effects = new(res, game.Tables, game.Platform.Log);
@@ -48,7 +49,24 @@ public sealed class CharaDisplay(JusGame game, ResourceManager res, Widget paren
     public void SetMotion(Ov06CharaSprite sprite, int id)
     {
         sprite.SetMotion(id);
-        if (_charas.Find(c => c.Sprite == sprite) is { } chara) chara.Starts++;
+        if (_charas.Find(c => c.Sprite == sprite) is not { } chara) return;
+        chara.Starts++;
+        chara.Playing = true;
+    }
+
+    /// <summary>Motion vfunc 0x70 and FUN_0206C650: the motion stands still, its effects are gone.</summary>
+    public void Stop(Ov06CharaSprite sprite)
+    {
+        if (_charas.Find(c => c.Sprite == sprite) is not { } chara) return;
+        chara.Playing = false;
+        chara.Generators.RemoveAll();
+    }
+
+    /// <summary>FUN_0206C650 and FUN_02074608 (the CharaData is destroyed).</summary>
+    public void Remove(Ov06CharaSprite sprite)
+    {
+        Stop(sprite);
+        _charas.RemoveAll(c => c.Sprite == sprite);
     }
 
     /// <summary>The motion tasks (0xC0000): per character the generators, then the motion's step; then the effects.</summary>
@@ -56,6 +74,7 @@ public sealed class CharaDisplay(JusGame game, ResourceManager res, Widget paren
     {
         foreach (var c in _charas)
         {
+            if (!c.Playing) continue;
             c.Generators.Evaluate(c.Sprite.MotionId, c.Starts, c.Sprite.Frame, (node, id) =>
                 BattleGenerators.Spawn(_effects, node, id, () => (c.Node.X >> 12, c.Node.Y >> 12), () => c.Sprite.Flipped));
             c.Sprite.Update();

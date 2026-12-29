@@ -385,6 +385,9 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
 6. Main task update: FUN_0214DAA4 (Thumb; kind 5: 0x0214DB94, kind 7: 0x0214DAC0); +0x160 stage id =
    0x020AFE9C (kind 5: 0xD); decks: FUN_02070CA4(i) = 0x020B0134 + i*0x5C (kind 5: FUN_02070D14 =
    0x020AFF4C + i*0x5C; rule 0x16 uses deck 0 for everybody).
+   Kind 5 = the deck editor's test battle (0x0214CF96): the opponent is `deck/test/NNN.bin` (FUN_020708E4 source 6 →
+   0x020AFFA8, the second temporary deck; index 0x020AFF4A), no teams, items on until the end (0x0214E12A puts
+   0x020AFEBB back). Port: `BattleSetup.FromGlobals` (2026-12-29).
 7. BG layer setup of both engines (FUN_0203B414 = main layers, FUN_0203B424 = sub layers; FUN_0203D0B4
    mode, FUN_0203D478 depth, FUN_0203CFBC size in tiles, vfunc 0x90 VRAM, vfunc 0x10 priority).
 8. Music: FUN_020734E0(0x26 if 0x020AFEB9, 0x25 if 0x020AFF25, else stage table +4); SE archive 0x7A.
@@ -670,3 +673,13 @@ Next:
 - BattleMapLoadItem: create initial boxes before fighters, matching native initialization sequence.
 - Verified: 108 authored movement profiles over 36 stages; 36-stage CPU movement smoke; moving-floor graph rebuild using authored type limits; 34 collectible variants through live contact/removal; J Power and symbol score exactly once; bomb expiry/explosion/removal; marker loop/release.
 - 0x02180D9C's unset stack is emulated from melonDS logs (2026-12-16; see the CPU notes above). No frame-by-frame DS reference comparison; full cross-platform route completion and every pickup effect not independently established.
+
+### Gaps closed (2026-12-29)
+
+- Motion time: `Engine/SpriteActor.cs` `SpriteMotionTime`. Flag +0x28 (vfunc 0x68 / 0x70 / 0x6C) is "asleep": FUN_020123D8 takes the motion off the run list, so time stands still. The end of a motion sets it, and 0x0215B0EC for the frozen state 0x12.
+- One-hit boxes: box +0x18 bit 0 (data flag 0x20) switches its node off when it hits, clashes or is guarded (FUN_020809C8 / FUN_02081DDC); FUN_0207F480 then sets +0x40 bit 0x200, which ends a shot (FUN_02083D70).
+- The special 0xC: touching the battle koma in play → deck callback code 4 → +0xD1 → FUN_0215A720. Koma touched after that are lined up (FUN_02077E70), the cancel window switches to them (FUN_02076510, koma flags 0x10 / 0x20); the first koma again ends it in 0xD / 0xE for a gauge level. FUN_02078A70 at the exit 0x0215A6AC.
+- FUN_02157494 flag 0x10 locks the koma in play (+0x3C bit 2): a touch during an attack or damage is queued (FUN_02076510). The hook was empty before, so koma could be switched in the middle of a hit.
+- Note commands of FUN_02157A44 in `BattleScene.CharacterNotes.cs`: 6 turn, 9 arm (0x0215C034; the next hit starts state 0x14 and the character's own effect), 0x11 gauge for the others (+0xE2, FUN_02158668), 0x12 next battle koma, 0x13 benched koma get up, 0x14 items strike, 0x16 walk, 0x1D forget the buffered attack, 0x20 benched koma's HP.
+- Collision notes 1/2 (stop at the floor's edge, +0x78 bit 0x4000000) and 1/6 (pass floors, FUN_0207D11C); camera quake (8, 4, 8) when a knocked-down character lands.
+- Known leftovers: shot type 25 past the last pool slot, a floor neighbour −1 in `BattleStageEdge.cs`, CPU sub-state 0x02180D9C (owner).

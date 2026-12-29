@@ -30,7 +30,7 @@ namespace Jus.Game.Scenes.Ov00;
 ///
 /// Part 1 (EndingStaffRoll) is translated in <see cref="EndingStaffRoll"/>; it asks for part 2 itself at the
 /// end of the roll (FUN_0214EC4C(owner, 2) from 0x0215F2B8).
-/// Part 0 reads the series unlocked in the save and requests part 1 at the end of its presentation.
+/// Part 0 is translated in <see cref="EndingPiece"/>; it asks for part 1 after its last page (0x0215DF38).
 /// FUN_02041F7C(DAT_020a0f64, 1/0) around the scene is not identified.
 /// </summary>
 public sealed class EndingScene : ISceneTask
@@ -100,7 +100,7 @@ public sealed class EndingScene : ISceneTask
             case Step.FadeOut:
                 if (!fadeDone) break;                                        // task 0x0214EAC0
                 if (Part == 1) _staffRoll?.End();                            // FUN_0215ED2C
-                if (Part == 0) Piece = null;                                // FUN_0215BEB4
+                if (Part == 0) { Piece?.End(); Piece = null; }              // FUN_0215BEB4
                 Part = _next;
                 if (Part == 3)
                 {

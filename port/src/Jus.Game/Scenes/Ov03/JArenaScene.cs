@@ -7,6 +7,9 @@ public interface IJArenaJob
 {
     /// <summary>One frame: logic and drawing.</summary>
     void Update();
+
+    /// <summary>The job's help window; null for a job without one.</summary>
+    Ov00.CommonInfo? Info => null;
 }
 
 /// <summary>

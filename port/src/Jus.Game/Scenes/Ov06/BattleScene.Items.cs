@@ -78,7 +78,7 @@ public sealed partial class BattleScene
             foreach (var (bank, set) in sources) _effects.Register(bank, set);          // FUN_0206C7FC finds 0x3000xx
             try                                                                         // the strike motions 0x50000D + n
             {
-                _res.Mount(raw.Raw[0x2D] != 0 ? "battle/marker_t.aar" : "battle/marker_b.aar");
+                _res.Mount(_setup.Teams(_game) ? "battle/marker_t.aar" : "battle/marker_b.aar");
                 _items.StrikeSources.Add((new DstxBank(_res.Read(0x500000, (byte)'@'), t => _res.Read(t, (byte)'B')), new AlmtMotionSet(_res.Read(0x500000, (byte)'A'))));
             }
             catch (Exception e) when (e is IOException or KeyNotFoundException or InvalidDataException) { }

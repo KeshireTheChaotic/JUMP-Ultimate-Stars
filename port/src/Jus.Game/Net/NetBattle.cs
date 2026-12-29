@@ -11,8 +11,29 @@ namespace Jus.Game.Net;
 /// 0x02164274, scene 43 0x02168764) to the result screen (FUN_0208730C in Result_Add) run in lockstep; only the battle has
 /// anything in it that has to agree, so the port's exchange covers only the battle.
 /// </summary>
+/// <remarks>Battle_PauseWiFiCreate 0x0214F524 (only on Wi-Fi) holds the battle until every machine is there and again when
+/// input is missing; the session does that here. Its task 0x0214F740 shows the loading icon when it has waited for 0x3C
+/// frames and hides it as the battle goes on.</remarks>
 public sealed class NetBattle(JusGame game, BattleSetup setup, IOv06StageTable? stages, RollbackOptions? options = null)
-    : NetPlay<BattleScene>(game, "network battle", () => new BattleScene(game, setup, stages), options);
+    : NetPlay<BattleScene>(game, "network battle", () => new BattleScene(game, setup, stages), options)
+{
+    private readonly JusGame _game = game;
+    private int _waited;                                                              // +0xA
+
+    protected override void AfterTick(bool waiting)
+    {
+        if (_game.Comm.WiFi is null) return;
+        if (!waiting) _waited = 0;
+        else if (_waited < 0x3C)
+        {
+            _waited++;
+            return;
+        }
+        _game.Comm.Wrappers.Loading.Visible = waiting;
+        // the port waits before the first frame, where the screens are still dark; the original after the fade
+        if (waiting && Session is { Running: false }) _game.Platform.TopScreen.Brightness = 0;
+    }
+}
 
 /// <summary>An <see cref="INetScene"/> under a <see cref="RollbackSession"/> between the machines of the communication
 /// session.</summary>
@@ -85,6 +106,7 @@ public class NetPlay<T> : ISceneTask, IDisposable where T : class, INetScene
                 if (s.Running) comm.SetSyncRunning();
                 if (s.Error != RollbackError.None) Break($"{s.Error}, machine {s.ErrorPeer}, frame {s.Frame}", s.Error);
                 else if (s.Finished) End();
+                AfterTick(!_broken && !Finished && s.Waiting);
             }
         }
         if (!_broken || Finished) return;
@@ -94,6 +116,9 @@ public class NetPlay<T> : ISceneTask, IDisposable where T : class, INetScene
         if (!Scene.Finished) _simulation.Step(_frame++, _nothing, replay: false);
         if (Scene.Finished) End();
     }
+
+    /// <summary>Called once per frame while the machines are together; <paramref name="waiting"/> = the scene stands still.</summary>
+    protected virtual void AfterTick(bool waiting) { }
 
     /// <summary>On Wi-Fi the scene goes on without a machine that is gone (<see cref="RollbackOptions.PlayOnWithoutLost"/>); one
     /// that only some machines have lost is put out by all.</summary>
@@ -114,6 +139,7 @@ public class NetPlay<T> : ISceneTask, IDisposable where T : class, INetScene
     private void Break(string why, RollbackError error)
     {
         _broken = true;
+        AfterTick(false);
         _game.Platform.Log($"{_name}: {why}");
         if (error != RollbackError.None) _game.Comm.Wrappers.SyncFailed(error, why);
         _session?.Leave();

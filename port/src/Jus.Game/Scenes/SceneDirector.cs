@@ -8,6 +8,14 @@ public interface ISceneTask
     void Update();
 }
 
+/// <summary>The part of a scene's create function that already runs engine frames: it stands in for the scene until the
+/// scene is there.</summary>
+public interface ISceneLoader : ISceneTask
+{
+    /// <summary>The scene once it is made (before a frame), null while the loading goes on.</summary>
+    ISceneTask? TakeScene();
+}
+
 /// <summary>Translation of the original scene director (0x0206E134 init, 0x0206E1DC
 /// jus_Scene_Update, 0x0206E524/0x0206E574/0x0206E590/0x0206E5B0 transition helpers).
 /// Overlay loading is gone: in the port every scene's code is always available, so the
@@ -72,6 +80,7 @@ public sealed class SceneDirector
     public void Update()
     {
         G.Save.TickPlayTime();                                     // FUN_02070f44
+        if (Current is ISceneLoader loader && loader.TakeScene() is { } loaded) Current = loaded;
         bool finished = Current is not null && Current.Finished;
         if (finished)
         {

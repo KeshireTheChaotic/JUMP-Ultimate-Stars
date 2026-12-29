@@ -27,6 +27,14 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
     /// <summary>FUN_02087724() == 2: this machine only watches.</summary>
     public bool Watching { get; init; }
 
+    /// <summary>Kind 5: battle +0x16F, the items setting 0x020AFEBB that the end of the battle puts back (0x0214E12A);
+    /// −1 for the other kinds.</summary>
+    public int RestoreItems { get; init; } = -1;
+
+    /// <summary>Battle_Add's team flag [sp+0x18]: 0x020AFEBD, but 0 for kind 5 (0x0214CFA4). Used for the markers
+    /// (Battle_MarkerCreate) and for the players' team masks (0x0214D57E).</summary>
+    public bool Teams(JusGame game) => Kind != 5 && game.Globals.Battle.Raw[0x2D] != 0;
+
     /// <summary>jus_Scene12_Create (0x0206ECE0): a retry (director +0x16 set by exit code 4) clears the flag
     /// and passes 9 (kind 1), 7 (kind 6) or 8 (others); otherwise director +0x80. The deck fills of the wrapper are
     /// in <see cref="Scene12"/>.</summary>
@@ -62,8 +70,10 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
 
     /// <summary>The setup from the global blocks as Battle_Add reads it: count +0, local +8, stage +0xC, rule +0x10 of
     /// 0x020AFE90 (kind 5: 2, 0, 0xD), decks from the battle copies 0x020B0134 + i·0x5C (<see cref="BattleDeckCopies"/>;
-    /// a copy the port has not filled is null). Kind 5's decks (0x020AFF4C + i·0x5C, FUN_02070D14) are not mirrored
-    /// (their filler is not translated), so they are null. The count is limited to 0..4 only to keep the arrays in range.</summary>
+    /// a copy the port has not filled is null). Kind 5 (the deck editor's test battle, 0x0214CF96..0x0214CFEE) loads the
+    /// opponent (FUN_020708E4(1, 6, s8 0x020AFF4A)), takes the temporary decks 0x020AFF4C + i·0x5C (FUN_02070D14), and
+    /// switches the items on (0x020AFEBB = 1), keeping the old value for the end (<see cref="RestoreItems"/>). The count
+    /// is limited to 0..4 only to keep the arrays in range.</summary>
     public static BattleSetup FromGlobals(JusGame game, int kind)
     {
         var b = game.Globals.Battle;
@@ -74,12 +84,19 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
             game.Platform.Log($"Battle: player count {count} in 0x020AFE90 is out of range");
             count = Math.Clamp(count, 0, 4);
         }
+        int items = -1;
+        if (kind == 5)
+        {
+            FillCopy(game, 1, 6, game.Globals.Stage.S8(0x6E));
+            items = b.Raw[0x2B];
+            b.Raw[0x2B] = 1;
+        }
         var copies = BattleDeckCopies.Of(game.Globals);
         var decks = new byte[]?[count];
         for (int i = 0; i < count; i++)
         {
-            decks[i] = kind == 5 ? null : copies[i];
-            if (decks[i] is null) game.Platform.Log($"Battle: player {i} has no deck copy (filled by code not translated)");
+            decks[i] = kind == 5 ? Ov05.DeckSaveData.TempDeck(game.Globals, i) : copies[i];
+            if (decks[i] is null) game.Platform.Log($"Battle: player {i} has no deck copy (nothing filled it)");
         }
         var comm = game.Comm.Wrappers;
         return new BattleSetup(kind, count, local, stage, b.I32(0x10), decks)
@@ -87,6 +104,7 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
             Net = comm.IsActive,                                    // FUN_02086BD4
             WiFi = comm.IsWiFi,                                     // FUN_0208C51C
             Watching = CommState.Fun02087724(game.Comm) == 2,
+            RestoreItems = items,
         };
     }
 
@@ -138,7 +156,7 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
     /// deck FUN_02071F10 (save +0xB04 + index·0x5C); 2 = FUN_02072070 (save +0x2BD4 + index·0x5C); 1 and 3/4/5/7/8 =
     /// FUN_02070A28 (<c>deck/Deck.aar</c>: "deck/" + folder 0x0209E590[source] + "/000.bin" with the index's three
     /// decimal digits written at string offsets 10..12, 0x5C bytes; source 1 first copies the save deck, which this
-    /// overwrites). Not translated: source 6 (copies into 0x020AFFA8, not the battle copy).
+    /// overwrites). Source 6 reads deck/test into 0x020AFFA8, the second temporary deck (0x02070A10: the test battle's opponent).
     /// The 0x4C-byte companion records 0x020B0004 + player·0x4C (<see cref="GameGlobals.PlayerRecords"/>, read from the
     /// assembly 0x020708E4): source 0 copies 0x4C bytes from save +0xAB8 (FUN_02071F08, no index); 2 from save +0x1CFC +
     /// index·0x4C (FUN_02072050, which also marks that range dirty, as FUN_02072070 does for the deck at +0x2BD4);
@@ -164,7 +182,9 @@ public sealed record BattleSetup(int Kind, int PlayerCount, int LocalPlayer, int
                 saveWork.Dirty.Add((0x1CFC + index * PlayerRecordWork.Size, PlayerRecordWork.Size)); // FUN_02072050
                 save.AsSpan(0x1CFC + index * PlayerRecordWork.Size, PlayerRecordWork.Size).CopyTo(rec); // 0x020B1FB4
                 return;
-            case 6: game.Platform.Log("Battle: deck source 6 (0x020AFFA8) is not translated"); return;
+            case 6:
+                if (ReadDeck(game, 6, index) is { } test) test.CopyTo(Ov05.DeckSaveData.TempDeck(game.Globals, 1), 0);
+                return;
         }
         if (source is < 0 or > 8) return;                                                  // the switch's default: nothing
         if (source is 1 or 7 or 8 && game.Tables is { } t) FillPlayerRecord(game, rec, t.DeckFolders[source], index);

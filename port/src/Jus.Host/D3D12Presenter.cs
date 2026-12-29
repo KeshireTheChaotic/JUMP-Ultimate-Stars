@@ -11,7 +11,7 @@ namespace Jus.Host;
 /// the flip-discard back buffer is cleared to black. The shaders are compiled at start-up with D3DCompile.
 /// One frame in flight.
 /// </summary>
-internal sealed unsafe class D3D12Presenter : IPresenter
+internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
 {
     private const int Frames = 2, SrcW = IScreen.Width, SrcH = IScreen.Height * 2, SrcPitch = SrcW * 4;
     private readonly nint _hwnd, _factory, _device, _queue, _alloc, _list, _fence, _event;
@@ -81,11 +81,18 @@ internal sealed unsafe class D3D12Presenter : IPresenter
 
     public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom)
     {
-        Win32.GetClientRect(_hwnd, out var rc);
-        if (rc.right <= 0 || rc.bottom <= 0) return;
-        if (rc.right != _w || rc.bottom != _h) Resize();
         WaitIdle();
         PresenterFactory.Stack(top, bottom, new Span<uint>(_uploadPtr, SrcW * SrcH));
+        Show(drawn: false);
+    }
+
+    /// <summary>Shows the uploaded screens, or those drawn on the card.</summary>
+    private void Show(bool drawn)
+    {
+        Win32.GetClientRect(_hwnd, out var rc);
+        if (rc.right <= 0 || rc.bottom <= 0) { if (drawn) Flush(); return; }
+        if (rc.right != _w || rc.bottom != _h) Resize();
+        WaitIdle();
 
         nint back = _back[_index];
         ulong rtv = HeapStart(_rtvHeap, false) + (ulong)(_index * _rtvStep);
@@ -93,10 +100,16 @@ internal sealed unsafe class D3D12Presenter : IPresenter
         Call(_alloc, 8);                                                  // allocator Reset
         ((delegate* unmanaged<nint, nint, nint, int>)V(_list, 10))(_list, _alloc, _pso);
 
-        // upload → texture
+        if (drawn)
+        {
+            Record();
+            Transition(_layers, 8 /* unordered access */, 0x800 /* copy source */);
+            ((delegate* unmanaged<nint, nint, void>)V(_list, 25))(_list, _pso);
+        }
+        // upload or layers → texture
         Transition(_texture, 0x80 /* pixel shader resource */, 0x400 /* copy dest */);
         var dst = new CopyLocation { Resource = _texture, Type = 0 };
-        var src = new CopyLocation { Resource = _upload, Type = 1, Footprint = new Footprint { Format = 87, Width = SrcW, Height = SrcH, Depth = 1, RowPitch = SrcPitch } };
+        var src = new CopyLocation { Resource = drawn ? _layers : _upload, Type = 1, Footprint = new Footprint { Format = 87, Width = SrcW, Height = SrcH, Depth = 1, RowPitch = SrcPitch } };
         ((delegate* unmanaged<nint, CopyLocation*, uint, uint, uint, CopyLocation*, void*, void>)V(_list, 16))(_list, &dst, 0, 0, 0, &src, null);
         Transition(_texture, 0x400, 0x80);
 
@@ -215,9 +228,9 @@ internal sealed unsafe class D3D12Presenter : IPresenter
         return pso;
     }
 
-    private static nint Compile(string entry, string target)
+    private static nint Compile(string entry, string target, string source = Shader)
     {
-        byte[] src = Encoding.ASCII.GetBytes(Shader);
+        byte[] src = Encoding.ASCII.GetBytes(source);
         fixed (byte* s = src)
         {
             nint e = Marshal.StringToHGlobalAnsi(entry), t = Marshal.StringToHGlobalAnsi(target);
@@ -256,10 +269,10 @@ internal sealed unsafe class D3D12Presenter : IPresenter
         return r;
     }
 
-    private nint Buffer(int heapType, ulong size, int state)
+    private nint Buffer(int heapType, ulong size, int state, int flags = 0)
     {
         var heap = new HeapProperties { Type = heapType, CreationNodeMask = 1, VisibleNodeMask = 1 };
-        var desc = new ResourceDesc { Dimension = 1, Width = size, Height = 1, DepthOrArraySize = 1, MipLevels = 1, SampleCount = 1, Layout = 1 };
+        var desc = new ResourceDesc { Dimension = 1, Width = size, Height = 1, DepthOrArraySize = 1, MipLevels = 1, SampleCount = 1, Layout = 1, Flags = flags };
         nint r;
         Check(((delegate* unmanaged<nint, HeapProperties*, int, ResourceDesc*, int, void*, Guid*, nint*, int>)V(_device, 27))(_device, &heap, 0, &desc, state, null, Ptr(IID_ID3D12Resource), &r), "CreateCommittedResource");
         return r;
@@ -287,6 +300,7 @@ internal sealed unsafe class D3D12Presenter : IPresenter
         if (_device == 0) return;
         WaitIdle();
         foreach (var b in _back) if (b != 0) Release(b);
+        foreach (var o in (nint[])[_data, _dataUpload, _layers, _layerBack, _computeSig, .. _programs]) if (o != 0) Release(o);
         foreach (var o in new[] { _upload, _readback, _texture, _srvHeap, _rtvHeap, _pso, _rootSig, _swap, _list, _alloc, _fence, _queue, _device, _factory })
             if (o != 0) Release(o);
         CloseHandle(_event);
@@ -352,6 +366,7 @@ internal sealed unsafe class D3D12Presenter : IPresenter
         [FieldOffset(0)] public int ParameterType;
         [FieldOffset(8)] public uint NumDescriptorRanges;
         [FieldOffset(16)] public DescriptorRange* DescriptorRanges;
+        [FieldOffset(16)] public uint Constants;           // of type 1; register and space at 8 and 12
         [FieldOffset(24)] public int ShaderVisibility;
     }
     [StructLayout(LayoutKind.Sequential)] private struct StaticSampler { public int Filter, AddressU, AddressV, AddressW; public float MipLODBias; public uint MaxAnisotropy; public int ComparisonFunc, BorderColor; public float MinLOD, MaxLOD; public uint ShaderRegister, RegisterSpace; public int ShaderVisibility; }

@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Jus.Gpu\Jus.Gpu.csproj" />
     <ProjectReference Include="..\..\src\Jus.Game\Jus.Game.csproj" />
     <ProjectReference Include="..\..\src\Jus.Nds\Jus.Nds.csproj" />
     <ProjectReference Include="..\..\src\Jus.Net\Jus.Net.csproj" />

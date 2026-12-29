@@ -113,7 +113,7 @@ public sealed partial class BattleScene
             var s = live[i];
             if (s.NotesAsleep || s.Notes is not { } t || s.Node is not { } n || s.Move is not { } m) continue;
             if (!_hitStop.Runs(0x10u << s.Player)) continue;                        // group 0x10 << player (FUN_02155658)
-            t.Update(n.Sprite.Frame, m, n.FacingLeft);
+            t.Update(n.Sprite, n.Sprite.Ended, m, n.FacingLeft);
         }
     }
 
@@ -200,12 +200,7 @@ public sealed partial class BattleScene
                 catch (FileNotFoundException) { }
                 break;
             case 0x13:                                                                  // FUN_02078618: benched battle koma get up
-                if (deck is null) break;
-                foreach (var k in deck.Nodes)
-                {
-                    int fl = k.Flags;
-                    if ((fl & 0x4000) == 0 && (fl & 0x2000) == 0 && k.Kind == 0 && (fl & 1) == 0) k.Flags = fl & ~0x1000;
-                }
+                deck?.BenchedUp();
                 break;
             case 0x14:                                                                  // FUN_0216650C(chara +0x1A8, 0x021710E4[a5])
                 if (_items is null || _tables is null || FighterObject(player)?.Col is not { } oc || (uint)a5 >= 4) break;
@@ -286,7 +281,7 @@ public sealed partial class BattleScene
             sup.Notes = track;
             sup.Obj!.Notes = track;
             track.Watch = new BattleNoteWatchHost(() => sup.Obj?.Col?.Flags78 ?? 0,     // track +0x7C = the support object
-                d => sup.Obj?.Col is { } c && BattleStageEdge.EdgeWithin(c, d), l => sup.Obj?.SetFacing(l));
+                d => sup.Obj?.Col is { } c && BattleStageEdge.EdgeWithin(c, d), l => sup.Obj?.SetFacing(l), () => sup.Obj?.Col);
             try
             {
                 var table = s._tables?.ReadRange(BattleNoteBranch.TableAddress, BattleNoteBranch.TableLength);
@@ -306,7 +301,7 @@ public sealed partial class BattleScene
                 if ((old & 0x400000) != 0) ClearCol3C(sup.Obj!, 0x20000000);
             };
             track.SetMotion(sup.Node!.Sprite.MotionId);
-            track.Update(sup.Node.Sprite.Frame, sup.Move!, sup.Node.FacingLeft);         // FUN_02155688 at creation
+            track.Update(sup.Node.Sprite, sup.Node.Sprite.Ended, sup.Move!, sup.Node.FacingLeft);   // FUN_02155688 at creation
         }
 
         public void ClearSupportShots(BattleSupportObject sup) => s.ClearSupportShots(sup);

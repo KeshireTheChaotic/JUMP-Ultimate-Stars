@@ -112,8 +112,8 @@ public sealed class BattleNoteTrack
     /// <summary>The notes of types 0, 2, 3 and 4 (<see cref="BattleNoteActions"/>, <see cref="BattleNoteCommands"/>).</summary>
     public event Action<BattleNote>? Note;
     /// <summary>FUN_021554E0 on a motion change, with the old +0x90: bit 0x100000 shows the sprite again (vfunc 0xD8(1)),
-    /// 0x200000 clears the move object's no-gravity bit 2, 0x400000 FUN_0207CEC8(col, 0x20000000); 0x1000000
-    /// (FUN_02155604) and 0x800000 (FUN_0207D11C) are not ported.</summary>
+    /// 0x200000 clears the move object's no-gravity bit 2, 0x400000 FUN_0207CEC8(col, 0x20000000). The track
+    /// itself undoes 0x1000000 (FUN_02155604) and 0x800000 (FUN_0207D11C) on its object's collision.</summary>
     public event Action<uint>? Reset;
     /// <summary>+0x90 bit 0x10000000: the motion is over for the note track (set at the motion end, or by note type 3
     /// sub 1, FUN_0215693C); FUN_02155620 reads it.</summary>
@@ -133,9 +133,13 @@ public sealed class BattleNoteTrack
     /// set); null = no watches.</summary>
     public BattleNoteWatchHost? Watch { get; set; }
 
-    /// <summary>The motion time was moved from outside (the motion controller's vfunc 0xEC → 0x0201F9B8 sets the current and
-    /// previous time both): the next update reads the notes after <paramref name="frame"/>.</summary>
-    public void SyncFrame(int frame) => _lastFrame = frame;
+    /// <summary>FUN_02155604(object, on): collision +0x78 bit 0x4000000, stop at the edge of the floor
+    /// (<see cref="BattleStageEdge"/>).</summary>
+    private void EdgeStop(bool on)
+    {
+        if (Watch?.Collision?.Invoke() is not { } col) return;
+        if (on) col.Flags78 |= 0x4000000; else col.Flags78 &= 0xFBFFFFFF;
+    }
 
     /// <summary>FUN_021554E0 on a motion change: load its notes and restart.</summary>
     public void SetMotion(int motionId)
@@ -146,6 +150,8 @@ public sealed class BattleNoteTrack
         Flags = 0;
         _holdFrames = 0; _holdVx = _holdVy = 0;
         Reset?.Invoke(old);
+        if ((old & 0x1000000) != 0) EdgeStop(false);
+        if ((old & 0x800000) != 0) Watch?.Collision?.Invoke()?.PassFloors(false);
         Branch?.Reset();                                                         // slots +1 = −1, +0xA2 = 0, +0xA1 = 0
         MotionId = motionId;
         _notes = Read(_set, motionId);
@@ -153,11 +159,27 @@ public sealed class BattleNoteTrack
     }
 
     /// <summary>
-    /// One update at motion frame <paramref name="frame"/>: dispatch the notes whose frame was reached since the
-    /// last call, then apply the held velocity when the frame changed. <paramref name="facingLeft"/> mirrors the
-    /// x velocities (FUN_02155C9C).
+    /// One update on the sprite's motion time: the notes in it (<see cref="Update(int, int, BattleMoveObject, bool)"/>), then
+    /// the end flag: a finished motion (vfunc 0x68) sets +0x90 bit 0x10000000, which the states, whose task runs before this
+    /// one, see a frame later.
     /// </summary>
-    public void Update(int frame, BattleMoveObject move, bool facingLeft)
+    public void Update(Engine.Ov06CharaSprite sprite, bool ended, BattleMoveObject move, bool facingLeft)
+    {
+        if ((Flags & MotionStopped) != 0) return;
+        Update(sprite.Frame, sprite.PreviousFrame, move, facingLeft);
+        if (ended) Flags |= MotionStopped;
+    }
+
+    /// <summary>The same with only a frame number: the time before is the one of the last call.</summary>
+    public void Update(int frame, BattleMoveObject move, bool facingLeft) => Update(frame, _lastFrame, move, facingLeft);
+
+    /// <summary>
+    /// The notes at motion time <paramref name="frame"/> with the time before the last step <paramref name="prev"/>
+    /// (controller +0x38 / +0x3C, FUN_02020258 / FUN_02020064): the keys after prev up to the time; the keys at the time when
+    /// both are equal (a jump or a loop); those from the time up to before prev, newest first, when it went back. Then the
+    /// held velocity when the time changed. <paramref name="facingLeft"/> mirrors the x velocities (FUN_02155C9C).
+    /// </summary>
+    public void Update(int frame, int prev, BattleMoveObject move, bool facingLeft)
     {
         if ((Flags & MotionStopped) != 0) return;                                  // FUN_02155688: nothing while +0x90 bit 0x10000000
         // the slot pass, then the jump through vfunc 0xEC (before the notes are read, so they come from the new time)
@@ -167,24 +189,21 @@ public sealed class BattleNoteTrack
             int target = b.Evaluate(Flags, w);
             if (target != -1) jump = JumpToMarker?.Invoke(target);
         }
-        int prev = Math.Max(frame - 1, 0);                                         // controller +0x3C (the time before the last step)
-        if (jump is { } j) frame = j.Frame;
+        if (jump is { } j)
+        {
+            if (!j.CurrentOnly) prev = j.Frame;                                    // vfunc 0xB8 / 0xBC
+            frame = j.Frame;
+        }
         // the notes are read only when the time differs from +0x98 · 0x1000 (FUN_02155998)
         if (frame == _lastFrame) return;
-        if (jump is { CurrentOnly: true })
+        if (frame < prev)
         {
-            // current < previous (FUN_02020258 / FUN_02020064): the keys in [current, previous), newest first
             for (int i = _notes.Count - 1; i >= 0; i--)
                 if (_notes[i].Frame >= frame && _notes[i].Frame < prev) Dispatch(_notes[i], move, facingLeft);
         }
-        else if (jump is not null)
-        {
-            foreach (var n in _notes)                                              // current == previous: the keys at it
-                if (n.Frame == frame) Dispatch(n, move, facingLeft);
-        }
         else
             foreach (var n in _notes)
-                if (n.Frame > _lastFrame && n.Frame <= frame) Dispatch(n, move, facingLeft);
+                if (n.Frame == frame || n.Frame > prev && n.Frame < frame) Dispatch(n, move, facingLeft);
         _lastFrame = frame;
         if (Watch is { } h)
         {
@@ -235,8 +254,9 @@ public sealed class BattleNoteTrack
                 if (n.S16(2) == 0) move.Flags &= ~BattleMoveObject.FlagNoGravity;
                 else move.Flags |= BattleMoveObject.FlagNoGravity;
                 break;
-            case 2:                                              // 0x02156630 (+ FUN_02155604, not ported)
+            case 2:                                              // 0x02156630
                 if (n.S16(2) != 0) Flags |= 0x1000000;
+                EdgeStop(n.S16(2) != 0);
                 break;
             case 3:                                              // 0x0215669C
                 if (n.S8(2) != 0)
@@ -259,8 +279,9 @@ public sealed class BattleNoteTrack
                 Flags = n.S16(2) == 0 ? Flags | 0x10000 : Flags & ~0x10000u;
                 Flags &= ~0x20000u;
                 break;
-            case 6:                                              // 0x02156664 (+ FUN_0207D11C, not ported)
+            case 6:                                              // 0x02156664
                 if (n.S16(2) != 0) Flags |= 0x800000;
+                Watch?.Collision?.Invoke()?.PassFloors(n.S16(2) != 0);
                 break;
             case 7:                                              // 0x02156794
                 Flags = n.S16(2) == 0 ? Flags | 0x40000 : Flags & ~0x40000u;
@@ -270,10 +291,12 @@ public sealed class BattleNoteTrack
     }
 }
 
-/// <summary>The note track's object (+0x7C) as the type-1 watches see it: collision +0x78, FUN_020838C4 and
-/// FUN_02083950.</summary>
-public sealed class BattleNoteWatchHost(Func<uint> contact78, Func<uint, bool> edgeWithin, Action<bool> setFacing)
+/// <summary>The note track's object (+0x7C) as the type-1 notes and watches see it: collision +0x78, FUN_020838C4,
+/// FUN_02083950 and the collision itself (+0x10; null while it has none).</summary>
+public sealed class BattleNoteWatchHost(Func<uint> contact78, Func<uint, bool> edgeWithin, Action<bool> setFacing,
+    Func<BattleHitObject?>? collision = null)
 {
+    public Func<BattleHitObject?>? Collision { get; } = collision;
     public Func<uint> Contact78 { get; } = contact78;
     public Func<uint, bool> EdgeWithin { get; } = edgeWithin;
     public Action<bool> SetFacing { get; } = setFacing;

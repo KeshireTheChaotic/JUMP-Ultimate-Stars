@@ -168,5 +168,6 @@ public sealed class MoviePlayer
         }
     }
 
-    public void Draw(IScreen screen) => _frame.AsSpan().CopyTo(screen.Pixels);
+    public void Draw(IScreen screen) =>
+        Gfx.Blit(screen, new Texels(_frame, 32, false, 0, IScreen.Width, false), new([]), 0, 0, IScreen.Width, IScreen.Height);
 }

@@ -1,112 +1,105 @@
-using Jus.Game.Assets;
 using Jus.Game.Engine;
-using Jus.Game.Scenes.Ov00;
-using Jus.Game.Scenes.Ov01;
 
 namespace Jus.Game.Scenes.Ov03;
 
-/// <summary>JARBAftSel_AddSub 0x02158ABC, jobs 0x11/12/13.
-/// The mode determines menu motions (0x0215D530), help messages (0x0215D554),
-/// and direct-exit byte (0x0215E73D + 3 + mode*3 + slot). 0x02159B08 writes the host's direct byte.
-/// The left-hand emblem 0x830005 sits at (59, 96) on the direction plate (0x021591F4), so it slides in with it, and turns once
-/// clockwise every 0x78 frames: "2DRot" keys 0/0x4000/0x8000/0xC000/0x10000 at frames 0/0x1E/0x3C/0x5A/0x78, linear, looping.
+/// <summary>
+/// Jobs 0x11..0x13, the choice after a match: <c>JArenaRankBtlAfterSelect::JARBAftSel_AddSub</c> 0x02158ABC
+/// (<see cref="JArenaDirectionPage"/> has the common part). Mode = job − 0x11.
+/// - Emblem 0x830005; CommonInfo 7 (mode 1: 8), help messages of table 0x0215D554 (3 per mode, −1 = none).
+/// - Items 0x820000 + table 0x0215D530 (3 per mode, −1 = none) at (168, 76 + 32·i), mode 2 at (168, 64 + 32·i) [0x82], 4 frames
+///   apart, linked in a ring; when an item has arrived the first one takes the focus (0x02159A70). Input is off until the last one
+///   is there (0x02159980 / 0x02159990). There is no back button.
+/// - Focus skin 0x02159C38: 0x820013 at (0, 1) [0x81], in front of the item; its palette colours 0x21..0x26 glow to 0x8DF in 30
+///   steps (CommonPaletteAnime kind 5).
+/// - Decide: SE 0x78/0 and lock (0x02159AF0), then 0x02159B08: the host's direct byte = table 0x0215E740 (3 per mode), cursor 0,
+///   leave; the end 0x02159828 ends the job with next 0x21.
 /// </summary>
-public sealed class JArenaAfterSelectJob : IJArenaJob
+public sealed class JArenaAfterSelectJob : JArenaDirectionPage
 {
-    private readonly JArenaScene _host;
-    private readonly JusGame _game;
-    private readonly TileBackground _bg,_direction;
-    private readonly (DstxBank Bank, AlmtMotionSet Motions) _items,_emblem;
-    private readonly SpriteActor _emblemActor;
-    private readonly CommonInfo _info;
-    private readonly PadRepeat _repeat=new();
     private readonly int _mode;
-    private static readonly int[][] Motions = [[0x14,0x17],[0x14,0x17],[0x14,0x15,0x16]];
-    private static readonly int[][] DirectCodes = [[1,4],[1,4],[1,2,3]];
-    private int _phase,_frame,_slide=8,_delay,_selected;
-    public int Cursor { get; private set; }
-    public bool InputEnabled => _phase==1 && _slide==0;
-    public int ItemCount => Motions[_mode].Length;
-    public JArenaAfterSelectJob(JArenaScene host,int job)
+    private readonly SpriteWidget[] _items;                                   // +0x3C
+    private readonly SpriteWidget _skin;
+    private readonly PaletteAnimation _glow;                                  // +0x50
+    private readonly PadRepeat _pad = new();
+    private int _direct;
+
+    /// <summary>The focused item (0 before one has the focus).</summary>
+    public int Cursor => Math.Max(0, Array.FindIndex(_items, it => (it.State.Flags & 1) != 0));
+    public bool InputEnabled => (Plates.State.Flags & 1) != 0 && Allowed(Plates) && _items.All(it => (it.State.Flags & 4) == 0);
+    public int ItemCount => _items.Length;
+
+    public JArenaAfterSelectJob(JArenaScene host, int job) : base(host, 5, job == 0x12 ? 8 : 7)
     {
-        _host=host;_game=host.Game;_mode=job-0x11;
-        var r=new ResourceManager(_game.Platform.Assets);
-        r.Mount("JArena/JArena.aar");
-        r.Mount("JArena/dir_obj00.aar");
-        r.Mount("JArena/dir_obj01.aar");
-        r.Mount("Common/button.aar");
-        _bg=VsSceneArt.Background(r,"info/bg");
-        _direction=VsSceneArt.Background(r,"JArena/direction");
-        _items=VsSceneArt.Bank(r,0x820000);
-        _emblem=VsSceneArt.Bank(r,0x830000);
-        _emblemActor=new(_emblem.Bank,_emblem.Motions,0x830005){Y=96};
-        _info=new CommonInfo(_game,_mode==1?8:7,-1,title: 1);
-        ShowInfo();
-        _game.Fade.Start(FadeKind.FromBlack,1);
-    }
-    /// <summary>FUN_02159C04: the help message of the focused item, table 0x0215D554 (3 per mode, -1 = none).</summary>
-    private void ShowInfo()
-    {
-        if(JArenaScene.Message(_game,0x0215D554+(uint)_mode*0xC,Cursor) is >=0 and var message)_info.Show(message);
-    }
-    private int Y(int item)=>(_mode==2?64:76)+item*32;
-    private void Focus(int item)
-    {
-        if(item==Cursor)return;
-        Cursor=item;
-        ShowInfo();
-        _game.Platform.Sound.PlayEffect(0x78,3);
-    }
-    private void Decide()
-    {
-        _selected=DirectCodes[_mode][Cursor];
-        _phase=2;_delay=4;
-        _game.Platform.Sound.PlayEffect(0x78,0);
-    }
-    public void Update()
-    {
-        ++_frame;
-        var p=_game.Platform;
-        var input=p.Input;
-        uint keys=(uint)input.Trigger|_repeat.Update((uint)input.Held);
-        if(_phase==0)
+        _mode = job - 0x11;
+        _glow = new PaletteAnimation(Art.Bank.Texture, 0x21, 6, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
+        Plates.ChildDelay = 4;
+        Plates.State.OnStart(0x10, () => SetInput(Plates, false));
+        Plates.State.OnEnd(0x10, () => SetInput(Plates, true));
+        var items = new List<SpriteWidget>();
+        for (int i = 0; i < 3; i++)
         {
-            if(_game.Fade.Step())_phase=1;
+            int motion = JArenaScene.Message(Game, 0x0215D530, _mode * 3 + i), index = i;
+            if (motion < 0) continue;
+            var it = AddSliding(motion, 0xA8, ItemY(i), 0x82);
+            it.State.OnStart(1, () => ShowInfo(index));                       // 0x02159BC8
+            it.State.OnStart(4, () => { Game.Platform.Sound.PlayEffect(0x78, 0); AlWidgetState.InputLockAll = true; });
+            it.State.OnEnd(4, () => { _direct = DirectByte(index); Leave(); });
+            it.State.OnEnd(0x10, () => { if (index == 0) it.State.SetState(it, 1); else it.State.ClearState(it, 1); });
+            items.Add(it);
         }
-        else if(_phase==1)
+        _items = [.. items];
+        _skin = Stage.Add(new SpriteWidget(Art.Bank, Art.Motions, 0x820013) { Layer = SpritePlane, DrawPrio = 0x81 << 12 });
+        _skin.X = 0x180000;
+        _skin.Y = 0x100000 + 0x1000;
+        ShowInfo(0);
+        Open();
+    }
+
+    private int ItemY(int item) => (_mode == 2 ? 0x40 : 0x4C) + 0x20 * item;
+
+    private int DirectByte(int item) => Game.Tables is { } t ? t.ReadRange(0x0215E740u + (uint)(_mode * 3 + item), 1)[0] : 0;
+
+    /// <summary>FUN_02159C04.</summary>
+    private void ShowInfo(int item)
+    {
+        if (JArenaScene.Message(Game, 0x0215D554, _mode * 3 + item) is >= 0 and var message) Info.Show(message);
+    }
+
+    protected override void DirectionShown()
+    {
+        base.DirectionShown();
+        Plates.State.SetState(Plates, 1);                                     // 0x02159A18
+    }
+
+    protected override void HandleInput(InputState input)
+    {
+        uint trg = (uint)input.Trigger, keys = trg | _pad.Update((uint)input.Held);
+        if (!InputEnabled || _items.Length == 0) return;
+        int n = _items.Length, focused = Cursor;
+        for (int i = 0; i < n; i++)                                           // box 0x0215E738
         {
-            if(_slide>0)--_slide;
-            else
-            {
-                if((keys&(uint)PadButtons.Up)!=0)Focus((Cursor+ItemCount-1)%ItemCount);
-                else if((keys&(uint)PadButtons.Down)!=0)Focus((Cursor+1)%ItemCount);
-                if((input.Trigger&PadButtons.A)!=0)Decide();
-                else for(int i=0;i<ItemCount;i++)                                         // box 0x0215E738 (0x0215DA20); there is no B
-                    if(JArenaScene.Touches(input,168,Y(i),(-0x32,-0xC,0x32,0xE))){if(i==Cursor)Decide();else Focus(i);break;}
-            }
-        }
-        else if(_phase==2 && --_delay<=0)
-        {
-            _game.Fade.Start(FadeKind.ToBlack,1);_phase=3;
-        }
-        else if(_phase==3 && _game.Fade.Step())
-        {
-            _host.EndDirectJob(0x11+_mode,_selected);
+            if (!JArenaScene.Touches(input, _items[i].X >> 12, _items[i].Y >> 12, (-0x32, -0xC, 0x32, 0xE))) continue;
+            if (i == focused) _items[i].State.SetState(_items[i], 4);
+            else MoveFocus(i);
             return;
         }
-        _info.Update();
-        _bg.ScrollX=-(_frame>>2);_bg.ScrollY=_frame>>2;
-        _bg.Draw(p.BottomScreen);
-        _direction.DrawAt(p.BottomScreen,-32*_slide,0);
-        _emblemActor.X=59-32*_slide;
-        _emblemActor.Rotation=LinearInterpolator.Vector(0,0x10000,_frame%0x78,0,0x78);
-        _emblemActor.Update();_emblemActor.Draw(p.BottomScreen);
-        for(int i=0;i<ItemCount;i++)
-        {
-            int x=168+24*_slide;
-            if(i==Cursor)VsSceneArt.Draw(_items,0x820013,x,Y(i)+1,p.BottomScreen);
-            VsSceneArt.Draw(_items,0x820000+Motions[_mode][i],x,Y(i),p.BottomScreen);
-        }
-        _info.Draw(p.TopScreen);
+        if ((keys & 1) != 0) MoveFocus((focused + n - 1) % n);
+        else if ((keys & 2) != 0) MoveFocus((focused + 1) % n);
+        else if ((trg & 0x10) != 0) _items[focused].State.SetState(_items[focused], 4);
     }
+
+    private void MoveFocus(int to)
+    {
+        Game.Platform.Sound.PlayEffect(0x78, 3);
+        _items[to].State.SetState(_items[to], 1);
+    }
+
+    protected override void AfterStage()
+    {
+        int f = Array.FindIndex(_items, it => (it.State.Flags & 1) != 0);
+        if (f >= 0) { _skin.X = _items[f].X; _skin.Y = _items[f].Y + 0x1000; }   // 0x02159CE4
+        _glow.Update();
+    }
+
+    protected override void Finish() => Host.EndDirectJob(0x11 + _mode, _direct);
 }

@@ -1,3 +1,5 @@
+using Jus.Game.Engine;
+
 namespace Jus.Game.Assets;
 
 /// <summary>
@@ -21,34 +23,19 @@ public static class DstxBgBlock
     /// <summary>Draws block cell <paramref name="cell"/> of <paramref name="bank"/> with its top-left at pixel (x, y), with
     /// <paramref name="paletteBgra"/> (16 entries per palette).</summary>
     /// <param name="entryBase">The cell's u16 entry (<see cref="ReadEntry"/>).</param>
-    public static void Draw(IScreen screen, DstxBank bank, int cell, int entryBase, int x, int y, ReadOnlySpan<uint> paletteBgra)
+    public static void Draw(IScreen screen, DstxBank bank, int cell, int entryBase, int x, int y, uint[] paletteBgra)
     {
         if ((uint)cell >= (uint)bank.Blocks.Count) return;
         var blk = bank.Blocks[cell];
         var tex = bank.Texture;
-        var px = screen.Pixels;
         var data = bank.BlockData(cell);
-        for (int ty = 0; ty < blk.Height; ty++)
-            for (int tx = 0; tx < blk.Width; tx++)
-            {
-                int i = ty * blk.Width + tx, entry = entryBase + (data is not null ? data[i] : i);
-                int tile = entry & 0x3FF, pal = (entry >> 12) + tex.FirstPalette & 0xF;
-                bool hf = (entry & 0x400) != 0, vf = (entry & 0x800) != 0;
-                for (int py = 0; py < 8; py++)
-                {
-                    int sy = y + ty * 8 + py;
-                    if ((uint)sy >= IScreen.Height) continue;
-                    for (int pxl = 0; pxl < 8; pxl++)
-                    {
-                        int sx = x + tx * 8 + pxl;
-                        if ((uint)sx >= IScreen.Width) continue;
-                        int c = tex.Pixel(tile, hf ? 7 - pxl : pxl, vf ? 7 - py : py);
-                        if (c == 0) continue;
-                        int ink = tex.Is8Bpp ? c : pal * 16 + c;
-                        if ((uint)ink < (uint)paletteBgra.Length) px[sy * IScreen.Width + sx] = paletteBgra[ink];
-                    }
-                }
-            }
+        var entries = new ushort[blk.Width * blk.Height];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            int entry = entryBase + (data is not null ? data[i] : i);
+            entries[i] = (ushort)(entry & 0xFFF | (tex.Is8Bpp ? 0 : ((entry >> 12) + tex.FirstPalette & 0xF) << 12));
+        }
+        Gfx.Tiles(screen, new(tex.TileData, tex.TileBits, paletteBgra, entries, blk.Width, blk.Height) { RefX = -x * 0x100, RefY = -y * 0x100 });
     }
 
     /// <summary>The u16 entry of block cell <paramref name="cell"/> in the raw DSTX bytes (+0xA + 4·cell; its tile bits are

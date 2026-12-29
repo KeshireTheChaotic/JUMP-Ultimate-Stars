@@ -55,7 +55,20 @@ public sealed class VsCpuFlowTests
         Press(PadButtons.Right);
         Assert.Equal(4, Assert.IsType<VsRuleSelectScene>(game.Director.Current).Focus);
         for (int count = 1; count < cpuCount; count++) Press(PadButtons.A);
-        Press(PadButtons.Start, 30);
+        Press(PadButtons.Start);
+        for (int n = 0; game.Director.Current is not BattleLoading && n < 60; n++) Frames(1);
+        var loading = game.Comm.Wrappers.Loading;                  // Battle_Add: two frames with the loading icon on black
+        Assert.True(loading is { Visible: true, Position: (0xF7, 0xB7) });
+        Assert.Equal(0, platform.TopScreen.Brightness);
+        var screen = platform.TopScreen.Pixels.ToArray();
+        Assert.Contains(screen, p => p != 0xFF000000);
+        for (int i = 0; i < screen.Length; i++)
+            Assert.True(screen[i] == 0xFF000000 || i % IScreen.Width >= 0xEF && i / IScreen.Width >= 0xAF);
+        Frames(1);
+        Assert.IsType<BattleLoading>(game.Director.Current);
+        Frames(1);
+        Assert.False(loading.Visible);
+        Frames(20);
         var battle = Assert.IsType<BattleScene>(game.Director.Current);
         Assert.Equal(cpuCount + 1, battle.Fighters.Count);
         Assert.All(battle.Fighters, f => Assert.NotNull(f?.Chara));

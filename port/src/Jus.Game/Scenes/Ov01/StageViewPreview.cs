@@ -54,7 +54,7 @@ public sealed class StageViewPreview
 
     private readonly List<(TileBackground Bg, int X, int Y, int Priority, int Index)> _layers = [];
     private readonly BattleStageLayerView _layerView = new();
-    private readonly BattleLayerBuffer _band = new();
+    private readonly DsSurface[] _bands = [new(), new(), new(), new()];
     private readonly short[] _points;
     private readonly int _pointCount, _speed;
     private readonly short _maxX, _maxY, _minX, _minY;               // +0x9C, +0x9E, +0xA0, +0xA2
@@ -493,32 +493,20 @@ public sealed class StageViewPreview
             return;
         }
         // priority bands (FUN_02085314): the layers' order changes from line to line
-        var order = new (int Priority, int Index)[IScreen.Height, _layers.Count];
-        for (int i = 0; i < _layers.Count; i++)
+        var stack = new LayerStack { Backdrop = TileBackground.Black };
+        foreach (var l in _layers)
         {
-            var band = Bands(_layers[i].Index);
-            int priority = band?.Priority ?? _layers[i].Priority, next = 0;
+            var band = Bands(l.Index);
+            int priority = band?.Priority ?? l.Priority, next = 0;
             for (int y = 0; y < IScreen.Height; y++)
             {
                 while (band is not null && next < band.PriorityLines.Count && band.PriorityLines[next].Line <= y)
                     priority = band.PriorityLines[next++].Priority;
-                order[y, i] = (priority, _layers[i].Index);
+                stack.Priority[l.Index * IScreen.Height + y] = (byte)priority;
             }
+            (stack.Bg[l.Index] = _bands[l.Index]).Clear(0);
+            Layer(_bands[l.Index], l);
         }
-        var top = new int[IScreen.Width * IScreen.Height];
-        Array.Fill(top, int.MaxValue);
-        for (int i = 0; i < _layers.Count; i++)
-        {
-            _band.Clear(0);
-            Layer(_band, _layers[i]);
-            var px = screen.Pixels;
-            for (int p = 0; p < top.Length; p++)
-            {
-                if (_band.Data[p] == 0) continue;
-                var (priority, index) = order[p / IScreen.Width, i];
-                int key = priority * 4 + index;                                        // lower = in front
-                if (key < top[p]) { top[p] = key; px[p] = _band.Data[p]; }
-            }
-        }
+        Gfx.Compose(screen, stack);
     }
 }

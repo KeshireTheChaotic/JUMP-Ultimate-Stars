@@ -44,10 +44,12 @@ public static class DeckSaveData
     /// <summary>FUN_02076bbc into deck <paramref name="index"/> of the image.</summary>
     public static void StoreDeck(Span<byte> image, int index, ComicDeck deck) => deck.Store(Deck(image, index));
 
-    /// <summary>The temporary deck at 0x020AFF4C (FUN_02070d14(0)): a .bss record outside the save, used for a
-    /// new deck and for the test battle (DeckMake hi byte 1 → battle entry 0xB → back). Kept per game
-    /// instance here until GameGlobals has a field for it.</summary>
-    public static byte[] TempDeck(GameGlobals globals) => Temp.GetValue(globals, _ => new byte[ComicDeck.RecordSize]);
+    /// <summary>The temporary decks 0x020AFF4C + i·0x5C (FUN_02070d14(i)): .bss records outside the save. 0 = the player's:
+    /// a new deck, and the deck of the test battle (DeckMake hi byte 1 → battle entry 0xB → back); 1 = the test battle's
+    /// opponent (0x020AFFA8, filled by FUN_020708E4 source 6). Kept per game instance here until GameGlobals has a
+    /// field for them.</summary>
+    public static byte[] TempDeck(GameGlobals globals, int i = 0) =>
+        Temp.GetValue(globals, _ => [new byte[ComicDeck.RecordSize], new byte[ComicDeck.RecordSize]])[i];
 
-    private static readonly ConditionalWeakTable<GameGlobals, byte[]> Temp = new();
+    private static readonly ConditionalWeakTable<GameGlobals, byte[][]> Temp = new();
 }

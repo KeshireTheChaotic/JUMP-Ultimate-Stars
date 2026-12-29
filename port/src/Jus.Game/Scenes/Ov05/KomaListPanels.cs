@@ -54,7 +54,7 @@ public sealed class KomaListPanels
     private readonly (DstxBank Bank,AlmtMotionSet Motions) _art,_series,_shape;
     private readonly AlftFont _font;
     private readonly JusGame _game;
-    private readonly DsSurface _underlay=new(),_paneSurface=new();
+    private readonly DsSurface _paneSurface=new();
     private readonly FocusFollow<object> _follow=new();
     private readonly byte[] _titles;
     private int _slide,_effectFrame,_exitMode;
@@ -368,23 +368,18 @@ public sealed class KomaListPanels
         for(int k=0;k<6;k++)if(_list.FilterActive(k)||open&&k==_tab)Block(_tabs,8+k,TabX(k),0,s);   // FUN_0215224C, +0x546
         for(int k=2;k<=5;k++)if(_listMode==1&&14+k<_tabs.Bank.Blocks.Count)Block(_tabs,14+k,TabX(k),0,s);
         bool modal=Mode is 2 or 3;
+        DsWindow? pane=null,tab=null;
         IScreen output=s;
-        DsScanline registers=DsScanline.Default;
         if(modal)
         {
             // FUN_0215ED18/0215EE88: WIN0/WIN1 layers 0x1F, effects off inside, effects on outside
-            DsWindow? pane=null,tab=null;
             if(Mode==2)pane=DsWindow.Clamped(196+SlideOffset,24,0x40,20*SortIds.Length+8);            // FUN_02152894
             else if(open)                                                                            // FUN_021532C4
             {
                 pane=DsWindow.Clamped(X(_tab)+2,Y(_tab)+Row(_tab,0xE),Row(_tab,0xB)-0x14,PaneHeight()+4);
                 tab=DsWindow.Clamped(TabX(_tab),_tabRecords[_tab].Y,_tabRecords[_tab].X1,_tabRecords[_tab].Y1);
             }
-            registers=DsScanline.Default with {Window0=pane,Window1=tab,
-                Inside0=new((DsLayers)0x1f,false),Inside1=new((DsLayers)0x1f,false),
-                Outside=new((DsLayers)0x1f,true),Blend=DsBlendMode.Darken,
-                First=(DsLayers)0x1e,Evy=DimAmount};
-            output.Pixels.CopyTo(_underlay.Pixels);
+            DsDisplay.DimGroup(output,DimAmount,pane,tab);                                        // everything but the 3D layer
             _paneSurface.Clear(0);s=_paneSurface;
         }
         if(Mode==1)VsSceneArt.Draw(_art,0x80002F,TabX(_tabFocus)+(_tabFocus==0?8:4),8,s);
@@ -429,7 +424,6 @@ public sealed class KomaListPanels
             if(_onClose)VsSceneArt.Draw(_art,0x800032,CloseX,CloseY-1,s);
             else VsSceneArt.Draw(_art,_tab==4?0x800031:0x800030,CellX(_cellCol),CellY(_cellRow),s);
         }
-        if(modal)DsDisplay.Compose(output,[new(DsLayers.Bg0,_paneSurface,0),
-            new(DsLayers.Bg1,_underlay,1)],0xFF000000,_=>registers);
+        if(modal)Gfx.Merge(output,_paneSurface);
     }
 }

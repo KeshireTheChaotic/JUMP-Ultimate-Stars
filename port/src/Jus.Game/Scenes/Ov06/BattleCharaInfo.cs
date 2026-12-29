@@ -14,7 +14,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// <item>+0x20 / +0x24 / +0x28 (u32): distance averages, +0x60 (s32) disadvantaged matchups, +0x6B frame counter,
 /// +0x6C first-pass flag, +0x64 (u16) frames with collision +0x158/+0x160 bit 0x2000 (FUN_021607FC);</item>
 /// <item>+0x2C (s32): frames (FUN_02156DDC); +0x30 (s32): stand frames (FUN_0215D3B4);</item>
-/// <item>+0x34 (u16): status frames (FUN_02158ED0, the status start — not translated in the port, see
+/// <item>+0x34 (u16): status frames (FUN_02158ED0, the status start,
 /// <see cref="AddStatusFrames"/>); +0x36 (u16, FUN_02158B20); +0x38 (u32) / +0x6A (FUN_021607C0);</item>
 /// <item>+0x3C dash (FUN_0215D91C), +0x3E / +0x52 koma switches, +0x46 (FUN_021574CC), +0x40 / +0x42 combo sum /
 /// attacks ended, +0x44, +0x48…+0x4E note inputs, +0x66 (0x02159EF8), +0x50 fast fall (FUN_0215E118), +0x54 guard
@@ -93,8 +93,7 @@ public sealed class BattleCharaInfo
         if (Raw[0x6A] != n) Raw[0x6A] = (byte)n;
     }
 
-    /// <summary>FUN_02158ED0 (status start, slot kind 1): +0x34 += the status's frames when the sum is below 0xFFFF.
-    /// The status start itself is not translated in the port, so nothing calls this yet.</summary>
+    /// <summary>FUN_02158ED0 (status start, slot kind 1): +0x34 += the status's frames when the sum is below 0xFFFF.</summary>
     public void AddStatusFrames(int frames)
     {
         int v = U16(0x34) + (ushort)frames;

@@ -13,8 +13,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// flags 0x0209FB84 / FBBC / FBF4; from 0x100 record (type − 0x100) of the character's chr/col/&lt;name&gt;.bin
 /// (BattlePrmData +0xC). A record whose byte 0 is 0 is a hurt box (+0x14 bit 0x20000000), otherwise an attack box
 /// (0x10000000); record +8 bits add the per-bit flags 0x0209FD44 / DC4 / E44.
-/// Not ported from FUN_0207D440: the type-6 counter (+0x14C), the box +0x18 bit 0x80, the +0x18 bit 0x10000
-/// neighbour mask, the +0x78 bits 0x10000/0x20000.
+/// The type-6 number of FUN_0207D440 (+0x28, manager +0x14C) belongs to the moving floors (BattleMapFloorCol.cs).
 /// </summary>
 public sealed class BattleColWorks(JusTables tables, byte[]? charaCol)
 {
@@ -80,15 +79,28 @@ public sealed class BattleColWorks(JusTables tables, byte[]? charaCol)
     /// <summary>FUN_0207D440 as the add-work callback of the engine (BattleColEngine.cs): the record for a new node of
     /// <paramref name="node"/>.Type with the object's +0x34 / +0x38 / +0x3C, appended to the object's record list (+8);
     /// node +0x18 bit 0x80 for types ≥ 0x100 unless +0x14 &amp; 0x2100; the object's body box (+0x70 / +0x74) becomes this
-    /// node when there is none yet or the record is a hurt box.
-    /// Not translated: the type-6 counter (+0x28), +0x78 bits 0x10000/0x20000 (record +4 is not modelled), object
-    /// +0x38 |= +0x18 &amp; 0x18, the +0x18 bit 0x10000 neighbour mask.</summary>
+    /// node when there is none yet or the record is a hurt box. An attack box that is the object's only record (+4 == 0: none
+    /// before it) lets the object pass through floors and walls: +0x78 |= 0x20000 without +0x18 bit 0x10, |= 0x10000 without
+    /// bit 8 (0x0207D718). With +0x18 bit 0x10000 only the objects this one holds can be hit (joint +0xC, 0x0207D7A8). The
+    /// caller does +0x38 |= +0x18 &amp; 0x18.</summary>
     public BattleHitBox MakeRecord(BattleColNode node, BattleHitObject owner, List<BattleHitBox> records,
         uint obj34, uint obj38, uint obj3C)
     {
         var (f14, f18, f1C, rec) = Flags(node.Type, obj34, obj38, obj3C);
         var box = new BattleHitBox { Owner = owner, Flags14 = f14, Flags18 = f18, Flags1C = f1C, Data = BattleAttackData.Parse(rec), List = records };
         records.Add(box);
+        if (node.Type != 6 && (f14 & 0x10000000) != 0 && records.Count == 1)
+        {
+            if ((f18 & 0x10) == 0) owner.Flags78 |= 0x20000;
+            if ((f18 & 8) == 0) owner.Flags78 |= 0x10000;
+        }
+        if ((f18 & 0x10000) != 0)
+        {
+            uint held = 0;
+            foreach (var j in owner.Joints)
+                if (!j.Faults("FUN_0207D440 (joint +0xC)")) held |= j.B.Flags34 & 0xFF;
+            if (held != 0) box.Flags1C = f1C & 0xFFFFFF00 | ~held & 0xFF;
+        }
         if (node.Type >= 0x100)
         {
             node.Flags18 |= 0x80;

@@ -9,7 +9,7 @@ namespace Jus.Game.Engine;
 public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motionId)
 {
     private SpriteMotion _motion = motions.Get(motionId);
-    private int _frame;
+    private SpriteMotionTime _time;
 
     public DstxBank Bank => bank;
     public int X { get; set; }
@@ -31,12 +31,12 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public int MotionId => _motion.Id;
     /// <summary>When set, this cell is drawn instead of the motion's (engine code that picks cells directly).</summary>
     public int? FixedCell { get; set; }
-    public int Cell => FixedCell ?? _motion.ValueAt(_frame);
-    public bool AtEnd => _frame >= _motion.Length;
+    public int Cell => FixedCell ?? _motion.ValueAt(_time.Frame);
+    public bool AtEnd => _time.Frame >= _motion.Length;
     /// <summary>The motion's "ended" flag (+0x28: vfunc 0x68 reads it, vfunc 0x70 sets it, vfunc 0x6C clears
     /// it). FUN_0201BDEC sets it when a non-looping motion's time passes its length; a looping motion never
     /// ends.</summary>
-    public bool Ended { get; private set; }
+    public bool Ended => _time.Ended;
     /// <summary>vfunc 0xA8 = 0x0204B00C: the loop flag (+0x32 bit 1).</summary>
     public bool Looping => _motion.Loop;
 
@@ -47,8 +47,7 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public void SetMotion(int id)
     {
         _motion = motions.Get(id);
-        _frame = 0;
-        Ended = false;
+        _time = default;
     }
 
     /// <summary>The motion part of FUN_021B7170: if it has not ended, end it (vfunc 0x70) and set the time to
@@ -56,20 +55,13 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public void JumpToEnd()
     {
         if (Ended) return;
-        Ended = true;
-        _frame = _motion.Length;
+        _time.Ended = true;
+        _time.Set(_motion.Length);
     }
 
-    /// <summary>Advance one frame: the motion time step FUN_0201BDEC (time +0x38 += speed +0x34, here one
-    /// frame). A motion without the ALMT loop flag (record +7 bit 0 → +0x32 bit 1, set in
-    /// jus_Class_0209cac0::vfunc_53 0x0201F11C) holds at its length once the time passes it (vfunc 0x70,
-    /// time = length · 0x1000; Title's 0x710001 is a 4-frame white flash that settles on the normal logo);
-    /// a looping one subtracts the length as soon as the time reaches it (FUN_02013A3C: time ≥ length).</summary>
-    public void Update()
-    {
-        if (!_motion.Loop && _frame + 1 > _motion.Length) Ended = true;        // vfunc 0x70
-        _frame = SpriteMotionClock.Step(_motion, _frame);
-    }
+    /// <summary>One motion step (<see cref="SpriteMotionTime.Step"/>); Title's 0x710001 is a 4-frame white flash that
+    /// settles on the normal logo.</summary>
+    public void Update() => _time.Step(_motion, _motion.Loop);
 
     /// <summary>Draw the current cell, scaled around the actor's origin. Earlier parts have higher OBJ
     /// priority, so they are drawn last.</summary>
@@ -83,10 +75,9 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
         if (cell < 0 || cell >= bank.Cells.Count) return;
         var parts = bank.Cells[cell];
         var tex = bank.Texture;
-        var px = screen.Pixels;
         if (Rotation is { } angle && (angle & 0xFFFF) != 0 && !tex.IsLinear && !tex.IsFrames)
         {
-            DrawAffine(px, parts, tex, angle);
+            DrawAffine(screen, parts, tex, angle);
             return;
         }
         double s = Scale, sv = ScaleY ?? s;
@@ -98,11 +89,7 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             int cos = LinearInterpolator.CosAngle(turn), sin = LinearInterpolator.SinAngle(turn);
             static int Mul(int p, int q) => (int)((long)p * q >> 12);
             Ov06CharaSprite.DrawQuads(screen, X, Y, parts, tex, (Mul(cos, sx), Mul(sin, sx), Mul(-sin, sy), Mul(cos, sy)),
-                false, false, false, (texel, dst) =>
-                {
-                    if (Colour != 0x7FFF) texel = Modulate(texel);
-                    return a >= 256 ? texel : Blend(texel, dst, a);
-                });
+                false, false, false, Colour, a);
             return;
         }
         // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
@@ -116,6 +103,7 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
         //   0x01FF82B8..C8), emit the parts in ascending order with MTX_TRANS z += 0x100 after each (FUN_020661C4),
         //   and add the part count to +0x4BC, so z grows along the draw walk; that walk draws the highest DrawPrio
         //   (the back) first (FUN_02031EAC), so a larger z is further front.
+        Span<short> columns = stackalloc short[IScreen.Width], lines = stackalloc short[IScreen.Height];
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
@@ -130,38 +118,47 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             int tilesPerRow = w / 8;
             int u0 = (part.Tile & 31) * 8, v0 = (part.Tile >> 5) * 8;
             // destination rectangle of this part
-            int x0 = (int)Math.Floor(X + part.X * s), y0 = (int)Math.Floor(Y + part.Y * sv);
-            int x1 = (int)Math.Ceiling(X + (part.X + w) * s), y1 = (int)Math.Ceiling(Y + (part.Y + h) * sv);
-            for (int dy = Math.Max(Math.Max(0,top), y0); dy < Math.Min(Math.Min(IScreen.Height,bottom), y1); dy++)
+            int x0 = Math.Max(Math.Max(0, left), (int)Math.Floor(X + part.X * s)), y0 = Math.Max(Math.Max(0, top), (int)Math.Floor(Y + part.Y * sv));
+            int x1 = Math.Min(Math.Min(IScreen.Width, right), (int)Math.Ceiling(X + (part.X + w) * s));
+            int y1 = Math.Min(Math.Min(IScreen.Height, bottom), (int)Math.Ceiling(Y + (part.Y + h) * sv));
+            if (x0 >= x1 || y0 >= y1) continue;
+            var cols = columns[..(x1 - x0)];
+            var rows = lines[..(y1 - y0)];
+            for (int i = 0; i < cols.Length; i++)
             {
-                int y = (int)Math.Floor((dy + 0.5 - Y) / sv) - part.Y;
-                if (y < 0 || y >= h) continue;
-                for (int dx = Math.Max(Math.Max(0,left), x0); dx < Math.Min(Math.Min(IScreen.Width,right), x1); dx++)
-                {
-                    int x = (int)Math.Floor((dx + 0.5 - X) / s) - part.X;
-                    if (x < 0 || x >= w) continue;
-                    // OBJ textures use 1D tile mapping; linear textures are a 2D region at (u0, v0)
-                    int sx = hflip ? w - 1 - x : x, sy = vflip ? h - 1 - y : y;
-                    int c = frame is not null
-                        ? FramePixel(frame, frameBase[k] + (sy >> 3) * tilesPerRow + (sx >> 3), sx & 7, sy & 7)
-                        : linear
-                        ? (twoBpp ? tex.PixelAt2Bpp(u0 + sx, v0 + sy) : tex.PixelAt(u0 + sx, v0 + sy))
-                        : tex.Pixel(part.Tile + (sy >> 3) * tilesPerRow + (sx >> 3), sx & 7, sy & 7);
-                    if (c == 0) continue;
-                    int index = tex.Is8Bpp ? c : part.Palette * 16 + c;
-                    if (index >= tex.Palette.Length) continue;
-                    ref uint dst = ref px[dy * IScreen.Width + dx];
-                    uint texel = Colour == 0x7FFF ? tex.Palette[index] : Modulate(tex.Palette[index]);
-                    dst = a >= 256 ? texel : Blend(texel, dst, a);
-                }
+                int x = (int)Math.Floor((x0 + i + 0.5 - X) / s) - part.X;
+                cols[i] = (short)(x < 0 || x >= w ? -1 : hflip ? w - 1 - x : x);
             }
+            for (int i = 0; i < rows.Length; i++)
+            {
+                int y = (int)Math.Floor((y0 + i + 0.5 - Y) / sv) - part.Y;
+                rows[i] = (short)(y < 0 || y >= h ? -1 : vflip ? h - 1 - y : y);
+            }
+            // OBJ textures use 1D tile mapping; linear textures are a 2D region at (u0, v0)
+            Texels texels;
+            if (frame is not null) texels = new(frame, 4, true, frameBase[k] * 64, tilesPerRow, true);
+            else if (linear)
+            {
+                texels = tex.LinearTexels(twoBpp);
+                Region(cols, u0, texels.Stride);
+                Region(rows, v0, tex.Height);
+            }
+            else texels = tex.TileTexels(part.Tile, tilesPerRow);
+            Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour, Alpha = a }, x0, cols, y0, rows);
         }
+    }
+
+    /// <summary>Texture positions of a part that starts at <paramref name="at"/>; past the texture there is nothing.</summary>
+    internal static void Region(Span<short> table, int at, int size)
+    {
+        foreach (ref short t in table)
+            if (t >= 0) t = (short)(at + t < size ? at + t : -1);
     }
 
     /// <summary>The affine path of jus_TagSPD2::vfunc_07 0x0203F5C8: the node matrix {cos, sin, -sin, cos} goes to an OAM
     /// parameter group as PA..PD in 8.8 (FUN_0204121C), each part's centre is turned about the node (20.12, rounded down) and
     /// the part is shown at double size (attribute 0 bits 8 and 9). The scale is not combined with it here.</summary>
-    private void DrawAffine(Span<uint> px, SpritePart[] parts, DsigImage tex, int angle)
+    private void DrawAffine(IScreen screen, SpritePart[] parts, DsigImage tex, int angle)
     {
         int m0 = LinearInterpolator.CosAngle(angle), m1 = LinearInterpolator.SinAngle(angle), m2 = -m1, m3 = m0;
         foreach (var part in parts)
@@ -171,41 +168,11 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             var (w, h) = DstxBank.Sizes[code];
             int cx = part.X + w / 2, cy = part.Y + h / 2;
             int left = X + (cx * m0 >> 12) + (cy * m2 >> 12) - w, top = Y + (cy * m3 >> 12) + (cx * m1 >> 12) - h;
-            for (int dy = Math.Max(0, top); dy < Math.Min(IScreen.Height, top + 2 * h); dy++)
-                for (int dx = Math.Max(0, left); dx < Math.Min(IScreen.Width, left + 2 * w); dx++)
-                {
-                    int rx = dx - left - w, ry = dy - top - h;
-                    int x = ((m0 >> 4) * rx + (m1 >> 4) * ry >> 8) + w / 2, y = ((m2 >> 4) * rx + (m3 >> 4) * ry >> 8) + h / 2;
-                    if ((uint)x >= w || (uint)y >= h) continue;
-                    int c = tex.Pixel(part.Tile + (y >> 3) * (w / 8) + (x >> 3), x & 7, y & 7);
-                    int index = tex.Is8Bpp ? c : part.Palette * 16 + c;
-                    if (c != 0 && index < tex.Palette.Length) px[dy * IScreen.Width + dx] = tex.Palette[index];
-                }
+            // pixel (dx, dy) of the double-size square shows texel (m·(dx − w, dy − h) >> 8) + the part's middle
+            Gfx.BlitAffine(screen, tex.TileTexels(part.Tile, w / 8), new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16),
+                left, top, left + 2 * w, top + 2 * h, w / 2 * 0x100 - (m0 >> 4) * w - (m1 >> 4) * h, h / 2 * 0x100 - (m2 >> 4) * w - (m3 >> 4) * h,
+                m0 >> 4, m1 >> 4, m2 >> 4, m3 >> 4, w, h);
         }
-    }
-
-    private static int FramePixel(byte[] frame, int tile, int x, int y)
-    {
-        int o = tile * 32 + y * 4 + (x >> 1);
-        return o < frame.Length ? (frame[o] >> ((x & 1) * 4)) & 0xF : 0;
-    }
-
-    /// <summary>((T + 1) · (V + 1) − 1) / 64 on 6-bit channels.</summary>
-    private uint Modulate(uint texel)
-    {
-        static int Six(int c) => c == 0 ? 0 : c * 2 + 1;
-        uint Ch(int shift, int vertex)
-        {
-            uint c = (uint)((Six((int)(texel >> shift + 3 & 0x1F)) + 1) * (Six(vertex & 0x1F) + 1) - 1 >> 7);
-            return c << 3 | c >> 2;
-        }
-        return 0xFF000000 | Ch(16, Colour) << 16 | Ch(8, Colour >> 5) << 8 | Ch(0, Colour >> 10);
-    }
-
-    private static uint Blend(uint src, uint dst, int a)
-    {
-        uint Ch(int shift) => (uint)((((src >> shift) & 0xFF) * a + ((dst >> shift) & 0xFF) * (256 - a)) >> 8);
-        return 0xFF000000 | Ch(16) << 16 | Ch(8) << 8 | Ch(0);
     }
 }
 
@@ -227,19 +194,72 @@ public static class CharaFrameSlots
     }
 }
 
-/// <summary>The AL motion time step FUN_0201BDEC for a forward motion at one frame per step.</summary>
-public static class SpriteMotionClock
+/// <summary>
+/// The time of a motion controller bound to an ALMT motion (jus_Class_0209cac0), at one frame per step. Read from the
+/// code 2026-12-29:
+/// <list type="bullet">
+/// <item>The motion task 0x0201C118 first evaluates the tracks at the current time (vfunc 0xCC), then steps, so what is
+/// drawn is the value of the time before the step (<see cref="Shown"/>).</item>
+/// <item>Step 0x0201BDEC: a looping motion (+0x32 bit 1) subtracts its length as soon as the time reaches it (FUN_02013A3C), and
+/// the time before becomes the same. Another one ends (vfunc 0x70, flag +0x28) and holds when the time would pass its
+/// length, so the flag comes one step after the last frame was reached.</item>
+/// <item>Then 0x0201F7EC: a time that comes into a marker FF8n, from another marker (+0x2E), goes back to FF0n (vfunc 0xEC),
+/// clears the end flag and evaluates again. Bit 2 of +0x32 (vfunc 0x100) lets one such marker pass.</item>
+/// </list></summary>
+public struct SpriteMotionTime
 {
-    /// <summary>Non-looping (+0x32 bit 1 clear): time += 1; past the length it is clamped to the length
-    /// (vfunc 0x70 = end). Looping: time += 1; when time ≥ length (FUN_02013A3C) time −= length.</summary>
-    public static int Step(SpriteMotion motion, int frame)
+    /// <summary>+0x38 and +0x3C, the time now and before the last step (in frames).</summary>
+    public int Frame { get; private set; }
+    public int Previous { get; private set; }
+    /// <summary>The time of the last evaluation.</summary>
+    public int Shown { get; private set; }
+    /// <summary>+0x28 (vfunc 0x68 reads it, 0x70 sets it, 0x6C clears it): the motion's task sleeps. FUN_020123D8 takes it off the run
+    /// list (FUN_0201199C) or puts it back, so the time stands still until the flag is cleared or another motion starts. The end of
+    /// a motion sets it, and so does battle state 0x12 for a frozen character (0x0215B0EC).</summary>
+    public bool Ended { get; set; }
+    /// <summary>+0x32 bit 2.</summary>
+    public bool PassMarker { get; set; }
+    /// <summary>The last step went back to a marker FF0n.</summary>
+    public bool LoopJumped { get; private set; }
+
+    /// <summary>vfunc 0xB8 (0x0201F9B8: the time before too) / 0xBC (0x0201BFF0: only the time); both evaluate at once.</summary>
+    public void Set(int frame, bool currentOnly = false)
     {
-        frame++;
-        if (motion.Loop)
+        if (Frame == frame) return;
+        Frame = Shown = frame;
+        if (!currentOnly) Previous = frame;
+    }
+
+    public void Step(SpriteMotion motion, bool loop)
+    {
+        LoopJumped = false;
+        if (Ended) return;
+        Previous = Shown = Frame;
+        Frame++;
+        if (loop)
         {
-            if (motion.Length > 0 && frame >= motion.Length) frame -= motion.Length;
+            if (motion.Length > 0 && Frame >= motion.Length) Previous = Frame -= motion.Length;
         }
-        else if (frame > motion.Length) frame = motion.Length;
-        return frame;
+        else if (Frame > motion.Length)
+        {
+            Frame = motion.Length;
+            Ended = true;
+        }
+        if (motion.Markers.Count == 0) return;
+        int marker = motion.Markers[motion.MarkerIndex(Frame)].Value;
+        if ((marker & 0xFFF0) != 0xFF80 || marker == motion.Markers[motion.MarkerIndex(Shown)].Value) return;
+        if (PassMarker) { PassMarker = false; return; }
+        Ended = false;
+        LoopJumped = true;
+        foreach (var (at, value) in motion.Markers)
+            if (value == (marker & 0xF | 0xFF00)) { Set(at); break; }
+    }
+
+    /// <summary>vfunc 0xFC = 0x0201C06C: go to the next marker FF8n after the one the time is in (vfunc 0xF4), so that the
+    /// motion leaves its loop. Without one nothing happens.</summary>
+    public void NextMarker(SpriteMotion motion)
+    {
+        for (int i = motion.MarkerIndex(Frame) + 1; i > 0 && i < motion.Markers.Count; i++)
+            if ((motion.Markers[i].Value & 0xFFF0) == 0xFF80) { Set(motion.Markers[i].Frame); return; }
     }
 }

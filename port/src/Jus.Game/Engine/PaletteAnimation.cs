@@ -28,7 +28,7 @@ public sealed class PaletteAnimation
     /// <summary>CommonPaletteAnime_Create(palette, start, count, kind, rate).</summary>
     public PaletteAnimation(DsigImage target, int start, int count, int kind)
     {
-        if (kind is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 9)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
+        if (kind is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9)) throw new NotSupportedException($"palette animation kind {kind} is not translated yet");
         _target = target;
         Start = start;
         Count = count;
@@ -100,6 +100,12 @@ public sealed class PaletteAnimation
                 Counter=(byte)(Counter+Dir19);
                 break;
             case 7: pal.Fill(P16); break;                                                    // 0x0206B778: one colour
+            case 8:                                                                          // 0x0206B808
+                if (Stopped) return;
+                for (int i = 0; i < Count; i++) pal[i] = Lerp(_saved[i], P16, Counter, (byte)P18);   // FUN_0206B848
+                if (Counter < (byte)P18) Counter = (byte)(Counter + Dir19);
+                else Stopped = true;
+                break;
             case 9:                                                                          // 0x0206B7CC
                 if (Stopped) return;
                 for (int i = 0; i < Count; i++) pal[i] = Lerp(_saved[i], P16, Counter, (byte)P18);   // FUN_0206B848
@@ -110,7 +116,7 @@ public sealed class PaletteAnimation
         _target.Refresh();
     }
 
-    /// <summary>Kind 9: the task stopped itself (counter reached 0).</summary>
+    /// <summary>Kinds 8 and 9: the task stopped itself (the counter reached the number of steps, or 0).</summary>
     public bool Stopped { get; private set; }
 
     /// <summary>FUN_0206AF1C: writes the saved colours back (FUN_02029C68), clears the counter +0x11 and runs the

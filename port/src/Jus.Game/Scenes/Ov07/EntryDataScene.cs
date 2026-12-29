@@ -142,18 +142,20 @@ public sealed class EntryDataScene : CommuPage
 
     protected override void Step() => _dim.Step();                                     // 0x02165CDC
 
+    private static readonly byte[]?[] Darker = new byte[]?[17];
+
+    private static byte[] Table(int d)
+    {
+        var t = new byte[256];
+        for (int c = 0; c < 256; c++) t[c] = (byte)(c * (16 - d) >> 4);
+        return t;
+    }
+
     protected override void DrawBottom(IScreen screen)
     {
         // kind 9, mask 0x3C: BG2, BG3, OBJ and backdrop become darker; the 3D layer and the window stay
         int d = -_dim.Main.Value;
-        if (d == 0) return;
-        var px = screen.Pixels;
-        for (int i = 0; i < px.Length; i++)
-        {
-            uint c = px[i];
-            uint r = (c >> 16 & 0xFF) * (uint)(16 - d) >> 4, g = (c >> 8 & 0xFF) * (uint)(16 - d) >> 4, b = (c & 0xFF) * (uint)(16 - d) >> 4;
-            px[i] = 0xFF000000 | r << 16 | g << 8 | b;
-        }
+        if (d != 0) Gfx.Shade(screen, Darker[Math.Clamp(d, 0, 16)] ??= Table(d), everything: true);
     }
 
     protected override void DrawTop(IScreen screen)

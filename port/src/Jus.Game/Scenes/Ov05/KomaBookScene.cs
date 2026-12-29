@@ -32,6 +32,8 @@ public sealed class KomaBookScene : ISceneTask
     public int StatePage=>_state.Page;
     public KomaListPanels? Panels=>_panels;
     public (int Base,int Effective,int SP,int FaceMotion)? Status=>_state.Status;
+    /// <summary>The motion of the character on the koma page (KomaState +0x3B4), or null.</summary>
+    public int? StateCharaMotion=>_state.CharaMotion;
 
     public KomaBookScene(JusGame game)
     {

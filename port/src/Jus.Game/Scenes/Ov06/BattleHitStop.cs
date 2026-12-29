@@ -15,8 +15,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// Last frame: FUN_020316E4(world, −1), FUN_02083810(0) (bit 0x200 cleared on all), FUN_02156F6C(chara, 0) for all.
 ///
 /// Who starts it: the motion command note 8 (<see cref="BattleNoteCommands"/>, FUN_02157A44 case 8: frames from the
-/// note, the attacker's own player keeps moving), and the status effect 0x13's start function FUN_02159344 (frames =
-/// status data +2; the status slots are not translated).
+/// note, the attacker's own player keeps moving), and the status 0xC's handler FUN_02159344 (frames =
+/// status data +2, BattleFighterLink.Status.cs).
 ///
 /// What the mask pauses (traced 2026-12-16): every ALObject is linked into the world's list +0x23C by its ctor
 /// (ALObjectImp 0x0202716C, which copies the parent's world +0x34 and group +0x3C); node vfunc 0x94
@@ -78,8 +78,9 @@ public sealed class BattleHitStop
 /// (set by Battle_CharaCreate) gets (command = s16 +2, a4 = s16 +4, a5 = s16 +6, a6 = +8, a7 = +0xA, a8 = +0xC).
 /// Translated here: command 1 (+0xF3 ground cancel window), 7 (+0xCE invincibility frames = a4), 8 (hit-stop:
 /// FUN_0214E22C(a4, chara +0x1E0 player)), 0x15 (+0xF4 air cancel window), 0x17 (heal the current koma by a4,
-/// FUN_020783CC) and 0x18 (add a4 to the special gauge, FUN_020781E4). The other commands (effects, help,
-/// statuses, deck, CPU) are not.
+/// FUN_020783CC) and 0x18 (add a4 to the special gauge, FUN_020781E4). The others are where their objects are: BattleScene.
+/// CharacterNotes.cs (6, 9, 0x11…0x14, 0x16, 0x1D, 0x20), Objects.cs (2, 3, 0x19, 0x1A, 0x21), Generators.cs (4, 5), Items.cs (0xB),
+/// KoPopups.cs (0xC), CharacterOverlays.cs (0xD, 0xE), <see cref="BattleFighterLink.StatusNote"/> (10).
 /// </summary>
 public static class BattleNoteCommands
 {

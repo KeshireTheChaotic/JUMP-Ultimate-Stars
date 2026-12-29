@@ -77,29 +77,17 @@ public sealed class BattleStageObjNode(IReadOnlyList<(DstxBank Bank, AlmtMotionS
     /// <summary>vfunc 0xB8.</summary>
     public void SetFrame(int frame) => _sprite?.SetFrame(frame);
 
-    /// <summary>vfunc 0xFC = 0x0201C06C (see <see cref="BattleItemNode.MarkerNext"/>, the same engine function).</summary>
-    public void MarkerNext()
-    {
-        if (_set is null || _sprite is null) return;
-        var keys = BattleItemNode.MarkerKeys(_set, _sprite.MotionId);
-        if (keys.Count == 0) return;
-        int cur = 0;
-        for (int i = 0; i < keys.Count; i++) if (keys[i].Frame <= _sprite.Frame) cur = i;
-        for (int i = cur + 1; i < keys.Count; i++)
-            if ((keys[i].Value & 0xFFF0) == 0xFF80) { _sprite.SetFrame(keys[i].Frame); return; }
-    }
+    /// <summary>vfunc 0xFC = 0x0201C06C (<see cref="SpriteMotionTime.NextMarker"/>).</summary>
+    public void MarkerNext() => _sprite?.NextMarker();
 
-    /// <summary>The motion task (FUN_0201C118 → FUN_0201BDEC): looping motions wrap (FUN_02013A3C), others end (vfunc
-    /// 0x70) and hold.</summary>
+    /// <summary>The motion task (FUN_0201C118, <see cref="SpriteMotionTime"/>).</summary>
     public void StepMotion()
     {
-        if (_sprite is null || _set is null) return;
-        var m = _set.Get(_sprite.MotionId);
-        bool loop = Loop ?? m.Loop;
-        int f = _sprite.Frame + 1;
-        if (loop) { if (m.Length > 0 && f >= m.Length) f -= m.Length; }
-        else if (f > m.Length) { f = m.Length; Ended = true; }
-        _sprite.SetFrame(f);
+        if (_sprite is null) return;
+        _sprite.Loop = Loop;
+        _sprite.Update();
+        if (_sprite.Ended) Ended = true;
+        else if (_sprite.LoopJumped) Ended = false;
     }
 
     public void Draw(IScreen screen, int x, int y)

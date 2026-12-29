@@ -84,8 +84,7 @@ public sealed class JArenaMenuFlowTests
         _game.Globals.Save.SetBits(0xD, 0x9DC, 0x9E4);                // the stage every save starts with (FUN_020712C8)
         var s = new JArenaScene(_game, job);
         Run(s, _ => 0, limit: 70);
-        var info = Assert.IsType<Scenes.Ov00.CommonInfo>(s.CurrentJob!.GetType()
-            .GetField("_info", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s.CurrentJob));
+        var info = Assert.IsType<Scenes.Ov00.CommonInfo>(s.CurrentJob!.Info);
         Assert.Equal(message, info.Message);
         Assert.NotEqual("", info.LineText(0));
         if (job == 5)                                                 // 0x02151330: the round number in full-width digits
@@ -118,7 +117,7 @@ public sealed class JArenaMenuFlowTests
         s.Update();
         var m = Assert.IsType<JArenaRankMenuJob>(s.CurrentJob);
         Run(s, _ => 0, until: () => m.InputEnabled);
-        Run(s, n => n % 6 == 1 ? PadButtons.Down : 0, limit: 200, until: () => m.Cursor == 3);
+        Run(s, n => n % 6 == 1 ? PadButtons.Down : 0, limit: 200, until: () => m.FocusedItem == 3);
         Assert.Equal(message, m.Message);
         Run(s, _ => 0, limit: 10);
         CommuFriendPagesTests.Snapshot(_p, open ? "arena_fourth_open" : "arena_fourth_locked");
@@ -238,7 +237,7 @@ public sealed class JArenaMenuFlowTests
         var rank = Assert.IsType<JArenaRankMenuJob>(s.CurrentJob);
         Run(s, _ => 0, until: () => rank.InputEnabled);
         Tap(s, 184, 42 + 27 * 2);
-        Assert.Equal(2, rank.Cursor);
+        Assert.Equal(2, rank.FocusedItem);
         Tap(s, 0xFF, 0xBF);
         Assert.Contains((0x78, 1), _p.SoundLog.Effects);
         Assert.True(Run(s, _ => 0, until: () => s.CurrentJob is JArenaTopMenu) > 0);
@@ -254,5 +253,77 @@ public sealed class JArenaMenuFlowTests
         Tap(s, 168, 76 + 32 * other);
         Assert.Contains((0x78, 0), _p.SoundLog.Effects);
         Assert.False(choice.InputEnabled);
+    }
+
+    /// <summary>JARankBtlBef_Add 0x021503E0: direction plate and emblem first, then the three plates 4 frames apart, the digits on
+    /// the number plate, the round-20 plate last; input only then.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(12)]
+    [InlineData(20)]
+    public void TheMatchAnnouncementArrivesInOrder(int round)
+    {
+        _game.Globals.Save.SetBits(0xD, 0x9DC, 0x9E4);
+        ArenaTournamentWork.Refresh(_game.Globals);
+        if (round > 1)
+        {
+            ArenaTournamentSetup.Prepare(_game, 0);
+            for (int i = 0; i < 20; i++)                              // the round before has ended
+            {
+                var entry = _game.Globals.Save.Image.Data.AsSpan(ArenaTournamentSetup.Base(0) + 0xC30 + 4 * i, 4);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(entry,
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(entry) & ~ArenaTournamentSetup.UsedBit);
+            }
+            _game.Globals.Save.Image.Data[ArenaTournamentWork.Offset(0)] = (byte)(round - 1);
+            ArenaTournamentWork.Refresh(_game.Globals);
+        }
+        var s = new JArenaScene(_game, 5);
+        s.Update();
+        var m = Assert.IsType<JArenaRankBeforeJob>(s.CurrentJob);
+        Assert.Equal(round, m.Round);
+        Assert.Equal(round < 10 ? [-12] : new[] { -6, -20 }, m.DigitOffsets);
+        Assert.Null(m.EmblemAngle);
+        Assert.True(Run(s, _ => 0, until: () => m.DirectionX == 0) >= 8);
+        Assert.Equal(172 + 0xC0, m.PlatePosition(2).X);
+        Assert.False(m.Ready);
+        Run(s, _ => 0, until: () => m.PlatePosition(0).X == 172);
+        Assert.NotNull(m.EmblemAngle);
+        Assert.True(m.PlatePosition(1).X > 172 && m.PlatePosition(2).X > m.PlatePosition(1).X);
+        Assert.False(m.Ready);
+        Run(s, _ => 0, until: () => m.Ready);
+        Assert.True(m.Ready);
+        Assert.Equal(172, m.PlatePosition(2).X);
+        Assert.Equal(round >= 20, m.FinalShown);
+        CommuFriendPagesTests.Snapshot(_p, $"arena_round{round}");
+        Run(s, n => n == 1 ? PadButtons.A : 0, limit: 200);
+        Assert.True(s.Finished);
+        Assert.False(AlWidgetState.InputLockAll);
+    }
+
+    /// <summary>"2DRot" keys 0 / 0x4000 / 0x8000 / 0xC000 at 0 / 0x1E / 0x3C / 0x5A of 0x78 frames.</summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(15, 0x2000)]
+    [InlineData(0x1E, 0x4000)]
+    [InlineData(0x5A, 0xC000)]
+    public void TheEmblemTurnsOnceIn120Frames(int frame, int angle) => Assert.Equal(angle, JArenaDirectionPage.Turn(frame));
+
+    /// <summary>JARankBtlAft_Add 0x021517CC: the button works as soon as the direction plate is there; the second plate follows the
+    /// first one's motion; leaving fades the auxiliary sequence out (0x02152334).</summary>
+    [Fact]
+    public void TheCountingPageCanBeLeftBeforeItsPlatesAreThere()
+    {
+        var s = new JArenaScene(_game, 9);
+        s.Update();
+        var m = Assert.IsType<JArenaRankAfterJob>(s.CurrentJob);
+        Run(s, _ => 0, until: () => m.Ready);
+        Assert.Equal(0, m.DirectionX);
+        Assert.False(m.SecondShown);
+        Assert.Equal(0x820011, m.PlateMotion);
+        Run(s, _ => 0, until: () => m.SecondShown);
+        Assert.True(m.SecondShown);
+        Run(s, _ => 0, limit: 3);
+        Assert.Equal(0x820012, m.PlateMotion);
+        CommuFriendPagesTests.Snapshot(_p, "arena_after");
     }
 }

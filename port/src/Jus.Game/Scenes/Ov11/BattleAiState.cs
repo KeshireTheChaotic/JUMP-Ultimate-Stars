@@ -9,7 +9,7 @@ namespace Jus.Game.Scenes.Ov11;
 /// Fields read by the CPU code (record offset): +8 s16 (FUN_021791A4), +0xC/+0xD/+0xF/+0x10 u8 (FUN_02179358 /
 /// FUN_021792A0 / FUN_02179228 / FUN_021792FC), +0x11 u8 (FUN_0217920C), +0x12 u8 (FUN_02179278), +0x13 u8 (think:
 /// field-object weight), +0x14/+0x15/+0x16 u8 (per-player +0x10A by HP), +0x1C.. u8 per behaviour (FUN_02179130),
-/// +0x2E u8 starting difficulty (0x02173024, capped at 7), +0x2F s8 (the result rating 0x021793A8, not translated).
+/// +0x2E u8 starting difficulty (0x02173024, capped at 7), +0x2F s8 (the result rating 0x021793A8, BattleAiActions).
 /// </summary>
 public sealed class BattleAiParamFile
 {

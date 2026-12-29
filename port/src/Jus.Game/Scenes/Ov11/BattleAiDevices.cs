@@ -71,7 +71,7 @@ public sealed class BattleAiPad
 /// (+0x50: +0xC/+0x10 = px &lt;&lt; 12) and +0x80 = touching, then counts +0x11 down and clears +0x10 at 0.
 /// The pad callback reads the held bit (vfunc 0x128 = +0x80) and the press bit (vfunc 0x130 = +0x80 &amp; ~+0x84, where
 /// FUN_02020B34 copies +0x80 to +0x84 each frame). Only the attack state's koma-switch commands (0x0217A608 cases 4
-/// and 0x11) set a touch; they are not translated, so the pointer stays idle in the port for now.
+/// and 0x11, BattleAiAttack) set a touch.
 /// </summary>
 public sealed class BattleAiPointer
 {

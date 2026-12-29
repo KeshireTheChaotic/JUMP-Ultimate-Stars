@@ -7,7 +7,11 @@ using Jus.Game.Scenes.Ov01;
 namespace Jus.Game.Scenes.Ov02;
 
 /// <summary>Demo.cpp, ov02 0x02157220 / 0x02157988. MDF has independent command streams for the two engines.
-/// Resource loads, motion, waits and layer changes are evaluated at runtime, not converted into screenshots.</summary>
+/// Resource loads, motion, waits and layer changes are evaluated at runtime, not converted into screenshots.
+/// Reviewed against the original 2026-12-29. Command table 0x0215C664: 0 load 0x0215818C, 1 show 0x0215898C, 2 move
+/// 0x02158BC4, 3 unload 0x0215906C, 4 scale 0x021591B8, 5 fade / shake 0x02159358, 6 wait 0x021595B0, 7 / 8 nothing, 9 / 11
+/// captions 0x02159624 / 0x02159924 (no demo file uses them), 10 motion 0x02159854, 12 sound 0x02159A34, 13 music 0x02159AC0,
+/// 15 layer set-up 0x02159B44. A finished track stops completely, its asynchronous effects included.</summary>
 public sealed class MdfPlayer
 {
     public static readonly string[] Names = ("opening db op na sk jj hh yh yo rk bc bl bu dg bb kk gt tr pj ds to es sd dn ig mr nn hk ss kn oj ct hs rb tc mo is nb cb tz nk tl space_00 space_01 galaxy_00 galaxy_01 blackhole_00 blackhole_01 quiz world_00 world_01 world_02 world_03").Split(' ');
@@ -18,7 +22,7 @@ public sealed class MdfPlayer
     private readonly Dictionary<string,AltmMap> _maps = [];
     private readonly Dictionary<(string,int),(DstxBank,AlmtMotionSet)> _banks = [];
     private readonly Track[] _tracks;
-    private int _frame;
+    private int _frame,_loads;
     // ov02 work +0xA88 bit 0: only opcode 13 owns the primary BGM.
     public bool MusicActive { get; private set; }
     public int Frame=>_frame;
@@ -42,7 +46,7 @@ public sealed class MdfPlayer
     {
         public TileBackground? Bg;
         public SpriteActor? Sprite;
-        public int Base,Layer,Priority,Width,Height,OriginY;
+        public int Base,Layer,Priority,Width,Height,OriginY,Order;
         public bool Visible,DoubleMove,Wrap;
         public int CanonicalX,CanonicalY,StoredScale=100;
         public int X,Y,TargetX,TargetY,Scale=100,TargetScale=100; // coordinates 20.12, scale u16 percent
@@ -93,6 +97,14 @@ public sealed class MdfPlayer
         if(remaining==0)return n;
         int q=n/remaining,r=n%remaining;
         return Math.Abs(r)>(remaining>>1)?q+(n>0?1:-1):q;
+    }
+    /// <summary>02159DB4: percent / 100.0f * 4096.0f as an integer = the node's 20.12 scale.</summary>
+    public static int NodeScale(int percent)=>(int)((ushort)percent/100f*4096f);
+    /// <summary>What is drawn on a track's screen, from back to front: slot and layer (0 = sprites).</summary>
+    public (int Slot,int Layer)[] DrawOrder(int track)
+    {
+        var t=_tracks[track];
+        return [..Visible(t).Select(s=>(Array.IndexOf(t.Slots,s),s.Bg==null?0:s.Layer))];
     }
     private static int U16(byte[] b,int o)=>BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(o));
     private static int S16(byte[] b,int o)=>BinaryPrimitives.ReadInt16LittleEndian(b.AsSpan(o));
@@ -151,8 +163,9 @@ public sealed class MdfPlayer
                 finally{_res.Unmount(a);}
             }
             s.Sprite=new SpriteActor(bank.Item1,bank.Item2,s.Base+c[12]);
-            s.Priority=c[11];
+            s.Priority=c[11];                                                // DrawPrio {0x20,0x60,0xA0,0xE0} << 12 (0x0215B08B)
         }
+        s.Order=_loads++;
         t.Slots[i]=s;
     }
     private void Command(Track t,byte[] c)
@@ -221,7 +234,10 @@ public sealed class MdfPlayer
                     _game.PlayMusic(12+i,c[5]);MusicActive=true;
                 }
                 break;
-            case 15:for(int j=1;j<=3;j++)t.Priority[j]=c[4+(j-1)*4];break;
+            case 15:
+                // 0x02159B44, per layer BG1-BG3 {tile memory in KB (layer vfunc 0x90 0x0203DAE0), map width, map height, 4 / 8
+                // bits per pixel}: memory layout and format only. The layer priority comes from the load command (+0xB).
+                break;
             default:throw new InvalidDataException($"Unsupported MDF opcode {op} at track command {t.Pc-1}");
         }
     }
@@ -266,9 +282,10 @@ public sealed class MdfPlayer
                 if(s.Zoom>0&&s!=t.ScaleBarrier)s.ScaleStep();
             }
         }
-        // AL sprite animation clocks are independent of MDF interpreter track completion.
-        foreach(var t in _tracks)foreach(var s in t.Slots)s?.Sprite?.Update();
+        Animate();
     }
+    /// <summary>The sprites' own motions: the engine runs them whether or not the interpreter does.</summary>
+    public void Animate(){foreach(var t in _tracks)foreach(var s in t.Slots)s?.Sprite?.Update();}
     /// <summary>FUN_02157DC0: only an active opcode-13 BGM gets the 8-frame cleanup fade.
     /// An authored fade must not be replaced by an unconditional immediate stop.</summary>
     public void Cleanup()
@@ -282,15 +299,7 @@ public sealed class MdfPlayer
         DrawTrack(_tracks[0],_game.Platform.TopScreen,brightness);
         DrawTrack(_tracks[1],_game.Platform.BottomScreen,brightness);
     }
-    private sealed class LayerSurface : IScreen
-    {
-        private readonly uint[] _pixels=new uint[IScreen.Width*IScreen.Height];
-        public Span<uint> Pixels=>_pixels;
-        public int Brightness{get;set;}
-        public void Clear(uint value)=>Array.Fill(_pixels,value);
-        public void DrawText(int x,int y,string text,uint bgra=0xffffffff){}
-    }
-    private readonly LayerSurface _layer=new();
+    private readonly DsSurface _layer=new();
     // DS BGR555 brightness increase/decrease (BLDCNT selected first targets).
     public static uint Brighten(uint color,int level)
     {
@@ -302,12 +311,14 @@ public sealed class MdfPlayer
         }
         return 0xff000000u|(uint)(Channel(16)<<16|Channel(8)<<8|Channel(0));
     }
+    /// <summary>Back to front: priority, then at equal priority BG3..BG1 below the sprites, the sprite loaded last in front.</summary>
+    private static IEnumerable<Slot> Visible(Track t)=>t.Slots.OfType<Slot>().Where(s=>s.Visible)
+        .OrderByDescending(s=>s.Bg!=null?t.Priority[s.Layer]:s.Priority).ThenBy(s=>s.Bg==null?1:0).ThenByDescending(s=>s.Layer).ThenBy(s=>s.Order);
     private void DrawTrack(Track t,IScreen screen,bool brightness)
     {
         screen.Clear(0xff000000);
         if(brightness)screen.Brightness=0;
-        foreach(var s in t.Slots.OfType<Slot>().Where(s=>s.Visible)
-            .OrderByDescending(s=>s.Bg!=null?t.Priority[s.Layer]:s.Priority).ThenBy(s=>s.Bg==null?1:0).ThenByDescending(s=>s.Layer))
+        foreach(var s in Visible(t))
         {
             int mask=s.Sprite!=null?16:1<<Array.IndexOf(t.Slots,s);
             int shakeX=(t.ShakeMask&mask)!=0?t.ShakeX:0,shakeY=(t.ShakeMask&mask)!=0?t.ShakeY:0;
@@ -317,14 +328,19 @@ public sealed class MdfPlayer
             if(s.Sprite!=null){s.Sprite.X=x;s.Sprite.Y=y;s.Sprite.Scale=1;s.Sprite.Draw(target);}
             else if(s.Bg!=null&&s.Scale>0)
             {
-                short scale=(short)Math.Clamp(25600/s.Scale,1,32767);
-                if(s.Scale==100&&!s.Wrap)s.Bg.DrawAt(target,x-s.Width/2,y-s.Height/2-s.OriginY);
-                else s.Bg.DrawAffine(target,s.Width*128-x*scale,(s.Height/2+s.OriginY)*256-y*scale,scale,0,0,scale,s.Wrap);
+                // FUN_0204781C: the shake is the parent node's offset, the centre is (width / 2, +0xD + height / 2) (vfunc 0x124)
+                int posX=s.X+(shakeX<<12),posY=s.Y+(shakeY<<12),centreX=s.Width/2,centreY=s.OriginY+s.Height/2;
+                if(s.Scale==100&&!s.Wrap)s.Bg.DrawAt(target,-(((centreX<<12)-posX)/0x1000),-(((centreY<<12)-posY)/0x1000));
+                else
+                {
+                    var r=JGalaxyWarp.Registers(posX,posY,centreX<<12,centreY<<12,NodeScale(s.Scale));
+                    s.Bg.DrawAffine(target,r.RefX,r.RefY,r.Pa,r.Pb,r.Pc,r.Pd,s.Wrap);
+                }
             }
             if(blend)
             {
-                var src=_layer.Pixels;var dst=screen.Pixels;
-                for(int j=0;j<src.Length;j++)if(src[j]!=0)dst[j]=Brighten(src[j],t.Brightness);
+                Gfx.Shade(_layer,Gfx.BlendLut(t.Brightness));
+                Gfx.Merge(screen,_layer);
             }
         }
     }
@@ -360,7 +376,7 @@ public sealed class DemoScene : ISceneTask
             {_game.Fade.Start(FadeKind.ToBlack,1);_phase=2;}
             return;
         }
-        Player.Draw(false);
+        Player.Animate();Player.Draw(false);
         if(!_game.Fade.Step())return;
         if(!Seen)
         {

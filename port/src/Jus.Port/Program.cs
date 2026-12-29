@@ -7,9 +7,23 @@ const string ExpectedSha256 = "52e262163e0d304c96f3cd05b2be0e948c16725bda58a8a86
 
 if (args.Length == 0)
 {
-    Console.WriteLine("usage: jus info|files|verify [rom]  |  jus extract <dir> [rom]");
+    Console.WriteLine("usage: jus info|files|verify [rom]  |  jus extract <dir> [rom] [--replace-save | --no-save] [--save-to <file>]");
     return 1;
 }
+bool replaceSave = false, noSave = false;
+string? saveTo = null;
+var plain = new List<string>();
+for (int i = 0; i < args.Length; i++)
+    switch (args[i])
+    {
+        case "--replace-save": replaceSave = true; break;
+        case "--no-save": noSave = true; break;
+        case "--save-to" when i + 1 < args.Length: saveTo = args[++i]; break;
+        case var a when a.StartsWith("--"): Console.Error.WriteLine($"unknown or incomplete option {a}"); return 1;
+        default: plain.Add(args[i]); break;
+    }
+args = [.. plain];
+if (args.Length == 0) { Console.Error.WriteLine("a command is missing"); return 1; }
 string cmd = args[0];
 string? outDir = cmd == "extract" ? args.ElementAtOrDefault(1) : null;
 string romPath = args.Skip(cmd == "extract" ? 2 : 1).FirstOrDefault() ?? FindRom();
@@ -45,6 +59,7 @@ switch (cmd)
         Directory.CreateDirectory(Path.GetDirectoryName(tables)!);
         File.WriteAllBytes(tables, Jus.Nds.JusTablesExport.Build(rom));
         Console.WriteLine($"extracted {rom.FileSystem.Files.Count} files and {Jus.Nds.JusTablesExport.FileName} to {outDir}");
+        if (!noSave) CopySave();
         return 0;
     case "verify":
         var image = new Jus.Nds.Verification.Arm9Image();
@@ -55,6 +70,30 @@ switch (cmd)
     default:
         Console.Error.WriteLine($"unknown command {cmd}");
         return 1;
+}
+
+// the save beside the ROM goes to where the port keeps its own
+void CopySave()
+{
+    string target = saveTo ?? SaveCopy.PortSave(SaveCopy.PortFolder);
+    try
+    {
+        var r = SaveCopy.Run(romPath, target, replaceSave);
+        Console.WriteLine(r.Outcome switch
+        {
+            SaveCopy.Outcome.NoSource => "save: there is no .sav beside the ROM",
+            SaveCopy.Outcome.NotASave => $"save: {r.Source} holds no save of this game, not copied",
+            SaveCopy.Outcome.Copied => $"save: copied {r.Source} to {r.Target}",
+            SaveCopy.Outcome.Same => $"save: {r.Target} is already the same",
+            SaveCopy.Outcome.Kept => $"save: the port already has another save, kept: {r.Target}\n" +
+                "      add --replace-save to use the ROM's instead (the port's is then kept as a backup)",
+            _ => $"save: copied {r.Source} to {r.Target}; the old one is {r.Backup}",
+        });
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"save: not copied ({e.Message})");
+    }
 }
 
 static string FindRom()

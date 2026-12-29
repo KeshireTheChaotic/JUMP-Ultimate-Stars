@@ -74,7 +74,7 @@ internal sealed class BattleAiWorld(
 
     /// <summary>FUN_020837E0 → collision manager +0x144 = FUN_0207E148 (battle table ov06 0x02161C68): the nearest
     /// object floor of manager list +0x98 under the point, else the stage grid FUN_02162AD4. The moving floors are
-    /// object floors (<see cref="BattleMapFloorCollision"/>); gimmicks are not translated.</summary>
+    /// object floors (<see cref="BattleMapFloorCollision"/>).</summary>
     public (short Record, sbyte Kind, int FloorY) FloorAt(int x, int y)
     {
         var grid = stage?.FloorUnder(x, y) ?? (-1, -1, 0);

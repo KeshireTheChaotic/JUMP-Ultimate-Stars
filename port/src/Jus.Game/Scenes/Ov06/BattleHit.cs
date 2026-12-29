@@ -145,6 +145,16 @@ public sealed class BattleHitObject
         }
     }
 
+    /// <summary>FUN_0207D11C(col, on): on → unless +0x78 bit 0x20000 already: +0x98 = +0x90 and +0x78 |= 0x20000; off →
+    /// +0x78 &amp;= ~0x20000.</summary>
+    public void PassFloors(bool on)
+    {
+        if (!on) { Flags78 &= 0xFFFDFFFF; return; }
+        if ((Flags78 & 0x20000) != 0) return;
+        for (int i = 0; i < 2; i++) FloorRec98[i] = FloorRec90[i];
+        Flags78 |= 0x20000;
+    }
+
     /// <summary>The per-frame reset of the hit fields in FUN_0207F480: +0xA4…+0x173 cleared, +0x174/+0x182 = 0,
     /// +0x40 &amp;= 0x7E00C38E, +0x44 &amp;= 0xFFCFFFF7, +0x16E = the HP ratio, +0x78 bit 0x80000 expires after 4 frames.</summary>
     public void BeginFrame()
@@ -197,6 +207,13 @@ public sealed class BattleHitBox
     public byte Flags2A;                        // +0x2A
     /// <summary>+8: the engine node (work) this record belongs to (BattleColEngine.cs).</summary>
     public BattleColNode? Node;
+    /// <summary>+0x18 bit 0 (data flag 0x20): the box works once. Its node goes off (+0x18 bit 2), which takes it out of the
+    /// contacts and sets +0x40 bit 0x200 on the object (FUN_0207F480), the end of a shot (FUN_02083D70).</summary>
+    public void SpendOnce()
+    {
+        if ((Flags18 & 1) != 0 && Node is { } n) n.Flags18 |= 2;
+    }
+
     /// <summary>The owner's record list (object +0x28 → +8) the record is linked into; FUN_0207D858 unlinks it.</summary>
     public List<BattleHitBox>? List;
 
@@ -384,7 +401,7 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             a.Mask20 |= (ushort)b.Flags14;
             if ((a.Flags14 & 0xB0000) != 0 || (b.Flags14 & 0xB0000) != 0) return false;
             lists.Clash.Add(pair);
-            // +0x18 bit 2 of the pair's box records: not modelled
+            if ((b.Flags14 & 0x300) == 0 || a.Data.Category is not (3 or 4)) a.SpendOnce();
             return false;
         }
         if ((fa & 0xF & b.Flags1C) != 0) return false;
@@ -393,6 +410,8 @@ public sealed partial class BattleHitResolver(BattleHitTables tables, IBattleRan
             if ((ownerA40 & 0x10000080) != 0) return false;
             if ((b.Flags18 & 0x20000) != 0 && (fa & 0x700) != 0) return false;
             lists.Damage.Add(pair);
+            if ((fa & 0x100) == 0 || (b.Flags14 & 0x4000000) == 0) a.SpendOnce();
+            if ((fa & 0x300) == 0 || b.Data.Category is not (3 or 4)) b.SpendOnce();
             return true;
         }
         if ((fa & 0x7F0) == 0) lists.Guard.Add(pair);

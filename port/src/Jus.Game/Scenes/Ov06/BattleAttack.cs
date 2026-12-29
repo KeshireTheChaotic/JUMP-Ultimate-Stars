@@ -49,7 +49,7 @@ public sealed class BattleFighterCombat
     public short Walk;                          // +0xCC: walking during the attack (frames; set by the note track)
     public short Invincible;                    // +0xCE: invincibility frames (blinking)
     public byte Blink;                          // +0xD0
-    public bool SpecialReady;                   // +0xD1
+    public bool SpecialReady;                   // +0xD1: a battle koma was touched (deck callback code 4), for one frame
     public bool SpecialFlag;                    // +0xD2
     public byte SpecialCount;                   // +0xD3
     public byte Hits0D7;                        // +0xD7: hits taken in a row while in damage
@@ -77,7 +77,8 @@ public sealed class BattleFighterCombat
     public byte Flags11D;                       // +0x11D: bit 0 can't be KO'd, 1 held, 2 recovering
     public byte Element11E;                     // +0x11E: element effect of the hit (0–3, table 0x02172190)
     public bool Pierce11F;                      // +0x11F
-    public int HelpUses1CC, HelpUses1D0;        // +0x1CC / +0x1D0
+    public int Koma1CC, SpecialKoma1D0;         // +0x1CC the battle koma touched or switched to last, +0x1D0 the one the special 0xC began with
+    public short OthersGauge0E2;                // +0xE2: gauge every other player gets per attack frame (note command 0x11)
     public byte Phase1E9;                       // +0x1E9
     public BattleCharaInfo? Info;               // +0x1A4: the statistics (local player only; BattleCharacter.Info)
     public BattleAbilityObject? Ability;        // +0x130: the type-1 ability object (gauge gains; BattleCharacter.Ability)
@@ -139,6 +140,18 @@ public interface IBattleFighterHooks
     /// <summary>FUN_020783CC(deck, delta) → FUN_02078488(deck +0x56C, delta): the current koma's HP +0x18 + delta, clamped
     /// to 0..+0x16.</summary>
     void DeckHeal(BattleFighterCombat c, int delta) { }
+    /// <summary>The current koma's +0x3C |= <paramref name="flag"/>: 0x10 other koma can be lined up (FUN_02077E70), 0x20 switch
+    /// to the one lined up (FUN_02076510).</summary>
+    void DeckMark(BattleFighterCombat c, int flag) { }
+    /// <summary>FUN_02078A70(deck): both flags off, nothing lined up.</summary>
+    void DeckCancelPending(BattleFighterCombat c) { }
+    /// <summary>FUN_02158668: FUN_020781E4 on the deck of every other player.</summary>
+    void OthersGauge(BattleFighterCombat c, int delta) { }
+    /// <summary>FUN_0215DA64: the dash detector starts over.</summary>
+    void ResetDash(BattleFighterCombat c) { }
+    /// <summary>0x0215A978: the effect of a hit on an armed character (note command 9): the character's own effect record
+    /// <paramref name="index"/> (PrmData +0x14, 8 bytes each) at its position, with its facing.</summary>
+    void ArmedEffect(BattleFighterCombat c, sbyte index) { }
     /// <summary>FUN_0207342C(arc, n).</summary>
     void PlaySe(int arc, int n);
     /// <summary>FUN_0215F6E4(chara, id, 1): a character effect.</summary>
@@ -146,6 +159,8 @@ public interface IBattleFighterHooks
     /// <summary>FUN_0215F6E4(chara, id, flag): 1 = attached to the character node (the attack effects of 0x02159EF8),
     /// 0 = at its position (the landing 0x230001 of 0x0215B910 / 0x0215BAB8). Defaults to the two-argument form.</summary>
     void Effect(BattleFighterCombat c, uint id, bool attached) => Effect(c, id);
+    /// <summary>FUN_021520DC(frames, x, y): the camera shakes.</summary>
+    void Quake(BattleFighterCombat c, short frames, byte ax, byte ay) { }
     /// <summary>FUN_0215B348(chara, id): an effect at the character's position plus the reaction's random offset row.</summary>
     void RandomEffect(BattleFighterCombat c, uint id) { }
     /// <summary>FUN_0215B2B0(CharaData entry +4 work, code): the colour code (<see cref="BattleCharaColour.Set"/>).</summary>
@@ -183,9 +198,11 @@ public enum BattleFighterState
 /// The statistics counters (chara +0x1A4, <see cref="BattleCharaInfo"/>): row +9 / 0xB on start, row +0xA and 0x16 / 0x17
 /// on a hit. The ability-object calls FUN_0215FC78 (events 4, 6, 10, 14, 15) / FCB8 / FCE4 / FD48 / FD58 go to
 /// <see cref="BattleFighterCombat.Ability"/>. The inline +0x1A4 fields below +0x6E are counted too
-/// (<see cref="BattleCharaInfo"/>). Not translated: FUN_0206C650 (node reset), FUN_02158668 (+0xE2 gauge to the others),
-/// the jump-input hook +0x1D4 = 0x0215DA84 (FUN_0215DA64), the deck flags at +0x56C → +0x3C (bits 0x10 / 0x20) and
-/// FUN_02078A70 / FUN_021585B8 / FUN_021586C4 on exit.
+/// (<see cref="BattleCharaInfo"/>).
+/// <para>The special 0xC (2026-12-29): touching the battle koma in play (deck callback code 4 → +0xD1) starts it and sets the koma's
+/// +0x3C bit 0x10. Touching other battle koma then lines one up (FUN_02077E70: +0xD1 again); in the cancel window bit 0x20 lets the
+/// deck switch to it (FUN_02076510) and the new character goes on with 0xC. Touching the first koma again instead spends a gauge
+/// level on 0xD / 0xE. The exit drops what is lined up.</para>
 /// </summary>
 public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks hooks)
 {
@@ -268,11 +285,13 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
         c.Combo = 0;
         c.Move.Vx = c.Move.Vy = 0;
         c.Col.Flags78 |= 0x4000000;                                     // FUN_02159EDC(obj, 1)
+        hooks.ResetDash(c);
         hooks.RequestState(c, (byte)table[a].StateId, BattleFighterState.Attack);
         if (a == 0xC)
         {
             c.CancelMask = 0xFFFFFFFF;
-            c.HelpUses1D0 = c.HelpUses1CC;
+            c.SpecialKoma1D0 = c.Koma1CC;
+            hooks.DeckMark(c, BattleDeckKoma.FlagPendingReady);
             c.SpecialFlag = true;
             c.SpecialCount = 0;
         }
@@ -318,6 +337,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
             c.Info?.Count(strong ? 0x16 : 0x17);                        // FUN_0215A660(+0x1A4, 0x16 / 0x17)
         }
         if ((col.Flags44 & 8) != 0) c.Info?.Inc16(0x66);                // collision +0x44 bit 8 (guard broken) → info +0x66
+        if (c.OthersGauge0E2 != 0) hooks.OthersGauge(c, c.OthersGauge0E2);   // 0x0215A42C: FUN_02158668
         int next = 0;
         bool window;
         bool grounded = (col.Flags78 & 2) != 0;                         // FUN_0215A708
@@ -350,16 +370,21 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
                     if (grounded)
                     {
                         int s = 0xC;
-                        if (c.HelpUses1CC == c.HelpUses1D0)
+                        if (c.Koma1CC == c.SpecialKoma1D0)
                         {
                             if (!hooks.DeckCanUseHelp(c)) break;
                             s = (c.Input & 1) == 0 ? 0xD : 0xE;
                         }
+                        hooks.DeckMark(c, BattleDeckKoma.FlagPendingGo);
                         c.SpecialFlag = true;
                         c.SpecialCount++;
                         chosen = s;
                     }
-                    else c.Buffered = 0;                                 // + FUN_02078A70(deck)
+                    else
+                    {
+                        c.Buffered = 0;
+                        hooks.DeckCancelPending(c);
+                    }
                     break;
                 case 0xD:
                 case 0xE:
@@ -376,6 +401,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
         }
         if (chosen != 0)
         {
+            hooks.ResetDash(c);
             c.Attack = (sbyte)chosen;
             hooks.RestartState(c);
         }
@@ -446,5 +472,6 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
         c.Rate0BE = 0;                                                  // +0xBE = 0
         c.Move.Flags &= ~BattleMoveObject.FlagNoGravity;
         c.Col.Flags78 &= ~0x4000000u;
+        c.OthersGauge0E2 = 0;                                           // FUN_021586C4
     }
 }

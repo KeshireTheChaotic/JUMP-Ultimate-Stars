@@ -144,7 +144,6 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
             BattleGenerators.Spawn(effects, node, id, () => (move.X >> 8, move.Y >> 8), () => sprite.Flipped));
     }
     public void StepMotion() { if (!Paused) sprite.Update(); }
-    public bool AtEnd => sprite.Frame >= motions.Get(sprite.MotionId).Length;
 
     /// <summary>FUN_02023894(node, id, 0).</summary>
     public void Play(int id)
@@ -158,7 +157,7 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     public BattleMotionJump? JumpToMarker(int n)
     {
         var j = BattleNoteBranch.MarkerJump(motions, sprite.MotionId, n);
-        if (j is { } jj) sprite.SetFrame(jj.Frame);
+        if (j is { } jj) sprite.SetFrame(jj.Frame, jj.CurrentOnly);
         return j;
     }
 
@@ -185,7 +184,8 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
         return 0;
     }
 
-    private uint[]? _buf;
+    /// <summary>Only used while drawing.</summary>
+    [ThreadStatic] private static DsSurface? _buf;
 
     public void Draw(IScreen screen, int x, int y)
     {
@@ -193,32 +193,15 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
         if (ScaleX == 0x1000 && ScaleY == 0x1000) { sprite.Draw(screen, x, y); return; }
         if (ScaleX <= 0 || ScaleY <= 0) return;
         // the scaled node: the sprite drawn at the buffer centre, then sampled about the node origin
-        _buf ??= new uint[IScreen.Width * IScreen.Height];
-        var tmp = new BufferScreen(_buf);
-        tmp.Clear(0);
+        _buf ??= new();
+        _buf.Clear(0);
         const int cx = IScreen.Width / 2, cy = IScreen.Height / 2;
-        sprite.Draw(tmp, cx, cy);
-        var dst = screen.Pixels;
-        for (int dy = 0; dy < IScreen.Height; dy++)
-        {
-            int sy = cy + (int)(((long)(dy - y) << 12) / ScaleY);
-            if ((uint)sy >= IScreen.Height) continue;
-            for (int dx = 0; dx < IScreen.Width; dx++)
-            {
-                int sx = cx + (int)(((long)(dx - x) << 12) / ScaleX);
-                if ((uint)sx >= IScreen.Width) continue;
-                uint c = _buf[sy * IScreen.Width + sx];
-                if (c != 0) dst[dy * IScreen.Width + dx] = c;
-            }
-        }
-    }
-
-    private sealed class BufferScreen(uint[] px) : IScreen
-    {
-        public Span<uint> Pixels => px;
-        public int Brightness { get; set; }
-        public void Clear(uint bgra) => Array.Fill(px, bgra);
-        public void DrawText(int x, int y, string text, uint bgra = 0xFFFFFFFF) { }
+        sprite.Draw(_buf, cx, cy);
+        Span<short> cols = stackalloc short[IScreen.Width], rows = stackalloc short[IScreen.Height];
+        for (int dx = 0; dx < cols.Length; dx++) cols[dx] = At(cx + (int)(((long)(dx - x) << 12) / ScaleX), IScreen.Width);
+        for (int dy = 0; dy < rows.Length; dy++) rows[dy] = At(cy + (int)(((long)(dy - y) << 12) / ScaleY), IScreen.Height);
+        Gfx.Merge(screen, _buf, 0, cols, 0, rows);
+        static short At(int s, int size) => (short)((uint)s < (uint)size ? s : -1);
     }
 }
 
@@ -266,8 +249,8 @@ public sealed class BattleSupportObject
     /// <summary>The note track's task sleeps (FUN_020282F4 on track +0x8C at the end).</summary>
     public bool NotesAsleep;
     public BattleMoveObject? Move => Obj?.Move;
-    /// <summary>FUN_02155620(track): +0x90 bit 0x10000000, which the port also reports at the motion's end.</summary>
-    public bool MotionEnded => Notes is not null && (Node?.AtEnd == true || (Notes.Flags & BattleNoteTrack.MotionStopped) != 0);
+    /// <summary>FUN_02155620(track): +0x90 bit 0x10000000.</summary>
+    public bool MotionEnded => Notes is not null && (Notes.Flags & BattleNoteTrack.MotionStopped) != 0;
 }
 
 /// <summary>What the object control manager needs from the battle.</summary>
@@ -530,7 +513,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         var m = s.Move!;
         if ((s.Flags3A & 0x10) != 0 && s.FloorRec30 == host.RecordAt(m.X, m.Y - 0x1000))
         {
-            PassFloors(s.Obj!.Col!, false);
+            s.Obj!.Col!.PassFloors(false);
             s.Flags3A &= 0xEF;
         }
         return !ended;
@@ -587,7 +570,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         }
         if ((s.Flags3A & 0x10) != 0)
         {
-            PassFloors(col, true);                                                           // FUN_0207D11C(col, 1)
+            col.PassFloors(true);                                                           // FUN_0207D11C(col, 1)
             s.FloorRec30 = t.Col?.FloorRec90[0] ?? -1;
         }
         s.Flags3A |= 8;
@@ -606,18 +589,9 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
             }
     }
 
-    /// <summary>FUN_0207D11C(col, on).</summary>
-    private static void PassFloors(BattleHitObject col, bool on)
-    {
-        if (!on) { col.Flags78 &= 0xFFFDFFFF; return; }
-        if ((col.Flags78 & 0x20000) != 0) return;
-        for (int i = 0; i < 2; i++) col.FloorRec98[i] = col.FloorRec90[i];
-        col.Flags78 |= 0x20000;
-    }
-
     private void Jump(BattleSupportObject s, int n)
     {
-        if (s.Node!.JumpToMarker(n) is { } j) s.Notes?.SyncFrame(j.Frame);
+        s.Node!.JumpToMarker(n);
     }
 
     /// <summary>0x02169A58 (kinds 5 / 7): the floating helper that follows the owner (sub-states +0x46, marker sections
@@ -631,7 +605,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         {
             case 0:
                 col.Move.Flags |= 2;
-                PassFloors(col, true);
+                col.PassFloors(true);
                 s.Sub46 = 1;
                 break;
             case 1: Jump(s, 1); s.Sub46 = 2; common = true; break;
@@ -781,7 +755,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
             case 0:
                 if ((uint)p < 4) _owner10[p] = host.CharaState(p) == 0x10;
                 col.Move.Flags |= 2;
-                PassFloors(col, true);
+                col.PassFloors(true);
                 col.Flags78 |= 0x4000000;
                 s.Sub46 = 1;
                 break;

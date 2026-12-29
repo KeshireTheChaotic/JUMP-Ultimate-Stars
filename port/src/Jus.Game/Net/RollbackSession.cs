@@ -147,6 +147,8 @@ public sealed class RollbackSession
     public bool Watching => Self >= Players;
     /// <summary>All machines have answered.</summary>
     public bool Running { get; private set; }
+    /// <summary>No frame can run because something from another machine is missing: the start, or a player's input.</summary>
+    public bool Waiting => !Running || _stall > 0;
     /// <summary>The next frame to run.</summary>
     public int Frame { get; private set; }
     public RollbackError Error { get; private set; }

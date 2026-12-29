@@ -3,15 +3,13 @@ using Jus.Game;
 namespace Jus.Host;
 
 /// <summary>Maps physical devices into the original DS pad before its once-per-frame latch.</summary>
-internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage save, IAssetSource assets,
+internal sealed class HostPlatform(IScreen top, IScreen bottom, ISaveStorage save, IAssetSource assets,
     ISound sound, Action<string> log) : IPlatform
 {
     private readonly HashSet<int> _keys = [];
     private bool _touching, _suppress;
     private int _tx, _ty;
 
-    public GdiScreen Top => top;
-    public GdiScreen Bottom => bottom;
     public IScreen TopScreen => top;
     public IScreen BottomScreen => bottom;
     public InputState Input { get; private set; }
@@ -19,6 +17,10 @@ internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage
     public IAssetSource Assets => assets;
     public ISound Sound => sound;
     public string? OwnerName { get; init; }
+    /// <summary>The clock counts frames instead of real time.</summary>
+    public bool FrameClock { get; init; }
+    private long _frames;
+    public TimeSpan Clock => FrameClock ? TimeSpan.FromSeconds(_frames / 59.8261) : TimeSpan.FromMilliseconds(Environment.TickCount64);
     public void Log(string message) => log(message);
 
     public void Key(int vk, bool down)
@@ -32,6 +34,7 @@ internal sealed class HostPlatform(GdiScreen top, GdiScreen bottom, ISaveStorage
     public void BeginFrame(PadButtons injected, bool injectedTouch, InputBindings bindings,
         IReadOnlySet<ControllerButton> controller, bool physicalEnabled)
     {
+        _frames++;
         bool neutral = _keys.Count == 0 && controller.Count == 0 && !_touching;
         if (_suppress && neutral && physicalEnabled) _suppress = false;
         bool active = physicalEnabled && !_suppress;

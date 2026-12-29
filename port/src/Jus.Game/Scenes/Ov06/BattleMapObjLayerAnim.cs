@@ -61,8 +61,7 @@ public sealed class BattleLayerAnimRecord
 
 /// <summary>
 /// A line split of a layer (FUN_02047AA0, an entry of the layer map's +0x98 list: +0 line, +4 x, +8 y,
-/// 20.12). Only the values are kept: how the display applies the list per line (its consumers FUN_0204760C /
-/// FUN_02047BE4 / FUN_02047CCC) is not read, so nothing draws with it yet (not translated).
+/// 20.12), applied per line by <see cref="BattleStageLayerView"/>.
 /// </summary>
 public sealed class BattleLayerSplit
 {

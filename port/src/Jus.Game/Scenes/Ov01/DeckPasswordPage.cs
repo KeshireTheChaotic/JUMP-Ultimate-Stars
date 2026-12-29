@@ -185,11 +185,9 @@ internal sealed class DeckPasswordPage
         int t = _slide * 0x200;                                                // LI: time / 8 in 4.12
         int x0 = -0x100000 + LinearInterpolator.FxMul(0x100000, t) >> 12;
         int x1 = -0x100000 + LinearInterpolator.FxMul(0x100000 - 0x3000, t) >> 12;
-        Span<uint> left = stackalloc uint[IScreen.Height], right = stackalloc uint[IScreen.Height];
-        for (int y = 0; y < IScreen.Height; y++) (left[y], right[y]) = (screen.Pixels[y * 256], screen.Pixels[y * 256 + 255]);
-        _rows.DrawAt(screen, x1, _y, 0x14, 0xB0);                              // BG2, then BG0, both priority 2
-        for (int i = 0; i < 8; i++) _text[i].DrawClipped(screen, x1 + 0x10, _y + 0x20 + 0x18 * i, 0, 0x14, 256, 0xB0);
-        for (int y = 0; y < IScreen.Height; y++) (screen.Pixels[y * 256], screen.Pixels[y * 256 + 255]) = (left[y], right[y]);
+        // window: the first and the last column show neither
+        _rows.DrawAt(screen, x1, _y, 0x14, 0xB0, 1, 255);                      // BG2, then BG0, both priority 2
+        for (int i = 0; i < 8; i++) _text[i].DrawClipped(screen, x1 + 0x10, _y + 0x20 + 0x18 * i, 1, 0x14, 255, 0xB0);
         VsSceneArt.Draw(_art, 0x883000, 0x80, 0, screen);                      // DrawPrio 0xA1: priority 2, behind BG1
         _frame.DrawAt(screen, x0, 0);                                          // BG1, priority 1
         VsSceneArt.Draw(_art, 0x883002, x0 + BarX, Up, screen);                // 0x6F

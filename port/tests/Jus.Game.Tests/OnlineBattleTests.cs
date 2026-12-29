@@ -3,6 +3,7 @@ using Jus.Game.Net;
 using Jus.Game.Net.Comm;
 using Jus.Game.Scenes.Ov01;
 using Jus.Game.Scenes.Ov03;
+using Jus.Game.Scenes.Ov06;
 using Jus.Game.Scenes.Ov07;
 
 namespace Jus.Game.Tests;
@@ -94,6 +95,38 @@ public sealed class OnlineBattleTests(Xunit.Abstractions.ITestOutputHelper outpu
         Until(() => _all.All(m => m.Task is WiFiErrorScene || m.Task is DeckSelectScene), "scene 42", pad: None);
         ToDecks(a, b);
         Assert.All(_all, m => Assert.Equal((3, false, WiFiStage.Group), (((DeckSelectScene)m.Task!).Mode, m.Game.Comm.Wrappers.HasError, WiFi(m)!.Stage)));
+    }
+
+    /// <summary>Battle_PauseWiFiCreate 0x0214F524: a battle that waits for another machine shows the loading icon after 0x3C
+    /// frames (task 0x0214F740) and hides it when it goes on.</summary>
+    [Fact]
+    public void AWaitingBattleShowsTheLoadingIcon()
+    {
+        var (a, b) = Pair();
+        ToVsCall(a, b);
+        var icon = a.Game.Comm.Wrappers.Loading;
+        Until(() => a.Task is BattleLoading, "the loading", pad: None);
+        Assert.True(icon is { Visible: true, Position: (0xE7, 0xB7), Motion: 0xC00301 });   // beside the signal icon
+        Until(() => _all.All(m => m.Task is NetBattle { Session.Running: true }), "the battle", pad: None);
+        Frames(30);
+        Assert.False(icon.Visible);
+        int waited = 0;
+        while (!icon.Visible && waited < 200)
+        {
+            a.Frame();
+            if (a.Task is NetBattle { Session.Waiting: true }) waited++;
+        }
+        Assert.True(waited == 0x3D, $"{waited} frames; {string.Join(" | ", _all)}; {string.Join(" / ", _all.Select(m => $"{WiFi(m)?.Stage} {m.Game.Comm.Wrappers.HasError}"))}");
+        Assert.Equal(0xC00300, icon.Motion);
+        Assert.Contains(Corner(a), p => p != 0xFF000000);
+        Until(() => !icon.Visible, "the battle goes on", pad: None);
+        Assert.IsType<NetBattle>(a.Task);
+    }
+
+    private static uint[] Corner(WirelessMachine m)
+    {
+        var px = m.Platform.TopScreen.Pixels.ToArray();
+        return [.. Enumerable.Range(0, 256).Select(i => px[(0xAF + i / 16) * IScreen.Width + 0xDF + i % 16])];
     }
 
     /// <summary>The service is lost in a battle: the battle ends, scene 42 tells everybody, and the menu starts again.</summary>

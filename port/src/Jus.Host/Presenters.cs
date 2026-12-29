@@ -1,4 +1,5 @@
 using Jus.Game;
+using Jus.Gpu;
 
 namespace Jus.Host;
 
@@ -10,6 +11,17 @@ internal interface IPresenter : IDisposable
     void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom);
     /// <summary>Write the next presented frame, as it is in the swap chain, to a BMP (verification).</summary>
     void CaptureNext(string path) { }
+}
+
+/// <summary>A presenter that can also draw the game on the graphics card (Jus.Gpu).</summary>
+internal interface IDrawingPresenter : IPresenter
+{
+    /// <summary>Prepares the drawing programs and buffers; throws when the card or its driver cannot.</summary>
+    GpuCanvas StartDrawing(Action<GpuLayer, int, int, string, uint> text);
+    /// <summary>Runs what the canvas collected and shows its first two layers.</summary>
+    void PresentFinished();
+    /// <summary>Runs what the canvas collected; the first two layers' pixels, top above bottom.</summary>
+    uint[] ReadFinished();
 }
 
 internal static class PresenterFactory

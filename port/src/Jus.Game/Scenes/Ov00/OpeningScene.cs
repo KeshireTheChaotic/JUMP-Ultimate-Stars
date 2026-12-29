@@ -341,10 +341,7 @@ public sealed class OpeningScene : ISceneTask
         _logo.DrawAt(bottom, 0, 0);        // BG1
         if (_space.Visible)                // BG3 bitmap, enabled with the space layer; 0 = transparent
         {
-            var pal = _space.Image.Palette;
-            var px = bottom.Pixels;
-            for (int i = 0; i < _bitmap.Length; i++)
-                if (_bitmap[i] != 0) px[i] = pal[_bitmap[i]];
+            Gfx.Blit(bottom, new Texels(_bitmap, 8, false, 0, IScreen.Width, false), new(_space.Image.Palette), 0, 0, IScreen.Width, IScreen.Height);
         }
         _window.Draw(bottom);
     }

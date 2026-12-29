@@ -42,7 +42,7 @@ public sealed class BattleAiKoma
     public int Hp;               // +0x64 (node +0x18, refreshed by FUN_0217569C)
     public int MaxHp;            // +0x60 (node +0x16)
     public uint Flags68;         // +0x68
-    public uint Contact6C0, Contact6C1;   // +0x6C/+0x70 (probe contacts: not translated, stay 0)
+    public uint Contact6C0, Contact6C1;   // +0x6C/+0x70 (probe contacts, BattleAiProbes)
     public uint Disabled74;      // +0x74 disabled attack numbers
     public uint Contact78;       // +0x78
     public uint Contact7C0, Contact7C1;   // +0x7C/+0x80
@@ -70,9 +70,10 @@ public sealed class BattleAiKoma
 /// <summary>
 /// BattleAIDeck (BattleAI_Deck.cpp, 0x40 bytes): BattleAIDeck_Create 0x02174330 and the deck task FUN_0217569C
 /// (priority 0x91000). Translated: the koma records and the attack-file analysis of the create, the current/support
-/// tracking, alive count and HP ratio of the task. Not translated (listed in TODO): the probe collision objects
+/// tracking, alive count and HP ratio of the task. Elsewhere: the probe collision objects
 /// (FUN_021751CC / FUN_02174FBC / FUN_02174F7C / FUN_021760E4 and the per-koma task FUN_02175AD0 that drives them,
-/// which fill the contact words +0x6C/+0x78/+0x7C), and BattleAIMove_Create (record [2], the stage navigation).
+/// which fill the contact words +0x6C/+0x78/+0x7C) in BattleAiProbes, and BattleAIMove_Create (record [2], the
+/// stage navigation) in BattleAiMove.
 /// </summary>
 public sealed class BattleAiDeck
 {
@@ -129,7 +130,7 @@ public sealed class BattleAiDeck
                 }
                 // The descending sort at 0x02174750 writes both swapped values back into the first slot
                 // (asm 0x02174768..0x02174778), so it leaves the arrays unchanged; nothing to do.
-                // BattleAIMove_Create(...) for record [2]: not translated (stage navigation).
+                // BattleAIMove_Create(...) for record [2]: BattleAi.CreateMoves.
                 if (f is not null)
                 {
                     for (int u = 1; u < 0x18; u++)
@@ -310,7 +311,7 @@ public sealed class BattleAiDeck
                 if (r.File is { } f)
                 {
                     sbyte atk = (sbyte)r.Node.CellSize;          // record [1] +8 (asm 0x02175944)
-                    r.SupportAttack = atk;                       // (the probe FUN_021751CC for it is not translated)
+                    r.SupportAttack = atk;                       // (its probe FUN_021751CC: Probes.SupportAppeared)
                     int rec = f.RecordOffset(AttackIndex(atk));
                     if (rec >= 0)
                     {
@@ -338,7 +339,7 @@ public sealed class BattleAiDeck
         HpRatio34 = (short)BattleDiv.Div(Deck5CD << 8, Deck5CC);
         FramesSinceChange++;
         // FUN_02175AD0 tail (the koma task 0x92000): +0xBC = HP · 256 / max HP. Only the current koma's task is woken
-        // (FUN_0217569C wakes it when it becomes current with AI mode 1); the probe work before it is not translated.
+        // (FUN_0217569C wakes it when it becomes current with AI mode 1); the probe work before it is in BattleAiProbes.
         // With probes the koma task runs separately (BattleAiProbes.KomaTask, after every deck task).
         if (Probes is null && Current is { } c && aiMode == 1) c.HpRatio = (ushort)BattleDiv.Div(c.Hp << 8, c.MaxHp);
     }

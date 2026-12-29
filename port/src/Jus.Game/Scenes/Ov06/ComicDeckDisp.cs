@@ -83,7 +83,6 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
     private readonly byte[]? _emptyRaw;
     private readonly Func<BattleDeckKoma, (int Hsv4C, int Hsv50)>? _tint;
     private readonly Func<BattleDeckKoma, ushort>? _colour1;
-    private readonly uint[] _scratch = new uint[256];
     private readonly int _originX;
 
     public BattleDeck Deck { get; }
@@ -209,11 +208,11 @@ public sealed class ComicDeckDisp : IComicDeckPanels, IComicDeckPanelsVisibility
         foreach (var a in _arts)
         {
             var pal = ShownPalette(a);
-            int n = Math.Min(pal.Length, _scratch.Length);
-            for (int i = 0; i < n; i++) _scratch[i] = DsigImage.Bgr555(pal[i]);
+            var colours = new uint[Math.Min(pal.Length, 256)];
+            for (int i = 0; i < colours.Length; i++) colours[i] = DsigImage.Bgr555(pal[i]);
             for (int p = 0; p < 20; p++)
                 if (_cells[p] is { } c && c.Koma == a)
-                    DstxBgBlock.Draw(screen, a.Bank, c.BoundsIndex, DstxBgBlock.ReadEntry(a.Raw, c.BoundsIndex), c.X, c.Y + y, _scratch.AsSpan(0, n));
+                    DstxBgBlock.Draw(screen, a.Bank, c.BoundsIndex, DstxBgBlock.ReadEntry(a.Raw, c.BoundsIndex), c.X, c.Y + y, colours);
         }
         if (_empty is null || _emptyRaw is null) return;
         for (int p = 0; p < 20; p++)

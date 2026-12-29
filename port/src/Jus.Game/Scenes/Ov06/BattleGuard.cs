@@ -13,10 +13,9 @@ namespace Jus.Game.Scenes.Ov06;
 /// FUN_020808C0 to the blocked list (or to the guard-break list when the guard is crushed or the attack breaks
 /// guards, in which case the attack is not masked and hits the body).
 ///
-/// UNKNOWN / not translated: the contact pairs themselves. The original walks each object's collision-node contact
-/// list (object +0x60 → +0x10, pairs {+8 own box, +0xC other box, +0x10 flags 1/4/0x20}); the engine code that builds
-/// those lists is not translated, so <see cref="Dispatch"/> takes them from the caller. Not modelled: the box records' +0x18 bit 2 (pair flag), stage
-/// objects (+0x14 bit 0x800, FUN_02080660), the list +0xA0 (grips, BattleMapGrip.cs). The joint check (+0x44 bit 2) is in Route. The body-contact
+/// The original walks each object's collision-node contact list (object +0x60 → +0x10, pairs {+8 own box, +0xC other box,
+/// +0x10 flags 1/4/0x20}); <see cref="Dispatch"/> takes them from the caller (BattleColEngine.cs builds them). Elsewhere: stage
+/// objects (+0x14 bit 0x800, FUN_02080660: BattleScene.Gimmicks.cs), the list +0xA0 (grips, BattleMapGrip.cs). The joint check (+0x44 bit 2) is in Route. The body-contact
 /// lists +0x50 / +0xA8 and their passes FUN_020801FC / FUN_02080510 are translated (2026-11-17).
 /// </summary>
 public sealed partial class BattleHitResolver
@@ -51,7 +50,7 @@ public sealed partial class BattleHitResolver
                 a.Mask24 |= (ushort)(fb & 0xFFFFFF);
                 if (AlwaysClash(fa, a.Flags18)) return;
                 if ((b.Mask24 & fb & 0xFFFFFF) == 0 || AlwaysClash(fb, b.Flags18)) lists.Trade.Add(p);
-                // A +0x18 bit 0 → the pair's box record +0x18 |= 2: not modelled
+                a.SpendOnce();
             }
             else if ((fb & 0x40000000) == 0)
             {
@@ -91,7 +90,7 @@ public sealed partial class BattleHitResolver
         var a = p.A; var b = p.B;
         var obj = a.Owner;
         uint fa = a.Flags14, fb = b.Flags14;
-        if ((obj.Flags40 & 0x20000000) != 0 || (fb & 0x800) != 0) return;         // (B 0x800: stage objects, not modelled)
+        if ((obj.Flags40 & 0x20000000) != 0 || (fb & 0x800) != 0) return;         // (B 0x800: stage objects, BattleScene.Gimmicks.cs)
         if ((fa & BattleHitBox.HurtBox) != 0 && (fb & BattleHitBox.HurtBox) != 0)
         {
             // two body boxes (0x0207FFxx, the else branch of the +0x14 bit 0x20000000 test)
@@ -133,12 +132,13 @@ public sealed partial class BattleHitResolver
         var a = p.A; var b = p.B;
         if ((a.Owner.Flags40 & 0x4000) != 0 || (b.Flags14 & 0x4000000) != 0)
         {
-            // B +0x18 bit 0 → the pair's B record +0x18 &= ~2: not modelled
+            if ((b.Flags18 & 1) != 0 && b.Node is { } bn) bn.Flags18 &= 0xFD;
             a.Mask20 |= (ushort)b.Flags14;
             lists.GuardBreak.Add(p);
             return;
         }
         if ((b.Flags14 & 0x100) != 0 && (b.Flags1C & 0x40000000) != 0) return;
+        b.SpendOnce();
         a.Mask22 |= (ushort)b.Flags14;
         a.Owner.Flags44 |= (b.Flags14 & 0x100) == 0 ? 0x200000u : 0x100000u;
         lists.Guarded.Add(p);
@@ -289,7 +289,7 @@ public sealed partial class BattleHitResolver
         ResolveClashes(lists);
         BodySlow(lists.BodySlow);                                                    // FUN_020801FC
         BodyPush(lists.BodyPush);                                                    // FUN_02080510
-        // FUN_020805E8 (list +0xD0) and FUN_020802D0 (list +0x80): objects standing on stage objects, not modelled
+        // FUN_020805E8 (list +0xD0) and FUN_020802D0 (list +0x80): the scene runs them (GimmicksBouncePass, StageObjectsLand)
         Resolve(lists.Damage);
         ResolveGuarded(lists.Guarded);
         ResolveGuardBreak(lists.GuardBreak);
