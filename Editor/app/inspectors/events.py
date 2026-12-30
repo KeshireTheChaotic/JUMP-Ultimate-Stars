@@ -66,6 +66,8 @@ def _inspect_spawn(editor, ins, row, hex_id):
         ins.value('DrawPrio', '—' if inst.draw_prio is None else
                   f'{inst.draw_prio / 4096:g}  (raw {inst.draw_prio})')
         ins.value('Renderer link priority', submission_note(inst.draw_prio))
+        ins.value('Order in use', f'{inst.look_prio / 4096:g}  (higher is further back; ties: newest in front)')
+        ins.value('Opacity', 'Not drawn' if inst.opacity == 0 else f'{inst.opacity:.0%}')
         dynamic_tracks = sorted({
             tr.field for node in child.nodes if node
             for tr in node.tracks if tr.keyed and len(tr.keys) > 1
@@ -77,7 +79,10 @@ def _inspect_spawn(editor, ins, row, hex_id):
         ins.evidence('Effect positioning rules', 'Direct',
                  'FUN_0206CA8C/02022060 create linked effects; '
                  'FUN_0202AA28 evaluates inherited transformations.')
-        ins.text('The game may layer these effects differently from the preview.')
+        ins.evidence('Effect order and opacity', 'Direct',
+                     'FUN_0206CA8C start values; FUN_020239DC / FUN_02015008 generator Alpha; '
+                     'effects are on the 3D layer, in front of the battle character. '
+                     'Alpha tracks inside the effect itself are not previewed.')
         for n in inst.notes:
             ins.text('• ' + n)
     else:

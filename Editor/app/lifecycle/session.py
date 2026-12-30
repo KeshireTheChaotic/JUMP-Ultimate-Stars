@@ -35,7 +35,7 @@ def initialize_editor_state(editor):
     editor.loop = tk.BooleanVar(value=True)
     editor.speed = tk.StringVar(value='1×')
     editor.show_collision = tk.BooleanVar(value=True)
-    editor.show_ai_profile = tk.BooleanVar(value=True)    # chr/ai AIPM boxes for the move's input selector
+    editor.show_ai_profile = tk.BooleanVar(value=False)   # overlay: chr/ai AIPM boxes of the move (off by default)
     editor._ai_profiles = {}                               # cid -> AttackProfile | None
     editor._move_xrefs = None                               # read-only BIN/ALMT/Koma lookup
     editor._move_xrefs_error = ''

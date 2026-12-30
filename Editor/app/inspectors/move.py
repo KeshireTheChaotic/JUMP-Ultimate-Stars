@@ -101,6 +101,9 @@ def render_move_inspector(editor, hex_id, focus_value=False):
                                  'KEYINPUT 0x0004 -> HwPad 0x4000 (main 0203A610); '
                                  'actor+0x6C bit 0x1000 -> selector 11 -> ALMT 0x18. '
                                  'No directly verified conversion between these steps.')
+    if editor.show_ai_profile.get():
+        from app.inspectors.ai import render_ai_profile
+        render_ai_profile(editor, ins)
     if editor._battle_base_table() and (m.id & 0xFF) not in battleinput.MOVE_CONTROLS:
         offset = m.id & 0xFF
         role = animroles.battle_animation_role(m.id)

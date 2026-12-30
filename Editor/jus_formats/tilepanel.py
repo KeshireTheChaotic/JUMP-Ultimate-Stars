@@ -10,6 +10,11 @@ hardware: low 10 = tile index, bit10/11 = flips, high nibble = 4bpp palette.
 All 50 shipped files obey tile capacity/bank bounds. 8bpp uses the flattened
 palette rather than (bank<<4)|pixel; high nibble is not an 8bpp bank.
 
+4bpp banks count from the first used palette: the game loads the palettes from
+the first bank with a colour on and adds that bank to every cell entry
+(FUN_02029DC4, FUN_02044EE4, 0x02040250).  0x05 maps, whose entries have no
+bank, use that first bank.  8bpp palettes are not moved.
+
 This renderer returns only the locally indexed panel pixels. It never
 guesses scene position, scroll, LCD assignment or overlay composition.
 Those are separate original scene graph properties. No image is generated
@@ -40,6 +45,11 @@ class RenderedTilePanel:
     vflip_cells: int
 
 
+def first_palette_bank(palettes) -> int:
+    """Bank of the first non-zero colour (0 when every colour is zero)."""
+    return next((i for i, bank in enumerate(palettes) if any(bank)), 0)
+
+
 def render_layout_panel(layout: LayoutTable, panel_index: int) -> RenderedTilePanel:
     """Return original DSIG-derived RGBA8888 pixels of a selected panel.
 
@@ -57,6 +67,7 @@ def render_layout_panel(layout: LayoutTable, panel_index: int) -> RenderedTilePa
     bpp8 = texture.mode == MODE_TILED8
     tile_size = 64 if bpp8 else 32
     source = texture.pixels()
+    first_bank = 0 if bpp8 else first_palette_bank(texture.palettes)
     capacity = len(source) // tile_size
     colour_table = [rgb555_to_rgb(col) for bank in texture.palettes for col in bank]
     rgba = bytearray(grid.tiles_w * CELL_PIXELS * grid.tiles_h * CELL_PIXELS * 4)
@@ -75,7 +86,7 @@ def render_layout_panel(layout: LayoutTable, panel_index: int) -> RenderedTilePa
             tile = entry & (0x3FF if layout.mode6 else 0xFF)
             hflip = layout.mode6 and bool(entry & 0x0400)
             vflip = layout.mode6 and bool(entry & 0x0800)
-            bank = (entry >> 12) if (layout.mode6 and not bpp8) else 0
+            bank = 0 if bpp8 else ((entry >> 12 if layout.mode6 else 0) + first_bank) & 0xF
             if not 0 <= tile < capacity:
                 raise ValueError(f'Panel {panel_index} tile ({cx},{cy})={tile} '
                                  f'outside DSIG {capacity}-tile data')

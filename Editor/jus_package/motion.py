@@ -14,13 +14,13 @@ Traced functions (battle overlay 6 = ``ov06``, ARM9 main = ``main``):
   ====== ============ ===========================================================
   0x0100 0x021565C0   stop: velocity +0x24/+0x26 = 0, counter = 0, body flag 0x1000
   0x0101 0x021565F4   arg≠0: body flag bit 1 = **gravity off** (arg 0 turns it back on)
-  0x0102 0x02156630   arg≠0: state +0x78 bit 26 (no motion effect traced)
+  0x0102 0x02156630   arg≠0: stop at the edge of the floor (state +0x78 bit 26)
   0x0103 0x0215669C   impulse +0x2C = vx·32 (negated when facing left), +0x2E = vy·−126;
                       zero components are left untouched
   0x0104 0x02156710   same impulse, re-applied for ``frames`` frames by the dispatcher
   0x0105 0x0215676C   arg 0: arm the watch of state +0x78 bits 2/3 (condition only)
-  0x0106 0x02156664   arg≠0: state +0x78 bit 17 and save +0x90..+0x93 → +0x98
-                      (earlier docs said FUN_0207D11C; the table says otherwise)
+  0x0106 0x02156664   arg≠0: pass through floors: FUN_0207D11C sets state +0x78 bit 17
+                      and saves +0x90..+0x93 → +0x98
   0x0107 0x02156794   arg 0: arm the watch of FUN_020838C4(obj, 0x400) (condition only)
   ====== ============ ===========================================================
 
@@ -41,8 +41,9 @@ Traced functions (battle overlay 6 = ``ov06``, ARM9 main = ``main``):
 Not modelled (shown as notes): collision with floors/walls (the preview can
 assume a floor at the start height), velocity carried in from a previous
 move, other impulse sources (+0x30), hit-stop, conditional branches and the
-watches armed by 0x0105/0x0107.  Whether the integrator runs before or after
-the dispatcher in a frame is not traced; the dispatcher is run first.
+watches armed by 0x0105/0x0107, and stopping at a floor's edge (0x0102).  In a
+frame the dispatcher runs first (note track task 0x86000), then the integrator
+(move task 0xA1000).
 """
 from __future__ import annotations
 
@@ -64,8 +65,8 @@ FUNCTIONS = {
     0x0104: 0x02156710, 0x0105: 0x0215676C, 0x0106: 0x02156664, 0x0107: 0x02156794,
 }
 LABELS = {
-    0x0100: 'stop', 0x0101: 'gravity off/on', 0x0102: 'state bit 26', 0x0103: 'impulse',
-    0x0104: 'impulse for N frames', 0x0105: 'watch state bits 2/3', 0x0106: 'state bit 17 + save',
+    0x0100: 'stop', 0x0101: 'gravity off/on', 0x0102: 'stop at floor edge', 0x0103: 'impulse',
+    0x0104: 'impulse for N frames', 0x0105: 'watch state bits 2/3', 0x0106: 'pass through floors',
     0x0107: 'watch flag 0x400',
 }
 

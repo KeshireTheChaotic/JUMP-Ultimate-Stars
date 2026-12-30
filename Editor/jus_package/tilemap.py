@@ -11,6 +11,7 @@ from PIL import Image
 
 from jus_formats import altm as altmmod, dsig as dsigmod
 from jus_formats.binary import u16
+from jus_formats.tilepanel import first_palette_bank
 
 
 def embedded_dsig(blob: bytes) -> dsigmod.DsigFile | None:
@@ -25,6 +26,24 @@ def embedded_dsig(blob: bytes) -> dsigmod.DsigFile | None:
         if i >= 0:
             return dsigmod.parse(blob[i:])
     return None
+
+
+def render_cell(layout, index: int, palettes=None) -> Image.Image:
+    """Block cell ``index`` of a DSTX 0x05/0x06 as it replaces map entries of its layer.
+
+    4bpp banks count from the file's first used palette
+    (:func:`jus_formats.tilepanel.first_palette_bank`).  ``palettes`` are the
+    colours to show (an animation's); the banks always come from the file.
+    """
+    dsig = dsigmod.parse(layout.embedded)
+    grid = layout.panel_maps[index]
+    entries = list(grid.cells)
+    if dsig.mode == dsigmod.MODE_TILED4:
+        first = first_palette_bank(dsig.palettes)
+        entries = [(e & 0xFFF) | (((e >> 12) + first) & 0xF) << 12 for e in entries]
+    if palettes is not None:
+        dsig.palettes = palettes
+    return render(altmmod.AltmFile(width=grid.tiles_w, height=grid.tiles_h, entries=entries), dsig)[0]
 
 
 def _palette_rgba(dsig: dsigmod.DsigFile) -> list[tuple[int, int, int, int]]:

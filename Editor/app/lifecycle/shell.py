@@ -65,6 +65,7 @@ def build_menu(editor):
     v.add_command(label='MDF demonstration inspector', command=demo_inspector)
     v.add_separator()
     v.add_checkbutton(label='Collision boxes', variable=editor.show_collision, command=editor.redraw_view)
+    v.add_checkbutton(label='AI attack areas', variable=editor.show_ai_profile, command=editor.ai_overlay_changed)
     v.add_checkbutton(label='Spawned effects (GenerateID)', variable=editor.show_spawns, command=editor.redraw_view)
     v.add_checkbutton(label='Shot animation sources (read-only)', variable=editor.show_shot_sources,
                       command=editor.redraw_view)

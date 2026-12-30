@@ -478,8 +478,9 @@ COLLIDER_TYPES = {
     10: ('Bottom boundary', True, True, True, False, True, 'solid strip at the bottom edge', 'Direct'),
     11: ('Side out-of-play zone', False, False, False, False, True,
          'cells flagged off; placed left/right of the camera area', 'Inferred'),
-    12: ('Wall-top platform', False, True, False, True, False,
-         'one-way, wall-linked (+0x16), never written to the grid; its consumer is not traced', 'Inferred'),
+    12: ('Moving platform floor', False, True, False, True, False,
+         'the floor of moving platform +0x16; the game moves it with the platform every frame '
+         '(0x020865FC), so it is not in the grid', 'Direct'),
 }
 
 #: descriptor +0x15 runtime/authoring bits
@@ -509,7 +510,7 @@ class GridCell:
 class CollisionBox:
     """Stage collider: +0/+4 position, +8/+C extents (24.8), +0x10/+0x12 left/right
     neighbour links, +0x14 type (COLLIDER_TYPES), +0x15 flags (COLLIDER_FLAGS),
-    +0x16 wall record (−1 = none)."""
+    +0x16 wall record, or for type 12 the .mob moving platform (−1 = none)."""
     index: int
     x: float
     y: float

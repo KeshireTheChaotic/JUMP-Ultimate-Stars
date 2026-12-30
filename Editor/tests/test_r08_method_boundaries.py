@@ -69,8 +69,9 @@ class R08ContractTest(unittest.TestCase):
                         and n.name==entry['callable'])
                 body=textwrap.dedent(''.join(lines[fn.lineno:fn.end_lineno]))
                 # These panels intentionally evolved after R08: viewport editing,
-                # native field controls and removal of AI previews. Their behavior
-                # is exercised by test_native_animation_controls and drag tests.
+                # native field controls and the optional AI overlay. Their behavior
+                # is exercised by test_native_animation_controls, test_ai_overlays
+                # and drag tests.
                 if original not in {'refresh_inspector', '_build_animation', '_draw_animation_body'}:
                     self.assertEqual(hashlib.sha256(body.encode('utf8')).hexdigest(),
                                      entry['transformed_body_sha256'])

@@ -33,6 +33,8 @@ class MapObjectsPanel(ttk.Frame):
                            ('Colliders', workspace.preview_collisions)):
             ttk.Checkbutton(controls, text=title, variable=var,
                             command=lambda: workspace.view.redraw()).pack(side='left', padx=5)
+        ttk.Checkbutton(controls, text='AI routes', variable=workspace.show_ai_nav,
+                        command=workspace.ai_nav_changed).pack(side='left', padx=5)
         ttk.Button(controls, text='Frame all objects', command=workspace.frame_all_objects).pack(
             side='right', padx=(8, 0))
         listing = ttk.Frame(self)
@@ -141,7 +143,8 @@ class MapObjectsPanel(ttk.Frame):
             else:
                 text = f'Type {box.type_id} is not used by the game.'
             if box.wall_index >= 0:
-                text += f'\nWall record #{box.wall_index}'
+                text += (f'\nMoving platform #{box.wall_index}' if box.type_id == 12 else
+                         f'\nWall record #{box.wall_index}')
             if box.flag_names:
                 text += '\nFlags: ' + '; '.join(box.flag_names)
             text += '\nEdits rewrite the 16 px movement grid cells this collider owns.'

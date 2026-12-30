@@ -30,6 +30,7 @@ from typing import Callable, Mapping
 
 from jus_formats import almt, notetrack
 
+from .draworder import DEFAULT_DRAW_PRIO, OPAQUE, effect_look, opacity
 from .effectlinks import effect_frame_tick
 from .notecommands import iter_note_commands
 
@@ -191,10 +192,10 @@ def teardowns(move: almt.Move, node_names: list[str],
               ) -> dict[tuple[int, int, int], Teardown]:
     """Which spawned effects chara_action(4/5) tears down, and when (by spawn key).
 
-    Same-tick order (**Inferred** from the data): at a tick, the NoteTrack
-    actions run before that tick's GenerateID spawns.  Otherwise 97 authored
-    ``action(5)`` + first-spawn pairs would destroy their effect on its first
-    frame.  One-shots that already ended removed themselves from the
+    Same-tick order: the NoteTrack task (priority 0x86000) runs before the
+    motions that spawn GenerateID effects (0x02012AB8, 0xA0000), so at a tick the
+    actions come first.  The data agrees: otherwise 97 authored ``action(5)`` + first-spawn
+    pairs would destroy their effect on its first frame.  One-shots that already ended removed themselves from the
     generator (event-1 callback ``FUN_020160F0``), so they are never picked.
     """
     lookup = catalog if callable(catalog) else catalog.get
@@ -242,8 +243,15 @@ class EffectInstance:
     parent_link: int
     depth: int = 0
     parent: 'EffectInstance | None' = None
-    draw_prio: int | None = None # spawning node DrawPrio (20.12); visual occlusion unverified
+    draw_prio: int | None = None # spawning node DrawPrio as authored (20.12)
     notes: list[str] = field(default_factory=list)
+    look_prio: int = DEFAULT_DRAW_PRIO   # DrawPrio in use now (draworder.effect_look)
+    alpha: int = OPAQUE          # generator's Alpha now (20.12)
+    born: int = 0                # spawn tick on the outermost move's clock
+
+    @property
+    def opacity(self) -> float:
+        return opacity(self.alpha)
 
     @property
     def chain(self) -> tuple:
@@ -388,6 +396,9 @@ def project(move: almt.Move, node_names: list[str], tick: int,
             anchor = (base[0] + pos[0], base[1] + pos[1])
         inst = EffectInstance(sp, child, names, path, age, sub, anchor,
                               flags, link, depth, parent, prio if isinstance(prio, int) else None)
+        look = effect_look(move.nodes[sp.node_index], sp.tick, tick, flags=flags,
+                           common=path.startswith('efc/comm_'))
+        inst.look_prio, inst.alpha, inst.born = look.draw_prio, look.alpha, _timeline_start + sp.tick
         if follow_parent:
             inst.notes.append('ParentLink translation preview: owner ' +
                               ('follows each tick' if link else 'position captured at spawn'))

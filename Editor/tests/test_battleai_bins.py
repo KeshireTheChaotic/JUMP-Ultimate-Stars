@@ -59,16 +59,27 @@ class ShippedAI(unittest.TestCase):
         col = self.arc.get('chr/col/db_b_01.bin').payload()
         self.assertEqual(struct.unpack_from('<i', col, 4)[0], rec.power)
 
-    def test_nav_graph_nodes_are_stage_colliders(self):
+    def test_nav_graph_nodes_name_the_standable_colliders(self):
         from jus_formats import roster, stagephysics
         from jus_package import scenes
         sets = {s.stem: s for s in scenes.stage_sets(self.root)}
+        links = 0
         for stem, *_ in roster.STAGES:
-            geo = stagephysics.parse_stage_bin(self.root.read(sets[stem].members['bin']))
+            boxes = stagephysics.parse_stage_bin(self.root.read(sets[stem].members['bin'])).collision_boxes
+            stand = [c.index for c in boxes if c.type_id in battleai.STANDABLE_TYPES]
             for prof in battleai.AIMV_PROFILES:
                 g = battleai.parse_aimv(self.arc.get(f'chr/ai/move/{stem}/{prof}_m.bin').payload())
-                self.assertEqual(len(g.nodes), len(geo.collision_boxes), (stem, prof))
-                self.assertTrue(all(t < len(g.nodes) for row in range(7) for _, t in g.edges(row)))
+                self.assertEqual(len(g.nodes), len(boxes), (stem, prof))         # one block reserved per collider
+                self.assertEqual([n.collider for n in g.nodes if n.used], stand, (stem, prof))
+                self.assertTrue(all(boxes[n.collider].type_id == n.collider_type for n in g.nodes if n.used))
+                for n in g.nodes[len(stand):]:
+                    self.assertFalse(n.used or any(n.head) or any(t for row in n.links for t in row))
+                for row in range(len(battleai.LINK_TYPES)):
+                    for start, end in g.edges(row):
+                        self.assertIn(start, stand)
+                        self.assertIn(end, stand)
+                        links += 1
+        self.assertEqual(links, 19435)
 
     def test_ai_param(self):
         p = battleai.parse_ai_param(self.arc.get('chr/ai/ai_param.bin').payload())

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from app import theme as T
 from jus_formats import eventops
-from jus_package import effectlinks,sounds,spawns
+from jus_package import draworder,effectlinks,sounds,spawns
 from app.renderers.collider_drag import CORNERS, HANDLE_RADIUS
 
 def draw_node_sprites(editor,vp,move,tick,base=(0,0),alpha=None,info=None,names=None,hex_id=None):
@@ -86,6 +86,8 @@ def draw_animation_body(editor,vp,tick,info,shift,hex_id):
                 if hot:
                     vp.text(pos[0] + x0, pos[1] + y0 - 2, f'{f} ({x0},{y0})-({x1},{y1})', anchor='sw',
                             fill=col, font=T.MONO_SMALL)
+    if editor.show_ai_profile.get():
+        draw_ai_profile(editor, vp, tick, info)
     for ni, st in state.items():
         name = editor.almt.node_names[ni]
         pos = st.get('2DPos', [0, 0])
@@ -100,6 +102,27 @@ def draw_animation_body(editor,vp,tick,info,shift,hex_id):
     editor._draw_spawns(vp, tick, info, sprites=not behind)
     editor._draw_shot_source_sprites(vp, tick, info)
     editor._draw_pursuer(vp, tick, info)
+
+
+def draw_ai_profile(editor, vp, tick, info):
+    """AI overlay: the hit boxes of the move's AIPM block (dashed, solid while active).
+
+    Boxes are relative to the character and face right, like the sprites and
+    collision boxes here; the game mirrors x with the facing (0x02175AD0).
+    """
+    block = editor._ai_block()
+    if block is None or not block.records:
+        info.append('AI: ' + ('no attack data for this animation' if block is None
+                              else 'no attack areas stored for this animation'))
+        return
+    for k, rec in enumerate(block.records):
+        first, last = rec.active
+        x0, y0, x1, y1 = rec.rect
+        live = first <= tick <= last
+        vp.rect(x0, y0, x1, y1, outline=T.WARN, dash=() if live else (2, 4), width=2 if live else 1)
+        if live:
+            vp.text(x0, y1 + 2, f'AI {k + 1}: frames {first}–{last}, power {rec.power}, {rec.reach}',
+                    anchor='nw', fill=T.WARN, font=T.MONO_SMALL)
 
 
 def draw_motion(editor,vp,tick,info):
@@ -135,9 +158,13 @@ def draw_spawns(editor,vp,tick,info,sprites=True,marks=True,hex_id=None):
     proj = editor.spawn_projection(tick)
     hot = editor.sel_virtual.get('spawn') if editor.sel_virtual else None
     displayed = editor._visible_spawn_instances(proj)
+    if sprites:
+        # the game's own order and opacity among effects (0206CA8C, 020239DC)
+        for inst in draworder.back_to_front(displayed):
+            if inst.opacity > 0:
+                editor._draw_node_sprites(vp, inst.move, inst.sub_tick, base=inst.anchor, names=inst.names,
+                                          alpha=None if inst.opacity >= 1 else inst.opacity)
     for inst in displayed:
-        if sprites:
-            editor._draw_node_sprites(vp, inst.move, inst.sub_tick, base=inst.anchor, names=inst.names)
         if not marks:
             continue
         if editor.show_effect_marks.get() or inst.spawn == hot:

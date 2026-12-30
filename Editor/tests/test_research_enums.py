@@ -41,6 +41,9 @@ class Overlay6Tables(unittest.TestCase):
         self.assertIn('item 0x18', eventops.chara_action_text([0x0B, 9, 0, 0, 0, 0, 0]))
         self.assertIn('status 0x25', eventops.chara_action_text([0x0A, 19, 0, 0, 0, 0, 0]))
         self.assertIn('outside', eventops.chara_action_text([0x0B, 40, 0, 0, 0, 0, 0]))
+        self.assertFalse(eventops.SUPPORT_ONLY & eventops.BATTLE_ONLY)
+        for sub, name in eventops.CHARA_ACTION_NAMES.items():
+            self.assertEqual(name.startswith('Support only: '), sub in eventops.SUPPORT_ONLY, sub)
 
 
 @unittest.skipUnless((DATA / 'bin/clearlst.bin').is_file(), 'requires extracted data')

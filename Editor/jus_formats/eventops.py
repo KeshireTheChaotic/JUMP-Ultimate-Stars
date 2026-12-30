@@ -14,44 +14,51 @@ CATEGORIES = {0: 'Branch / conditional', 1: 'Physics / state', 2: 'Presentation'
               3: 'Character action', 4: 'Audio'}
 # chara_action subcodes 0x00–0x21 from the ov06 switch FUN_02157A44 (verified case by
 # case 2026-11-06).  Labels describe what the case does in code, not an in-game name;
-# "no-op" cases exist in shipped data and must be kept.  Cases 0x41–0x48 of the same
-# switch are branch-condition queries, not authored subcodes.
+# cases without an effect exist in shipped data and must be kept.  Cases 0x41–0x48 of
+# the same switch are branch-condition queries, not authored subcodes.
+# Support characters run the same commands through their own switch (ov06 0x0215807C);
+# SUPPORT_ONLY / BATTLE_ONLY name the subcodes that only one of the two carries out.
 CHARA_ACTION_NAMES = {
-    0x00: 'No-op (case only breaks)',
+    0x00: 'Support only: choose a target player on the touch screen (a1 frames; FUN_02078A04)',
     0x01: 'Arm grounded follow-up (actor +0xF3 = 1)',
     0x02: 'Spawn attack work object (attack slot a1, offset a2/a3; FUN_02158470)',
     0x03: 'Request removal of active attack objects (+0x26 |= 1; FUN_0215857C)',
     0x04: 'Tear down all live GN effects (FUN_0206C650)',
     0x05: 'Tear down oldest live GN effect (FUN_0206C760)',
     0x06: 'Turn around (set opposite facing)',
-    0x07: 'Set blink/lock timer (actor +0xCE = a1)',
-    0x08: 'Signal battle outcome transition (FUN_0214E22C)',
-    0x09: 'Arm delayed hit effect (selector a1; FUN_0215C034)',
+    0x07: 'Invincible for a1 frames, blinking (actor +0xCE)',
+    0x08: 'Freeze the other players for a1 frames (FUN_0214E22C)',
+    0x09: 'Dodge the next hit: no damage, the character vanishes, effect row a1 (-1 = none; FUN_0215C034)',
     0x0A: 'Status work: a1 → status id (table 0x0217215C) → handler (0x02171168)',
     0x0B: 'Spawn battle item: a1 → item type (table 0x0217214C) → ALMT 0x300000+type',
-    0x0C: 'Add a1 to both side counters (FUN_02157FB0/FD8)',
+    0x0C: 'Add a1 to the score and KO points (FUN_02157FB0/FD8)',
     0x0D: 'Select pursuer animations (effect slots A/B)',
     0x0E: 'Set pursuer target (x, y, snap)',
-    0x0F: 'No-op (case only breaks)',
-    0x10: 'No-op (case only breaks)',
-    0x11: 'Set actor +0xE2 = a2 (only when a1 = 0)',
-    0x12: 'Conditional blink/lock timer (FUN_02078660 check)',
-    0x13: 'Actor resource call FUN_02078618',
-    0x14: 'Item feedback: a1 → table 0x021710E4 (FUN_0216650C)',
+    0x0F: 'Support only: status work a1 when the player is in state 0x0A',
+    0x10: 'Support only: status picture from effect row a1 (player +0xB4; FUN_02159C7C)',
+    0x11: 'Gauge for every other player while attacking = a2 (only when a1 = 0; actor +0xE2)',
+    0x12: 'Switch to the next battle koma, invincible for a1 frames (FUN_02078660)',
+    0x13: 'Knocked-out koma on the bench get up (FUN_02078618)',
+    0x14: 'Items on the stage strike the other players (a1 → table 0x021710E4; FUN_0216650C)',
     0x15: 'Arm airborne follow-up (actor +0xF4 = 1)',
-    0x16: 'Set follow-up override (+0xCC = a1, +0xF6 = a2==0, +0xF7 = a3==0)',
-    0x17: 'Actor resource call FUN_020783CC(a1)',
-    0x18: 'Adjust actor meter accumulator by a1 (+0x5C8; FUN_020781E4)',
-    0x19: 'Target object call FUN_0216FA9C',
-    0x1A: 'Target object call FUN_0216FB04',
-    0x1B: 'No-op (case only breaks)',
-    0x1C: 'No-op (case only breaks)',
-    0x1D: 'Clear actor action flag (+0xC8 = 0)',
-    0x1E: 'No-op (case only breaks)',
-    0x1F: 'No-op (case only breaks)',
-    0x20: 'Adjust linked object counters by a1 (FUN_020783DC)',
-    0x21: 'Seek target animation to Marker a1 (vtable +0xEC)',
+    0x16: 'Walk during the attack for a1 frames (a2 = 0 allows it, a3 = 0 needs input; FUN_0215A968)',
+    0x17: 'Change the HP of the koma in play by a1 (FUN_020783CC)',
+    0x18: 'Change the koma gauge by a1 (+0x5C8; FUN_020781E4)',
+    0x19: 'Attach the active shot above the character (FUN_0216FA9C)',
+    0x1A: 'Release the attached shot (FUN_0216FB04)',
+    0x1B: 'Support only: offset from its target (a1, a2)',
+    0x1C: 'Support only: pass through floors when placed at its target',
+    0x1D: 'Forget the attack pressed ahead (actor +0xC8 = 0)',
+    0x1E: 'Support only: HP of every battle koma = 1 (a1 = 0) or a2 percent (FUN_02078428)',
+    0x1F: 'Support only: gauge from the damage the player just took, while in state 0x08',
+    0x20: 'Change the HP of the koma on the bench by a1 (FUN_020783DC)',
+    0x21: 'Jump the active shot\'s animation to Marker a1 (vtable +0xEC)',
 }
+
+#: Subcodes the battle character's switch (ov06 0x02157A44) skips.
+SUPPORT_ONLY = frozenset({0x00, 0x0F, 0x10, 0x1B, 0x1C, 0x1E, 0x1F})
+#: Subcodes the support character's switch (ov06 0x0215807C) skips.
+BATTLE_ONLY = frozenset({0x01, 0x07, 0x08, 0x09, 0x0D, 0x0E, 0x11, 0x12, 0x15, 0x16, 0x19, 0x1A, 0x1D, 0x20, 0x21})
 
 #: ov06 0x0217214C: chara_action 0x0B a1 → item type (object ALMT 0x300000 + type)
 ITEM_SELECTOR = (0x0A, 0x0E, 0x08, 0x10, 0x12, 0x08, 0x14, 0x1C, 0x1A, 0x18, 0x3D, 0x20, 0x26)
@@ -102,6 +109,7 @@ def argument_labels(opcode: int) -> tuple[str, ...]:
     names = {
         0x0103: ('velocity x', 'velocity y'),
         0x0104: ('velocity x', 'velocity y', 'duration (frames)', 'reserved'),
+        0x0200: ('duration (frames)', 'strength x', 'strength y', 'reserved'),
         0x0300: ('action subcode', 'arg 1', 'arg 2', 'arg 3', 'arg 4', 'arg 5', 'arg 6'),
         0x0400: ('SEQ_BATTLE index',),
         0x0401: ('character SSAR index',),

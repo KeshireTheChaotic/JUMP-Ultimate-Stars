@@ -33,11 +33,12 @@ Existing workspaces. New in this round: **spawned effects** in the Animation vie
 and timeline (`jus_package/spawns.py`): every keyed GenerateID (exact-tick spawn,
 distinct per key and occurrence), character and common `efc/` effects, one level of
 nested spawns in the timeline and full nesting in the viewport, a front/behind layer
-choice (DrawPrio rule not traced), origin markers, an Inspector with provenance, and
+choice (among themselves effects are drawn in the game's order and opacity; see
+`jus_package/draworder.py`), origin markers, an Inspector with provenance, and
 double-click to open the effect's own move.
 
 Next: Authored vs Visual Playback modes (scenario-selectable branches), loop-aware
-projection, DrawPrio ordering once traced.
+projection.
 
 ## Koma (Ctrl+4) — `app/workspaces/koma.py`
 

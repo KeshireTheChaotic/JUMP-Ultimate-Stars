@@ -48,6 +48,8 @@ def build_animation(editor, host, k, speeds):
                       ('Collision boxes', editor.show_collision),
                       ('Onion skin', editor.show_onion)):
         gm.add_checkbutton(label=text, variable=var, command=editor.redraw_view)
+    gm.add_checkbutton(label='AI attack areas', variable=editor.show_ai_profile,
+                       command=editor.ai_overlay_changed)
     gm.add_separator()
     gm.add_checkbutton(label='Movement path preview', variable=editor.show_motion,
                        command=editor.redraw_view)
@@ -91,6 +93,10 @@ def build_animation(editor, host, k, speeds):
     cb.pack(side='right', padx=4)
     T.Tooltip(cb, 'Show effects created during the animation.')
     ttk.Button(vp.header, text='Frame', style='Tool.TButton', command=editor.frame_view).pack(side='right', padx=6)
+    ai = ttk.Checkbutton(vp.header, text='AI', variable=editor.show_ai_profile, style='Toolbar.TCheckbutton',
+                         command=editor.ai_overlay_changed)
+    ai.pack(side='right', padx=4)
+    T.Tooltip(ai, 'Show the areas the computer player expects this attack to hit.')
     editor.view = Viewport(vp.body, on_draw=editor._draw_animation, zoom=3,
                            on_press=lambda x, y, e: node_drag.press(editor, x, y, e),
                            on_drag=lambda x, y, e: node_drag.drag(editor, x, y, e),

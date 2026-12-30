@@ -19,24 +19,38 @@ character's roster name (battle table 0x020924B0 / support 0x02092700) and asks
   count × 0x20-byte **hit records** (one 0x20 slot is still reserved when the
   count is 0).
 * hit record: s16 x, y, half-width, half-height (attack box, facing right,
-  relative to the character), +0x14/+0x16 s16 active ticks (the AI's per-move
-  frame counter +0xBE is tested against them, 0x02175AD0), +0x0C power and
+  relative to the character), +0x08 u32 group (bits 0-11) and order in the group
+  (bits 12-15), +0x14/+0x16 s16 active ticks (the AI's per-move frame counter
+  +0xBE is tested against them, 0x02175AD0; both ends included), +0x0C power and
   +0x18/+0x19 bytes copied from the move's ``chr/col`` record (+0x04, bytes 0/1),
   +0x1A s8 status (|value| indexes a 42-entry weight table 0x02181166),
   +0x1B flag.  Checked against db_b_01: B-neutral's record (31,−26,21,14,
   ticks 9–12, power 8) is exactly CollisionRect1 [10,−40,53,−11] enabled
   9–12 and chr/col record 0 (+0x04 = 8).
+  The reach probe FUN_021751CC takes only the first 4 records of a block
+  (``PROBE_RECORDS``); 65 shipped blocks have a fifth.
 
 ``chr/ai/move/<stage>/{f,n,s}_m.bin`` — **AIMV, AI navigation graph**.
 ``BattleAIMove_Create`` (0x0217693C, path builder 0x02177060) copies 7 movement
-rows of 0x28 bytes (offsets at +4) and links, per stage collider, 7 lists (one
-per movement row) of up to 16 reachable collider ids (s8, −1 ends a list).
-Node i is collider i of the stage .bin (node count = collider count on all 36
-stages).  The three files are alternative profiles for different characters.
+rows of 0x28 bytes (offsets at +4), one per **link type** (``LINK_TYPES``), and
+the nodes.  A node is a stage collider a character can stand on (type in
+``STANDABLE_TYPES``, FUN_02083ACC), in collider order: node i is *not* collider
+i.  The node head is s16 ×4 {a flag value 1/2/4, 0, **collider index**, its
+collider type}, then 7 lists (one per link type) of up to 16 reachable collider
+indices (s8, −1 ends a list).  The file reserves one node block per collider;
+the blocks after the last standable collider are zero and unused.  Checked on
+all 108 files: heads, types and unused blocks fit, 19,435 links.
+Links to and from a moving platform (type 12) are recomputed in battle from the
+platform's position every 16 frames (0x0217693C work, port BattleAiMove.cs).
+The letter f/n/s follows the character's walking speed (0x021811C8 → 0x02181858);
+the second letter follows the jump height, and only ``_m`` files are shipped.
 
 ``chr/ai/ai_param.bin`` — 0x30-byte records indexed by a per-character byte
-(+0x34 of the character record); ov12 ``JArena_ParamResult`` (0x021C56D0) uses
-byte +0x2E as a rating.  Other fields are not traced.
+(+0x34 of the character record).  Byte +0x2E is the CPU's starting difficulty
+(``BattleAI::Bind`` 0x02173024, at most 7); ov12 ``JArena_ParamResult``
+(0x021C56D0) also builds the scores of the fights it only simulates from it.
+s8 +0x2F is the save flag a record needs before the after-battle rating
+(0x021793A8) may pick it, −1 = none.
 """
 from __future__ import annotations
 
@@ -49,6 +63,17 @@ BLOCK_HEADER = 0x9C
 AIMV_ROWS = 7
 AIMV_NODE_SIZE = 8 + AIMV_ROWS * 16
 PARAM_SIZE = 0x30
+PROBE_RECORDS = 4                                 # FUN_021751CC: min(count, 4)
+
+#: AIMV link type (= row and list index) in plain words.  0x02178250 picks what the
+#: CPU does for it: 0 walks (0x02178BD0), 1 drops through a one-way platform
+#: (0x02178760) or walks off the edge, 2-6 jump (0x021788C8: one press for 2, two for
+#: 3/4, three for 5/6; "late" / "early" is when the extra presses come).
+LINK_TYPES = ('Walk across', 'Drop down', 'Jump', 'Double jump (late)', 'Double jump (early)',
+              'Triple jump (late)', 'Triple jump (early)')
+
+#: collider types with a floor to stand on: FUN_02083ACC
+STANDABLE_TYPES = frozenset({1, 2, 4, 5, 6, 10, 12})
 
 
 @dataclass(frozen=True)
@@ -143,19 +168,33 @@ def parse_aipm(blob: bytes) -> AttackProfile:
 
 @dataclass(frozen=True)
 class NavNode:
-    index: int                 # = stage collider index
-    head: bytes                # 8 bytes, not traced
-    links: tuple[tuple[int, ...], ...]   # per movement row: reachable collider ids
+    index: int                 # position in the file, not the collider index
+    head: bytes                # s16 ×4: flag value, 0, collider index, collider type
+    links: tuple[tuple[int, ...], ...]   # per link type: reachable collider indices
+
+    @property
+    def collider(self) -> int:
+        return struct.unpack_from('<h', self.head, 4)[0]
+
+    @property
+    def collider_type(self) -> int:
+        return struct.unpack_from('<h', self.head, 6)[0]
+
+    @property
+    def used(self) -> bool:
+        """False for the zero-filled blocks after the last standable collider."""
+        return self.collider_type in STANDABLE_TYPES
 
 
 @dataclass
 class NavGraph:
     raw: bytes
-    rows: tuple[bytes, ...]    # 7 × 0x28-byte movement parameter rows (not traced)
+    rows: tuple[bytes, ...]    # 7 × 0x28-byte movement parameter rows, per link type
     nodes: tuple[NavNode, ...]
 
     def edges(self, row: int) -> list[tuple[int, int]]:
-        return [(n.index, t) for n in self.nodes for t in n.links[row]]
+        """(from collider, to collider) of one link type."""
+        return [(n.collider, t) for n in self.nodes if n.used for t in n.links[row]]
 
 
 def parse_aimv(blob: bytes) -> NavGraph:
@@ -192,8 +231,8 @@ class AiParams:
     def record(self, i: int) -> bytes:
         return self.raw[i * PARAM_SIZE:(i + 1) * PARAM_SIZE]
 
-    def rating(self, i: int) -> int:
-        """Byte +0x2E (J-Arena result rating, ov12 0x021C56D0)."""
+    def difficulty(self, i: int) -> int:
+        """Byte +0x2E: the CPU's starting difficulty (0x02173024 caps it at 7)."""
         return self.record(i)[0x2E]
 
 
@@ -205,4 +244,4 @@ def parse_ai_param(blob: bytes) -> AiParams:
 
 AIPM_PATH = 'chr/ChrBin.aar|chr/ai/{cid}.bin'
 AIMV_PATH = 'chr/ChrBin.aar|chr/ai/move/{stem}/{profile}_m.bin'
-AIMV_PROFILES = ('f', 'n', 's')
+AIMV_PROFILES = ('f', 'n', 's')              # fast, normal, slow walking speed

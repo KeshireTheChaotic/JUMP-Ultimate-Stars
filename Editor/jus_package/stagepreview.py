@@ -271,6 +271,20 @@ def _scroll(anim, tick):
     return dx / 4096, dy / 4096
 
 
+def layer_cell_shown(anim, player: int = 0) -> bool:
+    """Is an animated cell (kind 5) on ``player``'s screen?  Its s8 +9 names one player or -1 = all
+    (0x020854C4; in a battle with fewer players the last one takes the higher numbers)."""
+    return anim.fields()['player'] in (-1, player)
+
+
+def layer_cells(anims, tick, player: int = 0):
+    """(cell, tile x, tile y) of the animated cells the game writes into a layer's map now."""
+    for anim in anims:
+        if anim.kind == 5 and layer_cell_shown(anim, player):
+            f = anim.fields()
+            yield _sprite_cell(anim, tick), f['x'] >> 3, f['y'] >> 3
+
+
 def _sprite_cell(anim, tick):
     f = anim.fields()
     steps = f.get('steps') or ()
@@ -454,8 +468,13 @@ def project(mob, geometry, tick, *, environment=True, items_enabled=True,
                     notes.append(f'BG {layer.index} camera-Y priority {priority} (preview)')
                 elif anim.kind == 5:
                     f = anim.fields()
-                    bg_sprites.append(PreviewSpawn('sprite-cell', layer.index, float(f['x']), float(f['y']),
-                                                   f'cell {_sprite_cell(anim, tick)}'))
+                    cell = _sprite_cell(anim, tick)
+                    if layer_cell_shown(anim):
+                        bg_sprites.append(PreviewSpawn('sprite-cell', layer.index, float(f['x']), float(f['y']),
+                                                       f'cell {cell}'))
+                    else:
+                        bg_sprites.append(PreviewSpawn('hidden-cell', layer.index, float(f['x']), float(f['y']),
+                                                       f'cell {cell} (only on player {f["player"] + 1}\'s screen)'))
     if not environment and mob.gimmicks:
         notes.append('Selected mission disables moving-floor and gimmick initialization')
     if floor_events or hit_events or wall_damage_history:

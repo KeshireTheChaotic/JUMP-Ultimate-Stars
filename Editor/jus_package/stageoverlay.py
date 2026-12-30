@@ -74,6 +74,27 @@ def bg_draw_order(layers, geometry, stage_stem: str):
     return sorted(layers, key=key, reverse=True)
 
 
+def collider_bounds(box, mob=None, frame=None):
+    """World-pixel rectangle of a stage collider as the battle uses it.
+
+    A type-12 collider is the floor of moving platform +0x16.  The game writes
+    its position every frame as platform position + the platform record's signed
+    offsets +2/+3 (ARM9 020865FC), so the x/y stored in the .bin (the platform's
+    centre) is not its left edge.  ``frame`` supplies the platform's position at
+    the previewed tick; without it the authored start is used.
+    """
+    floors = getattr(mob, 'floors', ())
+    if box.type_id != 12 or not 0 <= box.wall_index < len(floors):
+        return box.bounds
+    floor = floors[box.wall_index]
+    x, y = floor.x, floor.y
+    for state in getattr(frame, 'floors', ()):
+        if state.index == box.wall_index:
+            x, y = state.x, state.y
+    dx, dy = floor.source_signed_offsets
+    return x + dx, y + dy, x + dx + box.width, y + dy + box.height
+
+
 def authored_paths(mob) -> tuple[PathStep, ...]:
     """Decode every *absolute* move target and stationary wait command.
 
@@ -134,6 +155,6 @@ def marker_for_selection(mob, geo, kind: str, index: int) -> Marker | None:
         if (marker.kind, marker.index) == (kind, index):
             return marker
     if kind == 'collider' and geo is not None and 0 <= index < len(geo.collision_boxes):
-        c = geo.collision_boxes[index]
-        return Marker(kind, index, c.x + c.width / 2, c.y + c.height / 2, f'C{index}')
+        x0, y0, x1, y1 = collider_bounds(geo.collision_boxes[index], mob)
+        return Marker(kind, index, (x0 + x1) / 2, (y0 + y1) / 2, f'C{index}')
     return None

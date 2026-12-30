@@ -34,6 +34,7 @@ class Rendering(unittest.TestCase):
         tile = write_tiled4(pixels, 8, 8)
         # A completely transparent first tile, and one source-painted tile.
         palettes = [[0] * 16 for _ in range(2)]
+        palettes[0][5] = 0x03E0  # bank 0 is in use, so banks count from 0
         palettes[1][1] = 0x7C00  # blue
         palettes[1][2] = 0x001F  # red
         g = DsigFile(version=1, mode=MODE_TILED4, w08=16, w0a=8,
@@ -57,6 +58,20 @@ class Rendering(unittest.TestCase):
         self.assertEqual(image.size, (8, 8))
         self.assertEqual(image.tobytes(), panel.rgba)
         self.assertEqual(layout.build(), data)
+
+    def test_4bpp_banks_count_from_the_first_used_palette(self):
+        tile = write_tiled4([1] * 64, 8, 8)
+        palettes = [[0] * 16 for _ in range(4)]
+        palettes[2][1] = 0x7C00  # blue: the first used palette
+        palettes[3][1] = 0x001F  # red
+        g = DsigFile(version=1, mode=MODE_TILED4, w08=8, w0a=8, palettes=palettes, payload=tile).build()
+        for mode, cell, bank, colour in ((6, 0x0000, 2, (0, 0, 255, 255)), (6, 0x1000, 3, (255, 0, 0, 255)),
+                                         (5, 0, 2, (0, 0, 255, 255))):
+            panel = render_layout_panel(parse_layout(make_layout(mode, cell, g)), 0)
+            self.assertEqual(panel.palette_banks, (bank,))
+            self.assertEqual(tuple(panel.rgba[:4]), colour)
+        with self.assertRaisesRegex(ValueError, 'palette bank'):
+            render_layout_panel(parse_layout(make_layout(6, 0x2000, g)), 0)
 
     def test_8bpp_flattened_palette_and_colour16_not_transparent(self):
         palette = [[0] * 16 for _ in range(3)]

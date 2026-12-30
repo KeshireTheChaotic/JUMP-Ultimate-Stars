@@ -35,18 +35,18 @@ This is the **complete recognized battle-overlay NoteTrack opcode catalog** (46 
 | `0x001C` | Branch / conditional | `branch_cond16` | `bb` | 7 | target (cond 16: state+0x78 bit 0) |
 | `0x001D` | Branch / conditional | `branch_query49` | `bBbB` | 1 | like 0x000E with owner query 0x49 |
 | `0x0100` | Physics / state | `stop_motion` | `h` | 1,895 | clear velocity (+0x24/+0x26), set physics flag 0x1000 |
-| `0x0101` | Physics / state | `set_physics_bit1` | `h` | 699 | nonzero: set physics +0x34 bit 1 (restored when the track ends) |
-| `0x0102` | Physics / state | `set_state_flag_26` | `h` | 1,274 | nonzero: set state+0x78 bit 26 (restored at end) |
+| `0x0101` | Physics / state | `gravity_off` | `h` | 699 | nonzero: no gravity (physics +0x34 bit 1), 0 = gravity on; on again when the motion changes |
+| `0x0102` | Physics / state | `stop_at_edge` | `h` | 1,274 | nonzero: stop at the edge of the floor (state+0x78 bit 26); ends when the motion changes |
 | `0x0103` | Physics / state | `set_velocity` | `bb` | 1,611 | vx*32 (mirrored by facing), vy*-126 → physics +0x2C/+0x2E |
 | `0x0104` | Physics / state | `set_velocity_for` | `bbBB` | 441 | vx, vy, frames, pad: velocity re-applied for N frames |
 | `0x0105` | Physics / state | `watch_state_bits` | `h` | 21 | 0 = enable watch of state+0x78 bits 2/3 |
-| `0x0106` | Physics / state | `set_object_flag` | `h` | 46 | ov06 0x02156664: nonzero sets state +0x78 bit 17 and saves +0x90..+0x93 → +0x98 (table 0x02172020; earlier FUN_0207D11C reading was wrong) |
+| `0x0106` | Physics / state | `pass_floors` | `h` | 46 | nonzero: pass through floors (state+0x78 bit 17; FUN_0207D11C); ends when the motion changes |
 | `0x0107` | Physics / state | `watch_flag_0x400` | `h` | 1 | 0 = enable watch of FUN_020838C4(obj, 0x400) |
-| `0x0200` | Presentation | `screen_effect` | `BBBB` | 100 | FUN_021520DC(a, b, c) |
-| `0x0201` | Presentation | `show_model` | `h` | 137 | nonzero: make the animated object visible |
+| `0x0200` | Presentation | `camera_quake` | `BBBB` | 100 | frames, strength x, strength y, unused (FUN_021520DC) |
+| `0x0201` | Presentation | `show_sprite` | `h` | 137 | 0 = hide the sprite, nonzero = show it; shown again when the motion changes |
 | `0x0300` | Character action | `chara_action` | `hhhhhhh` | 3,912 | sub_code, a1..a6 → battle character callback (FUN_02157A44 switch) |
-| `0x0301` | Character action | `end_track` | `h` | 735 | hide object and stop note processing |
-| `0x0302` | Character action | `set_object_flag_29` | `h` | 430 | nonzero: FUN_0207CE7C (flag 0x20000000), 0 clears it |
+| `0x0301` | Character action | `end_motion` | `h` | 735 | freeze the animation and stop note processing; the motion counts as finished |
+| `0x0302` | Character action | `no_body_contact` | `h` | 430 | nonzero: no body contact with other characters (FUN_0207CE7C, 0x20000000), 0 = normal |
 | `0x0400` | Audio | `play_se` | `h` | 3,283 | sound: SEQ_BATTLE (SSAR 0x7A) sequence index |
 | `0x0401` | Audio | `play_chara_se` | `h` | 443 | ov06 0x021569E0 → FUN_0207342C(+0xA4, seq); +0xA4 = chr_b.bin record +0x30 = `SEQ_<CHAR>` (main 0x02077C0C) |
 | `0x0402` | Audio | `play_special_se` | `h` | 861 | ov06 0x021569FC → FUN_0207342C(+0xA6, seq); +0xA6 = slot of the deployed koma size: chr_b +0x32+(size−4)·2 = `SEQ_<CHAR>_<size>` |
@@ -57,40 +57,40 @@ The `0x0300` opcode has a signed 16-bit **secondary action subcode** plus six pa
 
 | Subcode | Events in sampled corpus | Verified semantic label |
 |---:|---:|---|
-| 0 (`0x00`) | 18 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 1 (`0x01`) | 686 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 2 (`0x02`) | 1268 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 3 (`0x03`) | 185 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 4 (`0x04`) | 206 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 5 (`0x05`) | 955 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 6 (`0x06`) | 33 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 7 (`0x07`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 8 (`0x08`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 9 (`0x09`) | 4 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 10 (`0x0A`) | 81 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 11 (`0x0B`) | 60 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 12 (`0x0C`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
+| 0 (`0x00`) | 18 | Support only: choose a target player on the touch screen (a1 frames; FUN_02078A04) |
+| 1 (`0x01`) | 686 | Arm grounded follow-up (actor +0xF3 = 1) |
+| 2 (`0x02`) | 1268 | Spawn attack work object (attack slot a1, offset a2/a3; FUN_02158470) |
+| 3 (`0x03`) | 185 | Request removal of active attack objects (+0x26 |= 1; FUN_0215857C) |
+| 4 (`0x04`) | 206 | Tear down all live GN effects (FUN_0206C650) |
+| 5 (`0x05`) | 955 | Tear down oldest live GN effect (FUN_0206C760) |
+| 6 (`0x06`) | 33 | Turn around (set opposite facing) |
+| 7 (`0x07`) | 2 | Invincible for a1 frames, blinking (actor +0xCE) |
+| 8 (`0x08`) | 2 | Freeze the other players for a1 frames (FUN_0214E22C) |
+| 9 (`0x09`) | 4 | Dodge the next hit: no damage, the character vanishes, effect row a1 (-1 = none; FUN_0215C034) |
+| 10 (`0x0A`) | 81 | Status work: a1 → status id (table 0x0217215C) → handler (0x02171168) |
+| 11 (`0x0B`) | 60 | Spawn battle item: a1 → item type (table 0x0217214C) → ALMT 0x300000+type |
+| 12 (`0x0C`) | 2 | Add a1 to the score and KO points (FUN_02157FB0/FD8) |
 | 13 (`0x0D`) | 54 | Select pursuer animations (effect slots A/B) |
 | 14 (`0x0E`) | 54 | Set pursuer target (x, y, snap) |
-| 15 (`0x0F`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 16 (`0x10`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 17 (`0x11`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 18 (`0x12`) | 1 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 19 (`0x13`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 20 (`0x14`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 21 (`0x15`) | 151 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 22 (`0x16`) | 28 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 23 (`0x17`) | 31 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 24 (`0x18`) | 57 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 25 (`0x19`) | 1 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 26 (`0x1A`) | 1 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 27 (`0x1B`) | 4 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 28 (`0x1C`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 29 (`0x1D`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 30 (`0x1E`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 31 (`0x1F`) | 1 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 32 (`0x20`) | 3 | Handler seen in ov06; gameplay meaning not yet fully verified |
-| 33 (`0x21`) | 2 | Handler seen in ov06; gameplay meaning not yet fully verified |
+| 15 (`0x0F`) | 3 | Support only: status work a1 when the player is in state 0x0A |
+| 16 (`0x10`) | 2 | Support only: status picture from effect row a1 (player +0xB4; FUN_02159C7C) |
+| 17 (`0x11`) | 3 | Gauge for every other player while attacking = a2 (only when a1 = 0; actor +0xE2) |
+| 18 (`0x12`) | 1 | Switch to the next battle koma, invincible for a1 frames (FUN_02078660) |
+| 19 (`0x13`) | 3 | Knocked-out koma on the bench get up (FUN_02078618) |
+| 20 (`0x14`) | 3 | Items on the stage strike the other players (a1 → table 0x021710E4; FUN_0216650C) |
+| 21 (`0x15`) | 151 | Arm airborne follow-up (actor +0xF4 = 1) |
+| 22 (`0x16`) | 28 | Walk during the attack for a1 frames (a2 = 0 allows it, a3 = 0 needs input; FUN_0215A968) |
+| 23 (`0x17`) | 31 | Change the HP of the koma in play by a1 (FUN_020783CC) |
+| 24 (`0x18`) | 57 | Change the koma gauge by a1 (+0x5C8; FUN_020781E4) |
+| 25 (`0x19`) | 1 | Attach the active shot above the character (FUN_0216FA9C) |
+| 26 (`0x1A`) | 1 | Release the attached shot (FUN_0216FB04) |
+| 27 (`0x1B`) | 4 | Support only: offset from its target (a1, a2) |
+| 28 (`0x1C`) | 2 | Support only: pass through floors when placed at its target |
+| 29 (`0x1D`) | 3 | Forget the attack pressed ahead (actor +0xC8 = 0) |
+| 30 (`0x1E`) | 3 | Support only: HP of every battle koma = 1 (a1 = 0) or a2 percent (FUN_02078428) |
+| 31 (`0x1F`) | 1 | Support only: gauge from the damage the player just took, while in state 0x08 |
+| 32 (`0x20`) | 3 | Change the HP of the koma on the bench by a1 (FUN_020783DC) |
+| 33 (`0x21`) | 2 | Jump the active shot's animation to Marker a1 (vtable +0xEC) |
 
 ## Marker is a separate ALMT property, not a NoteTrack opcode
 

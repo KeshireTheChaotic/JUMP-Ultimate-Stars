@@ -103,7 +103,7 @@
       "module": "app/renderers/animation.py",
       "callable": "draw_spawns",
       "original_lines": 30,
-      "transformed_body_sha256": "e38e4ea25c025a05deed31917ddcfe21f22303e9ababd5d25dc6b11964e601ad",
+      "transformed_body_sha256": "b26afdde750760cb46a68dc66907a5e1253706f0cb8e3964da67d79e1f485896",
       "pre_extraction_sha256": "76389cb75aeb85b701a7fcd4d83ba0620864a6fd2cecd45064e90685c6d6f65f"
     },
     "_draw_pursuer": {

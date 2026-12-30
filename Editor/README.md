@@ -11,6 +11,10 @@ scope: no physics or collision response, no live projectile travel, no
 frame-perfect runtime composition (scroll phase, blending, draw order) and no AI or
 battle-state simulation. Previews show the authored source data only.
 
+**AI overlays:** the **AI** check box in the Animation and Level viewport headers shows the
+computer player's stored attack areas and platform routes. Both are off by default; see
+`docs/BATTLE_AI_TRACE.md`.
+
 **Standalone architecture:** The Editor must run independently of the native port.
 The port is a development reference, not a runtime or build dependency. Screen
 composition uses the Editor's Python format libraries, original game assets and
@@ -225,8 +229,8 @@ rare EffectFlags samples, and read-only DSTX 0x05/0x06 descriptor parser. See
 `docs/EFFECT_DRAW_ORDER_PURSUER_TRACE_20261105.md` for the DrawPrio property-to-drawable
 setter trace, CommonEffect flag read-path, and overlay 6 pursuer smoothing/snap update
 now used by the Animation preview. The Screen workspace can inspect tile-panel
-descriptors but cannot yet render their auxiliary layout. DrawPrio front/back
-composition and EffectFlags bit 0x0004 remain unverified.
+descriptors but cannot yet render their auxiliary layout. EffectFlags bit 0x0004
+remains unverified.
 
 ## ParentLink / DrawPrio continuation (2026-11-05)
 
@@ -235,8 +239,8 @@ default. It uses the linked/unlinked translation branches of ARM9
 `0x0206CA8C`, including nested effect ancestry. Uncheck to compare against the
 old spawn-snapshot preview. This preview is **not** a complete runtime transform
 matrix: rotation, scale, facing, camera and owner bone mapping still need
-verification. The existing manual **Effects Front/Behind** compositor remains
-because the final `DrawPrio` submission traversal is not yet established.
+verification. The manual **Effects Front/Behind** choice remains; among themselves,
+effects are drawn in the game's order and opacity (`jus_package/draworder.py`).
 
 See [docs/PARENTLINK_DRAWPRIO_CONTINUED_TRACE_20261105.md](docs/PARENTLINK_DRAWPRIO_CONTINUED_TRACE_20261105.md)
 for the executable offsets, distinction between scheduler `Prio` and child

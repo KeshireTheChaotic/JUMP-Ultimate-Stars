@@ -45,5 +45,5 @@ undo. Stage and close stages the data for the main Save command. Cancel discards
 the working copy. Record parameters retain their numeric meaning where it
 depends on the handler. Animation references offer source thumbnail pickers.
 
-AI attack-profile and navigation previews, controls and archive summaries are
-removed from the UI; AI data is not edited.
+The AI attack areas (Animation) and AI routes (Level) are overlays behind an **AI**
+check box, off by default; AI data is not edited. See `BATTLE_AI_TRACE.md`.

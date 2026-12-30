@@ -21,6 +21,7 @@ class Tables(unittest.TestCase):
     def test_enumeration_covers_0_to_12(self):
         self.assertEqual(sorted(sp.COLLIDER_TYPES), list(range(13)))
         self.assertEqual(sp.collider_type_name(2), 'Breakable wall')
+        self.assertEqual(sp.collider_type_name(12), 'Moving platform floor')
         self.assertEqual(sp.collider_type_name(99), 'type 99')
 
     @unittest.skipUnless(ARM9_OV6.is_file(), 'overlay 6 binary not available')
@@ -46,6 +47,29 @@ class ShippedGrid(unittest.TestCase):
         root = DataRoot(str(DATA))
         sets = {s.stem: s for s in scenes.stage_sets(root)}
         cls.bins = {st: root.read(sets[st].members['bin']) for st, *_ in roster.STAGES}
+        cls.mobs = {st: root.read(sets[st].members['mob']) for st, *_ in roster.STAGES}
+
+    def test_type_12_is_the_floor_of_its_moving_platform(self):
+        from types import SimpleNamespace
+        from jus_package import stageoverlay
+        seen = 0
+        for stem, blob in self.bins.items():
+            mob = sp.parse_mob(self.mobs[stem])
+            geo = sp.parse_stage_bin(blob)
+            boxes = [c for c in geo.collision_boxes if c.type_id == 12]
+            self.assertEqual(sorted(c.wall_index for c in boxes), list(range(len(mob.floors))), stem)
+            for c in boxes:
+                floor = mob.floors[c.wall_index]
+                dx, dy = floor.source_signed_offsets
+                x0, y0, x1, y1 = stageoverlay.collider_bounds(c, mob)
+                self.assertEqual((x0, y0, x1 - x0, y1 - y0), (floor.x + dx, floor.y + dy, c.width, c.height))
+                frame = SimpleNamespace(floors=[SimpleNamespace(index=c.wall_index, x=floor.x + 40, y=floor.y - 8)])
+                self.assertEqual(stageoverlay.collider_bounds(c, mob, frame)[:2], (x0 + 40, y0 - 8))
+                mark = stageoverlay.marker_for_selection(mob, geo, 'collider', c.index)
+                self.assertEqual((mark.x, mark.y), ((x0 + x1) / 2, (y0 + y1) / 2))
+                self.assertEqual(stageoverlay.collider_bounds(c), c.bounds)
+                seen += 1
+        self.assertEqual(seen, 47)
 
     def test_cells_mirror_collider_type_and_rect(self):
         for stem, blob in self.bins.items():

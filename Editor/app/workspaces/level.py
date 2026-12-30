@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageTk, ImageChops
 
 from jus_formats import altm as altmmod
-from jus_formats import battleai, roster, stagephysics, stagecamera, itemprob
+from jus_formats import battleai, dstx, roster, stagephysics, stagecamera, itemprob
 from jus_package import scenes, tilemap, stagepreview, stageoverlay, stagesprites
 from jus_package.project import split
 
@@ -30,6 +30,9 @@ from .tutorials import TutorialPanel
 OVERLAYS = (('cam', 'Stage camera coordinates (.cam)', '.cam'), ('mob', 'Stage physics & spawns (.mob)', '.mob'),
             ('bin', 'Stage BG animation/collision (.bin)', '.bin'),
             ('gimmick', 'Gimmick assets', None))
+AI_ALL_LINKS = 'All movements'
+AI_SPEEDS = dict(zip(('Fast', 'Normal', 'Slow'), battleai.AIMV_PROFILES))
+AI_LINK_COLOURS = ('#7FDBFF', '#2ECC40', '#FFDC00', '#FF851B', '#F012BE', '#B10DC9', '#39CCCC')
 
 
 class LevelWorkspace(SuiteWorkspace):
@@ -72,9 +75,10 @@ class LevelWorkspace(SuiteWorkspace):
         self.camera_y = tk.StringVar(value='0')
         self.preview_palette = tk.BooleanVar(value=False)
         self.show_sprites = {'floor': True, 'gimmick': True}   # Layers dock toggles
-        self.ai_nav_row = tk.StringVar(value='AI nav: off')
-        self.ai_nav_profile = tk.StringVar(value='n')
-        self._ai_nav = None                                     # battleai.NavGraph
+        self.show_ai_nav = tk.BooleanVar(value=False)           # overlay: how the CPU gets around (off by default)
+        self.ai_nav_link = tk.StringVar(value=AI_ALL_LINKS)
+        self.ai_nav_speed = tk.StringVar(value='Normal')
+        self._ai_nav = None                                     # battleai.NavGraph, read when the overlay is on
         self._stage_sprites = None                              # jus_package.stagesprites.StageSprites
         self._item_prob = None
         self._stage_mob = None
@@ -92,8 +96,14 @@ class LevelWorkspace(SuiteWorkspace):
         for key, title in (('picker', 'Picker'), ('pencil', 'Paint'), ('select', 'Select')):
             ttk.Radiobutton(h, text=title, value=key, variable=self.tool,
                             style='ToolToggle.TRadiobutton').pack(side='left', padx=2)
-        ttk.Checkbutton(h, text='Layer bounds', variable=self.show_bounds, style='Toolbar.TCheckbutton',
-                        command=lambda: self.view.redraw()).pack(side='right', padx=6)
+        bounds = ttk.Checkbutton(h, text='Bounds', variable=self.show_bounds, style='Toolbar.TCheckbutton',
+                                 command=lambda: self.view.redraw())
+        bounds.pack(side='right', padx=6)
+        T.Tooltip(bounds, 'Show the outline of each background layer.')
+        ai = ttk.Checkbutton(h, text='AI', variable=self.show_ai_nav, style='Toolbar.TCheckbutton',
+                             command=self.ai_nav_changed)
+        ai.pack(side='right', padx=6)
+        T.Tooltip(ai, 'Show the routes the computer player takes from one platform to another.')
         ttk.Button(h, text='Frame', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=6)
         ttk.Checkbutton(h, text='Runtime', variable=self.preview_objects,
                         command=self._preview_changed).pack(side='right', padx=3)
@@ -105,6 +115,17 @@ class LevelWorkspace(SuiteWorkspace):
         self.stage_spin.bind('<FocusOut>', self._preview_changed)
         self.stage_play_button = ttk.Button(h, text='Play stage', command=self._toggle_stage_play)
         self.stage_play_button.pack(side='right', padx=4)
+        # Choices for the AI overlay, shown only while it is on.
+        bar = self.ai_nav_bar = ttk.Frame(self.view_panel.body)
+        ttk.Label(bar, text='AI routes:').pack(side='left', padx=(8, 4), pady=3)
+        ttk.Combobox(bar, textvariable=self.ai_nav_link, state='readonly', width=21,
+                     values=(AI_ALL_LINKS,) + battleai.LINK_TYPES).pack(side='left')
+        ttk.Label(bar, text='Character speed:').pack(side='left', padx=(12, 4))
+        ttk.Combobox(bar, textvariable=self.ai_nav_speed, state='readonly', width=8,
+                     values=tuple(AI_SPEEDS)).pack(side='left')
+        for box in bar.winfo_children():
+            if isinstance(box, ttk.Combobox):
+                box.bind('<<ComboboxSelected>>', self.ai_nav_changed)
         self.view = self.make_viewport(on_draw=self._draw, on_press=self._press,
                                        on_drag=self._drag, on_release=self._release,
                                        origin_frac=(0.05, 0.08), zoom=1)
@@ -401,6 +422,7 @@ class LevelWorkspace(SuiteWorkspace):
             probs += [(p, 'warn') for p in self._stage_sprites.problems]
         self.map_objects.load(self._stage_mob.raw if self._stage_mob else None,
                               self._stage_geo.raw if self._stage_geo else None)
+        self._load_ai_nav()
         for l in self.layers:
             self._original_maps[l.atm_path] = self.app.root_data.read(l.atm_path)
             img, p = scenes.render_layer(self.app.root_data, l)
@@ -497,7 +519,7 @@ class LevelWorkspace(SuiteWorkspace):
                   for x, y in (self._layer_position(l),)]
         model = self.map_objects.model
         if self.preview_collisions.get() and model.g is not None:
-            bounds += [c.bounds for c in model.g.collision_boxes]
+            bounds += [self._collider_bounds(c) for c in model.g.collision_boxes]
         if self.preview_paths.get():
             for segment in stageoverlay.authored_paths(model.m):
                 for x, y in (segment.start, segment.end):
@@ -667,12 +689,15 @@ class LevelWorkspace(SuiteWorkspace):
         bg = self._stage_geo.layers[idx]
         palette_anims = [a for a in bg.anims if a.kind in (0, 1)]
         scroll_anims = [a for a in bg.anims if a.kind == 2]
-        if not (scroll_anims or (self.preview_palette.get() and palette_anims)):
+        cells = (list(stagepreview.layer_cells(bg.anims, self._stage_frame.tick))
+                 if self.preview_objects.get() and layer.image_path else [])
+        if not (scroll_anims or cells or (self.preview_palette.get() and palette_anims)):
             return img
-        key = (layer.name, self._stage_frame.tick, id(img), bool(self.preview_palette.get()))
+        key = (layer.name, self._stage_frame.tick, id(img), bool(self.preview_palette.get()), bool(cells))
         if key in self._stage_frame_cache:
             return self._stage_frame_cache[key]
         result = img.copy()
+        palettes = None
         if self.preview_palette.get() and palette_anims and layer.image_path:
             try:
                 dsig = tilemap.embedded_dsig(self.app.root_data.read(layer.image_path))
@@ -680,9 +705,19 @@ class LevelWorkspace(SuiteWorkspace):
                     dsig.palettes = [list(bank) for bank in
                                      stagepreview.palette_at(palette_anims, dsig.palettes,
                                                              self._stage_frame.tick)]
+                    palettes = dsig.palettes
                     result, _ = tilemap.render(layer.map, dsig)
             except (ValueError, KeyError, OSError, IndexError) as exc:
                 self.app.status.set(f'Palette projection for {layer.name}: {exc}')
+        if cells:
+            # the game writes the cell's tiles over the layer's own map entries
+            try:
+                layout = dstx.parse_layout(self.app.root_data.read(layer.image_path))
+                for cell, tx, ty in cells:
+                    if cell < len(layout.panel_maps):
+                        result.paste(tilemap.render_cell(layout, cell, palettes), (tx * 8, ty * 8))
+            except (ValueError, KeyError, OSError, IndexError) as exc:
+                self.app.status.set(f'Animated cells of {layer.name}: {exc}')
         for anim in scroll_anims:
             row = max(0, min(result.height, anim.fields()['row'] * 8))
             if row >= result.height:
@@ -730,11 +765,12 @@ class LevelWorkspace(SuiteWorkspace):
         phases = {wall.index: wall.damage_phase for wall in f.walls} if f else {}
         if geo is not None and self.preview_collisions.get():
             for coll in geo.collision_boxes:
-                x0, y0, x1, y1 = coll.bounds
+                x0, y0, x1, y1 = self._collider_bounds(coll)
                 if x1 - x0 < 0.01 or y1 - y0 < 0.01:
                     continue
                 active = selected == ('collider', coll.index)
-                phase = phases.get(coll.wall_index, 0)
+                platform = coll.type_id == 12            # +0x16 is a moving platform, not a wall
+                phase = 0 if platform else phases.get(coll.wall_index, 0)
                 info = stagephysics.COLLIDER_TYPES.get(coll.type_id)
                 # colour by traced behaviour: breakable, solid, one-way, no collision
                 colour = (T.WARN if active else '#E75D5D' if phase == 3 else
@@ -744,8 +780,10 @@ class LevelWorkspace(SuiteWorkspace):
                 vp.rect(x0, y0, x1, y1, outline=colour, width=2 if active else 1,
                         dash=() if active else (2, 3))
                 vp.text(x0, y0, f'C{coll.index} {coll.label}' +
-                        (f' /W{coll.wall_index}' if coll.wall_index >= 0 else ''),
+                        (f' /{"F" if platform else "W"}{coll.wall_index}' if coll.wall_index >= 0 else ''),
                         anchor='sw', fill=colour)
+        if self.show_ai_nav.get():
+            self._draw_ai_nav(vp, geo)
 
         if mob is not None and self.preview_paths.get():
             # Same dotted (2,3) trajectory style as Animation Workspace.
@@ -799,6 +837,8 @@ class LevelWorkspace(SuiteWorkspace):
                         outline=colour, width=2)
                 vp.text(floor.x, floor.y-9, f'F{floor.index}', anchor='s', fill=colour)
             for event in f.bg_sprites:
+                if event.kind == 'sprite-cell':      # drawn into its layer (_preview_bg_image)
+                    continue
                 vp.text(event.x, event.y, event.label, anchor='nw', fill='#A0C4F0')
             # Distinguish projected hazards from persistent authored spawn points.
             for event in f.spawns:
@@ -810,43 +850,65 @@ class LevelWorkspace(SuiteWorkspace):
                               f'stage tick {f.tick if f else 0} · '
                               f'BG / object positions: world pixels · select an overlay to edit')
 
+    def _collider_bounds(self, coll):
+        frame = self._stage_frame if self.preview_objects.get() else None
+        return stageoverlay.collider_bounds(coll, self.map_objects.model.m, frame)
+
+    def ai_nav_changed(self, _event=None):
+        """The AI overlay was switched or one of its choices changed."""
+        if self.show_ai_nav.get():
+            self.ai_nav_bar.pack(fill='x', before=self.view)
+        else:
+            self.ai_nav_bar.pack_forget()
+        self._load_ai_nav()
+        self.view.redraw()
+
     def _load_ai_nav(self):
         self._ai_nav = None
-        if not self.stage:
+        if not self.stage or not self.show_ai_nav.get():
             return
-        path = battleai.AIMV_PATH.format(stem=self.stage.stem, profile=self.ai_nav_profile.get())
+        path = battleai.AIMV_PATH.format(stem=self.stage.stem, profile=AI_SPEEDS[self.ai_nav_speed.get()])
         try:
             if self.app.root_data.exists(path):
                 self._ai_nav = battleai.parse_aimv(self.app.root_data.read(path))
         except (ValueError, KeyError, OSError) as exc:
-            self.app.status.set(f'AI navigation graph: {exc}')
+            self.app.status.set(f'AI routes: {exc}')
 
     def _draw_ai_nav(self, vp, geo):
-        """AIMV links between collider top centres (node i = collider i)."""
-        choice = self.ai_nav_row.get()
+        """AI overlay: AIMV links between the top centres of the stage's colliders."""
+        def note(line, text, colour):
+            vp.canvas.create_text(8, 24 + line * int(15 * self.k), text=text, anchor='nw', fill=colour,
+                                  font=T.MONO_SMALL, tags=('ai_nav',))
+
         g = self._ai_nav
-        if g is None or geo is None or choice.endswith('off'):
+        if g is None or geo is None:
+            note(0, 'No AI routes for this stage', T.MUTED)
             return
-        rows = range(battleai.AIMV_ROWS) if choice.endswith('all') else [int(choice.split()[-1])]
         boxes = geo.collision_boxes
-        colours = ('#7FDBFF', '#2ECC40', '#FFDC00', '#FF851B', '#F012BE', '#B10DC9', '#39CCCC')
+        nodes = [n for n in g.nodes if n.used]
+        # The routes are a separate file that stage edits do not rebuild.
+        if any(not 0 <= n.collider < len(boxes) or boxes[n.collider].type_id != n.collider_type for n in nodes):
+            note(0, 'These AI routes were made for a different set of colliders', T.WARN)
+            return
+        choice = self.ai_nav_link.get()
+        rows = [k for k, name in enumerate(battleai.LINK_TYPES) if choice in (AI_ALL_LINKS, name)]
 
         def anchor(i):
-            x0, y0, x1, _ = boxes[i].bounds
-            return (x0 + x1) / 2, y0
+            x0, y0, x1, _ = self._collider_bounds(boxes[i])
+            return vp.to_screen((x0 + x1) / 2, y0)
 
-        for row in rows:
-            col = colours[row % len(colours)]
-            for a, b in g.edges(row):
-                if a >= len(boxes) or b >= len(boxes) or a == b:
-                    continue
-                (ax, ay), (bx, by) = anchor(a), anchor(b)
-                sx, sy = vp.to_screen(ax, ay)
-                tx, ty = vp.to_screen(bx, by)
-                vp.canvas.create_line(sx, sy, tx, ty, fill=col, arrow='last', arrowshape=(7, 8, 3),
-                                      width=1, dash=(4, 2))
-        vp.canvas.create_text(8, 24, text=f'AI nav {self.ai_nav_profile.get()}_m: {choice[8:]}',
-                              anchor='nw', fill='#7FDBFF', font=T.MONO_SMALL)
+        moving = False
+        for line, row in enumerate(rows):
+            edges = [(a, b) for a, b in g.edges(row) if 0 <= b < len(boxes)]
+            for a, b in edges:
+                platform = 12 in (boxes[a].type_id, boxes[b].type_id)
+                moving |= platform
+                vp.canvas.create_line(*anchor(a), *anchor(b), fill=AI_LINK_COLOURS[row], arrow='last',
+                                      arrowshape=(7, 8, 3), width=1, dash=(1, 3) if platform else (4, 2),
+                                      tags=('ai_nav',))
+            note(line, f'{battleai.LINK_TYPES[row]}: {len(edges)}', AI_LINK_COLOURS[row])
+        if moving:
+            note(len(rows), 'Dotted: moving platform, the game updates these routes as it moves', T.MUTED)
 
     def _draw_stage_sprites(self, vp, mob, f):
         """Floor and gimmick sprites at their world positions (above the BG layers).
@@ -904,7 +966,7 @@ class LevelWorkspace(SuiteWorkspace):
         if model.g and self.preview_collisions.get():
             matches = []
             for c in model.g.collision_boxes:
-                l, t, r, b = c.bounds
+                l, t, r, b = self._collider_bounds(c)
                 if l <= wx <= r and t <= wy <= b:
                     matches.append(((r-l) * (b-t), ('collider', c.index)))
             if matches:

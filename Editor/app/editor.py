@@ -318,6 +318,11 @@ class EditorApp(tk.Tk):
         return _controller(self, name)
 
 
+    def ai_overlay_changed(self):
+        """The AI overlay was switched: it has an Inspector section and viewport boxes."""
+        self.refresh_inspector()
+        self.redraw_view()
+
     def _ai_block(self):
         from app.lifecycle.roster_navigation import _ai_block as _controller
         return _controller(self)

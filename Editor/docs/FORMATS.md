@@ -180,9 +180,15 @@ never deduplicated by id. Ids resolve in the character's own tables (`*_e<n>.amt
 common `efc/comm_*.aar`. The projection anchors the effect at the spawning node's `2DPos`
 on the spawn tick, reads `EffectFlags`, `ParentLink` and `DrawPrio` from that node at that
 tick, plays one-shots for their length and loops open-ended, and recurses into nested
-spawns. It does not simulate Marker loops/branches, facing, `LifeType`, ParentLink follow
-or `DrawPrio` ordering (its comparison rule is not traced; the viewport offers
-front/behind).
+spawns. It does not simulate Marker loops/branches, facing, `LifeType` or ParentLink follow.
+
+Order and opacity (`jus_package.draworder`): an effect starts with its node's `DrawPrio`
+(0xC4000 when none is authored; a node value of 0x80000 leaves the effect's own), minus
+0x33000 with EffectFlags bit 0x0008 (`FUN_0206CA8C`). A larger `DrawPrio >> 4` is further
+back; on a tie the newest is in front. The node's `Alpha` applies to its live effects
+(`FUN_020239DC`): the polygon alpha is alpha · 31 >> 12, 0 = not drawn, and a see-through
+effect with 0xC1000–0xC7000 moves 0x8000 forward (`FUN_02015008`). In battle, effects are
+in front of the characters; the viewport's front/behind choice stays as an override.
 
 ## Name hashes (`jus_formats.hashes`)
 
@@ -424,6 +430,12 @@ range (270 keyed, one static); this count does not imply 271 distinct jumps.
 
 
 ## DSTX 0x05/0x06 grid and ChrBin shot/col inspector (2026-11-06)
+
+4bpp palette banks count from the file's first used palette (`FUN_02029DC4`,
+`FUN_02044EE4`, 0x02040250): bank = (entry >> 12) + first; 0x05 grids use `first`. This
+matters in 9 shipped files (three Commu lists, deckmake list01/list02, JArena mis00,
+bg_cm_01, bg_kk_01, bg_ss_01).
+
 
 The Screen Workspace now inspects 0x05 and 0x06 DSTX panel-local tilemaps,
 without treating them as OAM sprite-piece records. DSTX count N supplies N

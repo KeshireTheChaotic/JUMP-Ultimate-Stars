@@ -44,7 +44,7 @@ the grid.
 | 8 / 9 | Left / right boundary wall | all | Direct |
 | 10 | Bottom boundary | all | Direct |
 | 11 | Side out-of-play zone | none | Inferred from placement |
-| 12 | Wall-top platform | top, not in grid | Inferred; consumer not traced |
+| 12 | Moving platform floor | top, not in grid | Direct: +0x16 is the moving platform, not a wall; the game places the box at the platform's position + the platform's offsets +2/+3 every frame (0x020865FC) |
 
 +0x15 bits: 0x01/0x02 neighbour exposed, 0x04 surface off (broken wall, blink or
 crumble floor), 0x08 gimmick collider (cleared at load unless definition +0x7C bit 1).
