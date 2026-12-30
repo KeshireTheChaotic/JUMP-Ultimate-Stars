@@ -7,7 +7,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// <summary>
 /// One effect widget spawned by <see cref="BattleEffects"/>: an 'SP01' sprite node playing one motion.
 ///
-/// Lifetime (main FUN_0201BDEC, the motion step): the motion task (priority 0xC0000, FUN_0201C118) evaluates the motion
+/// Lifetime (main FUN_0201BDEC, the motion step): the motion task (FUN_0201C118, run at 0xA0000) evaluates the motion
 /// at time t, then advances t by one frame; when t passes the motion length the owner's +0x58 is read
 /// (FUN_0201BF90): −1 (set by vfunc 0xDC = FUN_02025278 with −1, as FUN_0206C7FC and CommonEffect_Init do) destroys
 /// the node (FUN_02028868: vfunc 0xC, or the deferred delete FUN_02027560). So the cells at t = 0 … length − 1 are
@@ -69,8 +69,11 @@ public sealed class BattleEffect
     }
     /// <summary>The motion is paused (node +0x28 bit 1: FUN_020282F4 sets, FUN_02028330 clears).</summary>
     public bool Paused { get; set; }
-    /// <summary>Per-frame callback (FUN_02028384 task callbacks such as FUN_02159BEC), run after the motion step.</summary>
+    /// <summary>The node's own task (FUN_02028384) of an effect that follows a generator's flip, FUN_0206CEAC (0x8C000):
+    /// <see cref="BattleEffects.RunTasks"/>.</summary>
     public Action<BattleEffect>? Task { get; set; }
+    /// <summary>The owner's callback at the motion end (FUN_0201BDEC: owner vfunc 0x78, event 1).</summary>
+    public Action? OnEnd { get; set; }
     /// <summary>The motion time in frames.</summary>
     public int Time => _sprite.Frame;
     public int Cell => _sprite.Cell;
@@ -113,14 +116,12 @@ public sealed class BattleEffect
     /// <summary>One run of the motion task (FUN_0201C118 → FUN_0201BDEC).</summary>
     internal void Step()
     {
-        if (Dead || Ended || Paused) { Task?.Invoke(this); return; }
+        if (Dead || Ended || Paused) return;
         _sprite.Update();
-        if (_sprite.Ended)
-        {
-            Ended = true;                                                        // vfunc 0x70
-            if (EndAction == -1) Dead = true;                                    // FUN_0201BF90 → FUN_02028868
-        }
-        Task?.Invoke(this);
+        if (!_sprite.Ended) return;
+        Ended = true;                                                            // vfunc 0x70
+        OnEnd?.Invoke();                                                         // owner vfunc 0x78
+        if (EndAction == -1) Dead = true;                                        // FUN_0201BF90 → FUN_02028868
     }
 
     internal void Draw(IScreen screen, Func<int, int, (int X, int Y)> toScreen)
@@ -328,16 +329,12 @@ public sealed class BattleEffects
 
     /// <summary>FUN_0215F6E4(chara, id, flag): flag 0 = at the character's move-object position (+0x1A8 → +0x10 →
     /// +0x5C, +0xC / +0x10 &gt;&gt; 8); flag 1 = FUN_0206C7FC(id, 0, 0, 0) re-parented to the character's node
-    /// (FUN_021544C8 with *(chara +0x1A0)), so it follows the character.</summary>
-    public BattleEffect? SpawnOnChara(uint id, Func<(int X, int Y)> charaPosition, bool attached)
+    /// (FUN_021544C8 with *(chara +0x1A0)), so it follows the character where it is shown.</summary>
+    public BattleEffect? SpawnOnChara(uint id, BattleMoveObject move, bool attached)
     {
-        if (!attached)
-        {
-            var (x, y) = charaPosition();
-            return Spawn(id, x, y);
-        }
+        if (!attached) return Spawn(id, move.X >> 8, move.Y >> 8);
         var e = Spawn(id, 0, 0);
-        if (e is not null) e.Parent = charaPosition;
+        if (e is not null) e.Parent = () => (move.ShownX >> 8, move.ShownY >> 8);
         return e;
     }
 
@@ -347,12 +344,22 @@ public sealed class BattleEffects
         return false;
     }
 
-    /// <summary>The effects' motion tasks (priority 0xC0000, with the other motions), then the dead are removed.</summary>
-    public void Step()
+    /// <summary>The effects' motions (0xA0000), then the dead are removed. <paramref name="runs"/> = the world's group test
+    /// (<see cref="BattleHitStop.Runs"/>). The motion list takes a new motion in front of the others (FUN_0201CCA0) and the
+    /// runner 0x02012AB8 is already past that place, so an effect started by another motion takes its first step a frame
+    /// later: call this before the motions that make effects.</summary>
+    public void Step(Func<uint, bool>? runs = null)
     {
-        // the run list holds newer tasks of equal priority first (FUN_0201CCA0)
-        for (int i = _active.Count - 1; i >= 0; i--) _active[i].Step();
+        for (int i = _active.Count - 1; i >= 0; i--)
+            if (runs is null || _active[i].Group is not { } g || runs(g)) _active[i].Step();
         _active.RemoveAll(e => e.Dead);
+    }
+
+    /// <summary>The effects' own tasks FUN_0206CEAC (0x8C000: after the characters, before the camera).</summary>
+    public void RunTasks()
+    {
+        for (int i = _active.Count - 1; i >= 0; i--)
+            if (!_active[i].Dead) _active[i].Task?.Invoke(_active[i]);
     }
 
     /// <summary>Destroy every effect (battle cleanup 0x0214DFFC → FUN_0206C5B4).</summary>

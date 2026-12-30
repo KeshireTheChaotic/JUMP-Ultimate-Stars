@@ -83,7 +83,9 @@ public sealed class BattleKomaSpecialTests(ITestOutputHelper log)
         while ((first.Flags & BattleDeckKoma.FlagLocked) != 0 && frame++ < 200) { Assert.Same(first, deck.Current); Step(s); }
         log.WriteLine($"attack over after {frame} frames");
         Assert.InRange(frame, 1, 199);
-        Assert.Same(second, deck.Current);
+        Assert.Same(first, deck.Current);                                     // the character's task (0x85000) ends the attack …
+        Step(s);
+        Assert.Same(second, deck.Current);                                    // … and the deck task (0x81000) finds out a frame later
         Assert.Null(deck.Queued);
     }
 

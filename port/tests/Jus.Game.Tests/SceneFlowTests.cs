@@ -42,12 +42,6 @@ internal sealed class TestExternals : ISceneExternals
 {
     public bool CommBoot;
     public bool BootedForCommunication => CommBoot;
-    public void ReseedRandom() { }
-    public int Fun020703b8(int arg) => 0;
-    public void Fun020703c8(int a, int b) { }
-    public void Fun0207231c(int a) { }
-    public int Fun02166ef8(int code) => 0;
-    public int Fun02166f04(int code) => 0;
 }
 
 /// <summary>A scene that finishes on its first update with a preset exit code.</summary>

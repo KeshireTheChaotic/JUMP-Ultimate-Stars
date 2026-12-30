@@ -113,7 +113,7 @@ public sealed partial class BattleScene : ISceneTask
             // FUN_0215F278 → FUN_02023894 → FUN_0201C170 → controller vfunc 0xD4 = the binder 0x0201F11C, which applies every
             // constant track at once (property vfunc 0x24) and ends with vfunc 0xCC = 0x0201F734, which evaluates the keyed
             // tracks at time 0 (+0x38 = 0). So the props the reset above cleared are set again before the collision engine
-            // (FUN_0207B414, 0x9D000) runs this frame; the motion task (0xC0000) only re-evaluates them.
+            // (FUN_0207B414, 0x9D000) runs this frame; the motion task (0xA0000) only re-evaluates them.
             ColProps?.Apply(Motions, id, MotionStarts, 0);
         }
 
@@ -302,6 +302,7 @@ public sealed partial class BattleScene : ISceneTask
             f.SetFacing(left);                                                      // FUN_021570EC → FUN_02157024 → FUN_02083950(obj, +0x1EA)
             f.Move.X = f.Move.PrevX = start.X;
             f.Move.Y = f.Move.PrevY = start.Y;
+            f.Move.CopyPosition();
             _moves.Add(f.Move);
             if (_params is not null)
             {
@@ -618,9 +619,11 @@ public sealed partial class BattleScene : ISceneTask
     {
         _ai?.LatchDevices();                                                        // pads latch before the task list (FUN_02034690)
         _tutorial?.LatchDevices();
-        _tutorial?.UpdateScript(input, _flow is { Pause.Paused: true } or { WorldAsleep: true });           // script + sprite node tasks (0x80000); the sprites stop with the world as before
-        _flow?.UpdatePause(input);                                                  // pause task 0x82000
         bool frozen = _flow is { Pause.Paused: true } or { WorldAsleep: true };            // FUN_020314C0(world +0x140)
+        _tutorial?.UpdateScript(input, frozen);                                     // script + sprite node tasks (0x80000); the sprites stop with the world as before
+        if (!frozen) EarlyTasks();                                                  // 0x80000 / 0x81000: the pause task has not run yet
+        _flow?.UpdatePause(input);                                                  // pause task 0x82000
+        frozen = _flow is { Pause.Paused: true } or { WorldAsleep: true };
         if (!frozen) StepWorld(input);                                              // the world tasks, main task at 0x9A000
         else _flow?.UpdateMain();
         if (_flow is { Finished: true })
@@ -630,20 +633,26 @@ public sealed partial class BattleScene : ISceneTask
             Finished = true;
             return;
         }
-        // HUD
-        for (int i = 0; i < _decks.Length && !frozen; i++)
-        {
-            if (_decks[i] is not { } d) continue;
-            d.Step();                                                               // its touch comes from the chara task (BattleFighterLink.BeforeStates)
-        }
-        if (_window is not null && !frozen)
-        {
-            if (_flow is not null) _window.Time = _flow.Rules.Time;                         // battle work +0x10 (the window divides by 0x90)
-            _window.Update();
-        }
-        if (!frozen) _deckUi?.Update();
         if (_flow is { } flow) _battleOverlays?.Update(flow, _game.Globals.Save.Image);
         if (draw) Draw();
+    }
+
+    /// <summary>
+    /// The tasks before the pause task: the sprite nodes' own tasks (0x80000, the default of 0x0202F378 that every sprite node
+    /// keeps), each only while its group 1 &lt;&lt; player runs, and the comic deck manager FUN_02076510 (0x81000, ComicDeckCreate
+    /// 0x02075FBC). They see what the frame before left: the characters where they were shown, the touches that the characters'
+    /// tasks gave their decks (BattleFighterLink.BeforeStates).
+    /// </summary>
+    private void EarlyTasks()
+    {
+        for (int i = _fighters.Length - 1; i >= 0; i--)
+        {
+            if (_fighters[i] is not { } f || !_hitStop.Runs(1u << i)) continue;
+            f.Link?.CharaWidgetTask();                                              // FUN_02159A60 / FUN_02159BEC
+            StatusIconTasks(i, f);                                                  // FUN_02159A60 / FUN_02159AF4
+            PursuerTask(f);                                                         // FUN_021618E4
+        }
+        foreach (var d in _decks) d?.Step();                                        // 0x81000
     }
 
     /// <summary>The marker task FUN_021686D8 (0x84000: before the characters, so it uses their last positions and the last
@@ -664,16 +673,16 @@ public sealed partial class BattleScene : ISceneTask
     }
 
     /// <summary>
-    /// One world frame in the engine's task order. The run list (DAT_020A1094) is kept sorted ascending by priority
-    /// (FUN_0201CCA0; a new task goes in front of tasks of equal priority) and the runner 0x02012A14 calls each task's
-    /// vfunc 0x58 in list order, so lower priorities run first and, among equal ones, the last created runs first:
+    /// One world frame in the engine's task order. The world's list (0x020A0F64 + 4) is kept sorted ascending by priority
+    /// (FUN_0201CCA0; a new task goes in front of tasks of equal priority) and 0x020345D4 runs it in list order, so lower
+    /// priorities run first and, among equal ones, the last created runs first:
     /// characters FUN_02156DDC (0x85000, Battle_CharaCreate 0x02156A38), note tracks FUN_02155688 (0x86000, 0x021553E0),
+    /// HUD window (0x97000, Battle_WindowCreate 0x02153F68), deck display (0x98000, Battle_ComicDeckCreate 0x02152110),
     /// camera (0x99000, Battle_CameraCreate 0x02151BE8), battle main task (0x9A000) and KO demo (0x9B000), collision
-    /// engine FUN_0207B3EC (0x9D000), hit pass FUN_0207F480 (0x9E000), move step FUN_02082E10 with the stage contact
-    /// (0xA1000), moving floors (0xA4000, BattleMapMoveFloorCreate 0x02085704), the display-position copy
-    /// FUN_0208317C (0xA6000; the port draws from the move position) and last the motions (FUN_0201C118, priority
-    /// 0xC0000 from the motion base ctor 0x0201B988: evaluate at the current time, then advance).
-    /// The deck HUD task (0x98000) runs after the world here.
+    /// engine FUN_0207B3EC (0x9D000), hit pass FUN_0207F480 (0x9E000), the motions (0xA0000, <see cref="StepMotions"/>), move
+    /// step FUN_02082E10 (0xA1000), joints (0xA2000), moving floors (0xA4000, BattleMapMoveFloorCreate 0x02085704), stage
+    /// contact (0xA5000), the display-position copy FUN_0208317C (0xA6000) and the segment shots (0xA7000: what they move is
+    /// shown a frame later). The tasks before these are <see cref="EarlyTasks"/>.
     /// </summary>
     private void StepWorld(in InputState input)
     {
@@ -710,6 +719,7 @@ public sealed partial class BattleScene : ISceneTask
                 CharaInfoFrame(i, f);                                               // FUN_021607FC (end of FUN_02156DDC)
             }
         }
+        SyncStatusIcons();                                                          // (in the characters' tasks: the status slots)
         _shots?.UpdateNoteTracks();                                                 // type-13 shot note tracks (0x86000, BattleObjShotTypes.cs)
         SupportNotes();                                                             // the support note tracks (0x86000, newer: first)
         for (int i = n - 1; i >= 0; i--)                                             // 0x86000
@@ -717,7 +727,14 @@ public sealed partial class BattleScene : ISceneTask
         ObjectsAfterNotes();                                                        // chara col +0x178/+0x17C, shots 0x88000
         GimmicksTask();                                                             // gimmick task FUN_021634FC (0x89000, BattleScene.Gimmicks.cs)
         ItemsTask();                                                                // item task FUN_021650D0 (0x8A000, BattleScene.Items.cs)
+        _effects.RunTasks();                                                        // FUN_0206CEAC (0x8C000)
         _ai?.RunTasks();                                                           // ov11 tasks 0x8D000…0x96000
+        if (_window is not null)                                                    // 0x97000
+        {
+            if (_flow is not null) _window.Time = _flow.Rules.Time;                 // battle work +0x10 (the window divides by 0x90)
+            _window.Update();
+        }
+        _deckUi?.Update();                                                          // 0x98000
         _camera.Update();
         UpdateLayerAnimations();                                                           // 0x99000
         _flow?.UpdateMain();                                                        // 0x9A000 / 0x9B000
@@ -735,6 +752,7 @@ public sealed partial class BattleScene : ISceneTask
         }
         _floors?.Callbacks();                                                       // floor callbacks FUN_0208608C (object manager 0x9F000)
         _floorSprites?.Sync();
+        StepMotions();                                                              // 0xA0000
         _moves.Step();                                                              // 0xA1000
         _floors?.StepMoves();                                                       // (the floors' move objects, 0xA1000)
         _jointPool.Recycle();                                                       // FUN_0207C190 → FUN_0207C3A8 (0xA2000)
@@ -760,14 +778,29 @@ public sealed partial class BattleScene : ISceneTask
         ObjectsStageContact();                                                      // the manager's other objects (list +0x28)
         QuakeAfterContact();                                                        // 0x0207EFDC: map +0x3C bit 2 (BattleScene.Gimmicks.cs)
         _hits?.Joints?.ReleaseRemoved();                                            // FUN_0207FB60's FUN_0207CCD4 loop (joints)
+        _moves.CopyPositions();                                                     // FUN_0208317C (0xA6000)
+        _floors?.CopyPositions();
         _shots?.SegmentTasks();                                                     // segment shots' tasks (0xA7000, BattleObjShotSegments.cs)
-        ObjectMotions();                                                           // their motions (0xC0000, newer than the characters')
-        for (int i = n - 1; i >= 0; i--)                                             // motions 0xC0000
+    }
+
+    /// <summary>
+    /// The motions and property controllers. Their priority 0xC0000 (ctor 0x0201B988) orders them only in a list of their own
+    /// (0x020A1094); the world task 0x02012AB8 runs that list at 0xA0000, so before the move step (0xA1000), the joints
+    /// (0xA2000) and the stage contact (0xA5000). A motion that switches a collision node off therefore releases a throw or a
+    /// grip in the same frame, and an effect made by the later tasks takes its first step in the next frame. The list is newest
+    /// first and a new motion goes in front (FUN_0201CCA0), where the runner has already been: the effects are stepped before
+    /// the motions that make them.
+    /// </summary>
+    private void StepMotions()
+    {
+        _effects.Step(_hitStop.Runs);
+        ObjectMotions();                                                           // the other objects (newer than the characters)
+        for (int i = _fighters.Length - 1; i >= 0; i--)
         {
             if (_fighters[i] is not { } f) continue;
             if (!_hitStop.Runs(1u << i)) continue;                                  // motion node + pursuer: group 1 << player
             f.ColProps?.Apply(f.Motions, f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame);   // evaluate at the current time
-            StepPursuer(f);
+            if (_pursuers.TryGetValue(f, out var pursuer)) pursuer.Node?.StepMotion();
             StepGenerators(f);                                                      // the GN targets' tracks (BattleScene.Generators.cs)
             if (f.Paused) continue;
             f.Sprite.Update();                                                      // then advance (FUN_0201BDEC)
@@ -775,10 +808,11 @@ public sealed partial class BattleScene : ISceneTask
             f.ColProps?.Apply(f.Motions, f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame);
             StepGenerators(f);
         }
-        StepStatusIcons();
-        _floorCol?.ApplyMotions();                                                  // the floors' motions (0xC0000)
+        StatusIconMotions();
+        _window?.StepMotions();
+        _deckUi?.StepMotions();
+        _floorCol?.ApplyMotions();                                                  // the floors' motions
         if (_hitStop.Runs(BattleMapFloorSprites.TaskGroup)) _floorSprites?.Step();
-        _effects.Step();                                                            // the effects' motions (0xC0000)
     }
 
     /// <summary>

@@ -185,9 +185,9 @@ public sealed class BattleDeckUiDisplay
     /// else FUN_0215262C(1, 1, 1, 1) = 0xFFFF (white).</summary>
     public ushort HighlightColour(BattleDeckKoma k) => Highlighted(k) ? (ushort)0x801F : (ushort)0xFFFF;
 
-    /// <summary>One frame. The panel task (FUN_02078F84, task priority 0x80000 in ComicDeck_DispCreate) runs
-    /// before this display's task (priority 0x98000; the run list is sorted ascending), then FUN_02152974, then
-    /// the widgets.</summary>
+    /// <summary>One frame of this display's task FUN_02152974 (0x98000 from Battle_ComicDeckCreate: after the characters, before
+    /// the camera). The panel task FUN_02078F84 (0x80000 in ComicDeck_DispCreate) is empty. The widgets' motions are
+    /// <see cref="StepMotions"/>.</summary>
     public void Update()
     {
         Panels?.Update();
@@ -224,8 +224,10 @@ public sealed class BattleDeckUiDisplay
             }
             _blink++;
         }
-        _stage.Update();
     }
+
+    /// <summary>The widgets' motions and property controllers (0xA0000).</summary>
+    public void StepMotions() => _stage.Update();
 
     /// <summary>The choice branch of FUN_02152974 (deck +0x5FB ≠ 0): show the BG, hide the panels, flash the
     /// other players' colours (see the class summary; asm 0x02152998…0x02152ABC).</summary>

@@ -43,12 +43,13 @@ public sealed partial class BattleScene
         if (_fighters.ElementAtOrDefault(player) is { } f && _generators.TryGetValue(f, out var g)) g.RemoveAll();
     }
 
-    /// <summary>The GN evaluation in the character's motion task (0xC0000, before the step).</summary>
+    /// <summary>The GN evaluation in the character's motion task (0xA0000, before the step). The effects start where the character's
+    /// node is, which is still the position of the frame before (<see cref="BattleMoveObject.ShownX"/>).</summary>
     private void StepGenerators(Fighter f)
     {
         if (!_generators.TryGetValue(f, out var g)) return;
         g.Evaluate(f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame,
-            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.X >> 8, f.Y >> 8), () => f.FacingLeft));
+            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.Move.ShownX >> 8, f.Move.ShownY >> 8), () => f.FacingLeft));
     }
 
     private void RegisterCharaEffects(Fighter f)

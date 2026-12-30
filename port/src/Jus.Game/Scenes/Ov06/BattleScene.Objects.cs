@@ -10,7 +10,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// the character note callback FUN_02157A44 command 2 (FUN_02158470) and command 3 (FUN_0215857C).
 /// Task slots (see <c>StepWorld</c>): shots 0x88000 after the note tracks; object update lists 0x9C000 / 0x9F000; the hit
 /// pass includes every collision object of the manager; the cleanup 0xA3000; the stage contact (collision manager task
-/// FUN_0207FB60, 0xA5000) for the objects of list +0x28; the motions 0xC0000.
+/// FUN_0207FB60, 0xA5000) for the objects of list +0x28; the motions at 0xA0000.
 /// The object control manager (Battle_ObjCtrlManCreate 0x02168B88, support koma objects) is BattleScene.Support.cs. The shot
 /// slots' clears FUN_021585B8 (koma switch 0x02157328, attack exit 0x0215A6AC, damage 0x0215A978) run through
 /// <see cref="BattleFighterLink.ShotSlotsClear"/>. Command 0x21 (0x02157E14) jumps the slot-+0x84 shot (always a record-type-0xD
@@ -231,7 +231,7 @@ public sealed partial class BattleScene
         }
     }
 
-    /// <summary>The motion tasks (0xC0000) of the other objects, newest first (a new task goes in front of equal ones):
+    /// <summary>The motions (0xA0000) of the other objects, newest first (a new task goes in front of equal ones):
     /// the collision tracks are evaluated, then the motion advances.</summary>
     private void ObjectMotions()
     {

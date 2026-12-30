@@ -58,10 +58,13 @@ public sealed class BattleEffectsTests
     public void AttachedEffectsFollowTheCharacter()
     {
         var fx = Create();
-        int cx = 50, cy = 70;
-        var att = fx.SpawnOnChara(0x220009, () => (cx, cy), attached: true)!;   // FUN_0215F6E4(chara, id, 1)
-        var at = fx.SpawnOnChara(0x230001, () => (cx, cy), attached: false)!;   // FUN_0215F6E4(chara, id, 0)
-        cx = 90;
+        var m = new BattleMoveObject { X = 50 << 8, Y = 70 << 8 };
+        m.CopyPosition();
+        var att = fx.SpawnOnChara(0x220009, m, attached: true)!;                // FUN_0215F6E4(chara, id, 1)
+        var at = fx.SpawnOnChara(0x230001, m, attached: false)!;                // FUN_0215F6E4(chara, id, 0)
+        m.X = 90 << 8;
+        Assert.Equal((50, 70), att.World);                      // it hangs at the node, which moves with the copy (0xA6000)
+        m.CopyPosition();
         Assert.Equal((90, 70), att.World);
         Assert.Equal((50, 70), at.World);
     }

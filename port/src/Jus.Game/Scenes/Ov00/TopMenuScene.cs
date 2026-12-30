@@ -29,8 +29,8 @@ namespace Jus.Game.Scenes.Ov00;
 /// The deck's characters and name (<see cref="TopMenuChara"/>, TopMenu_CharaCreate 0x02155CB4, created last)
 /// and the top_jp button 0x530000 (record 0x02160024 {240, 160, 0x530000}, draw priority 0x60, collision
 /// 0xD000; pressed motion 0x530001 (literal 0x02154CA8); start-of-press handler 0x02155C30 = SE 0x78/0 +
-/// FUN_02156180 = a change of deck/characters; end handler 0x02155B74 refocuses the menu group, which the
-/// port does not model). Galaxy objects 0x520000–0x520003 (FUN_02155334, display 0x0203B404, glow
+/// FUN_02156180 = a change of deck/characters; end handler 0x02155B74 = SetState(1) on the menu group. The button never
+/// takes the focus (+0xAB = 0), so the group normally still has it). Galaxy objects 0x520000–0x520003 (FUN_02155334, display 0x0203B404, glow
 /// galaxy_obj.bin) orbit as children of one parent widget.
 /// Planes: BG0 (display 0x0203B404, 3D: galaxy objects and menu) has priority 2, BG2 top_bg01 1 and BG3 top_bg00 3
 /// (0x02153DF0-0x02153FAC); the widgets on display 0x0203B3E4 (back, top_jp, characters, deck name) are OBJs with
@@ -200,6 +200,7 @@ public sealed class TopMenuScene : ISceneTask
         _topJp.State.SetTouchMotion(0x530000);                                    // FUN_021B4034(record +8)
         _topJp.State.SetPressedMotion(0x530001);                                  // FUN_021B3FC4(0x530001)
         _topJp.State.OnStart(4, TopJpPressed);                                    // FUN_021B65E8(4, 0x02155C30)
+        _topJp.State.OnEnd(4, () => _menu.State.SetState(_menu, 1));              // FUN_021B6760(4, 0x02155B74)
         Info = new CommonInfo(game, 0);                                           // CommonInfo_Create(0, -1, 1, -1)
         _cursor = _focused = Math.Clamp(cursor, 0, 7);
         game.PlayMusic(2, 0);                                                     // FUN_020734e0(2), FUN_0207361c(2, 0)

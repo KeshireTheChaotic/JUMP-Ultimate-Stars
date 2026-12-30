@@ -113,6 +113,8 @@ public static class OsTicks
 {
     public const double PerSecond = 33_513_982.0 / 64;
     public static TimeSpan ToTime(long ticks) => TimeSpan.FromSeconds(ticks / PerSecond);
+    /// <summary>The low word of OS_GetTick (0x02054B44), which seeds the random numbers.</summary>
+    public static uint LowWord(TimeSpan clock) => (uint)(ulong)Math.Round(clock.TotalSeconds * PerSecond);
 }
 
 /// <summary>Brightness as the DS applies it: towards white (b &gt; 0) or black (b &lt; 0) by |b|/16

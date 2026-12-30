@@ -17,10 +17,11 @@ internal sealed class HostPlatform(IScreen top, IScreen bottom, ISaveStorage sav
     public IAssetSource Assets => assets;
     public ISound Sound => sound;
     public string? OwnerName { get; init; }
-    /// <summary>The clock counts frames instead of real time.</summary>
-    public bool FrameClock { get; init; }
+    /// <summary>--seed: the clock starts at this many OS ticks and counts frames instead of real time. The game seeds its random
+    /// numbers with it (<see cref="JusGame.ReseedRandom"/>).</summary>
+    public uint? FixedClock { get; init; }
     private long _frames;
-    public TimeSpan Clock => FrameClock ? TimeSpan.FromSeconds(_frames / 59.8261) : TimeSpan.FromMilliseconds(Environment.TickCount64);
+    public TimeSpan Clock => FixedClock is { } start ? OsTicks.ToTime(start) + TimeSpan.FromSeconds(_frames / 59.8261) : TimeSpan.FromMilliseconds(Environment.TickCount64);
     public void Log(string message) => log(message);
 
     public void Key(int vk, bool down)

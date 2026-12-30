@@ -241,7 +241,8 @@ public sealed class BattleHudWindow
     /// (FUN_0214DEAC, at the end).</summary>
     public void Show(bool show) => _task = show ? Task.SlideIn : Task.SlideOut;
 
-    /// <summary>One frame: the window task, then the widgets.</summary>
+    /// <summary>One frame of the window task (0x97000 from Battle_WindowCreate: before the main task, so the time is the one the
+    /// frame before left). The widgets' motions are <see cref="StepMotions"/>.</summary>
     public void Update()
     {
         switch (_task)
@@ -272,8 +273,10 @@ public sealed class BattleHudWindow
                 KindUpdate();
                 break;
         }
-        _stage.Update();
     }
+
+    /// <summary>The widgets' motions and property controllers (0xA0000).</summary>
+    public void StepMotions() => _stage.Update();
 
     public void Draw(IScreen top) => _stage.Draw(top);
 

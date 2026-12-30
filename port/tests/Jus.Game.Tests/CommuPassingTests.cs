@@ -119,6 +119,7 @@ public sealed class CommuPassingTests
         _group.Frames(2500);
         foreach (var m in _group.All)
         {
+            if (!Page(m).Exchanging) _group.Frame();                                    // one frame between two rounds, whose lengths are random
             Assert.Equal((0x41, true), (Page(m).Text, Page(m).Exchanging));
             Assert.Equal(0, ReceivedDecks.Count(m.Game));
         }

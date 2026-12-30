@@ -166,7 +166,7 @@ public sealed partial class BattleScene
         public void CharaEffect(int player, uint id)
         {
             if (s._fighters.ElementAtOrDefault(player) is not { } f) return;          // p = −1 reads past the table: not reproduced
-            s._effects.SpawnOnChara(id, () => (f.Move.X >> 8, f.Move.Y >> 8), true);
+            s._effects.SpawnOnChara(id, f.Move, true);
         }
         public int PlayerCount => s._fighters.Length;
         public int Rank(int player) => s._flow?.Rules.Rank.ElementAtOrDefault(player) ?? 0;

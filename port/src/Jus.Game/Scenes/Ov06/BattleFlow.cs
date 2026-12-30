@@ -194,8 +194,7 @@ public sealed class BattleKoDemo
 
 /// <summary>Battle.cpp's main task (Battle_Add 0x0214CD20, work 0x02172960) from the fade-in to the leave
 /// function, with the hit-stop counter and the exit code. The original's tasks have the priorities pause 0x82000,
-/// main 0x9A000, KO demo 0x9B000 (vfunc 0xA0); the task manager's run order is not read, the port runs them in
-/// that (ascending) order.
+/// main 0x9A000, KO demo 0x9B000 (vfunc 0xA0) and run in that (ascending) order (0x020345D4, sorted by FUN_0201CCA0).
 ///
 /// States: fade-in 0x0214DAA4 / 0x0214DAC0 (kind 7, demo kind 1) / 0x0214DB94 (kind 5, no demo) → FUN_0214DADC;
 /// start demo 0x0214DB20; pause wait 0x0214DB60; main 0x0214DBCC; KO 0x0214DDBC; end demo 0x0214DE64; end demo

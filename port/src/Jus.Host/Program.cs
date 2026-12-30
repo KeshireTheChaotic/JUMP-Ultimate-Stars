@@ -116,9 +116,8 @@ internal static class Program
         var save = new FileSave(opt.SavePath ?? Path.Combine(data, "JUS.sav"), seed, logLine);
         // native SDAT player on the default output device; scripted runs (--frames) and --mute stay silent
         using var sound = opt.Frames is null && !opt.Mute ? HostSound.TryCreate(assets, output: true, logLine) : null;
-        _platform = new HostPlatform(screens.Top, screens.Bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName, FrameClock = opt.Seed is not null };
+        _platform = new HostPlatform(screens.Top, screens.Bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName, FixedClock = opt.Seed };
         var game = new JusGame(_platform);
-        if (opt.Seed is { } fixedSeed) game.BattleRandom.Seed(fixedSeed);
         // local wireless: other machines on the own network; nothing is opened before a communication menu asks for it
         using var lan = new Net.LanNetwork();
         game.Comm.Network = lan;

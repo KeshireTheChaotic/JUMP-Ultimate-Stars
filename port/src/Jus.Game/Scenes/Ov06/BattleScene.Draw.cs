@@ -72,7 +72,7 @@ public sealed partial class BattleScene
             }
             _fighterOrder[f] = (o.Order, f.Sprite, shown);
             if (!shown) continue;
-            var (sx, sy) = ToScreen(f.X >> 8, f.Y >> 8);
+            var (sx, sy) = ToScreen(f.Move.ShownX >> 8, f.Move.ShownY >> 8);
             var sprite = f.Sprite;
             list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy), 1u << Array.IndexOf(_fighters, f))));   // FUN_0215F578 (recursive FUN_020249D0)
         }
@@ -84,7 +84,7 @@ public sealed partial class BattleScene
                 if (node.Visible && !e.Shown) { e.Order.Visible = false; e.Order.Visible = true; }   // FUN_02014AE0 on show
                 _objectOrder[node] = (e.Order, node.Visible);
                 if (!node.Visible) continue;
-                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                var (sx, sy) = ToScreen(m.ShownX >> 8, m.ShownY >> 8);
                 list.Add((e.Order, new(e.Order.DrawPrio, 0xFF, s => node.Draw(s, sx, sy), node.TaskGroup)));   // 0x10 << p (FUN_0215F3E0)
             }
         if (_floors is not null && _floorSprites is { } sprites)                    // FUN_02085AAC(…, 0x400, 0xA3)
@@ -92,7 +92,7 @@ public sealed partial class BattleScene
             {
                 var a = sprites.Actors[i];
                 var m = _floors.Floors[i].Move;
-                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                var (sx, sy) = ToScreen(m.ShownX >> 8, m.ShownY >> 8);
                 list.Add((_floorOrder[i], new(BattleMapFloorSprites.DrawPrio, 0xFF, s => { a.X = sx; a.Y = sy; a.Draw(s); }, BattleMapFloorSprites.TaskGroup)));
             }
         return Sorted(list).Where(DrawGroupShown);
@@ -111,7 +111,7 @@ public sealed partial class BattleScene
                 if (o.Chara is not null || o.Node is not { } node || o.Move is not { } m) continue;
                 live.Add(node);
                 if (node is BattleSupportNode) continue;                            // OBJ (ObjDrawables)
-                var (sx, sy) = ToScreen(m.X >> 8, m.Y >> 8);
+                var (sx, sy) = ToScreen(m.ShownX >> 8, m.ShownY >> 8);
                 var d = new BattleTopCompositor.Drawable(node.DrawPrio ?? 0, 0xFF, s => node.Draw(s, sx, sy), node.TaskGroup);
                 if (node.DrawPrio is not { } dp) { unordered.Add(d); continue; }
                 if (!_objectOrder.TryGetValue(node, out var e)) e = (new Widget { DrawPrio = dp }, node.Visible);
@@ -127,6 +127,7 @@ public sealed partial class BattleScene
         AddStage(_marker?.Stage);
         AddStage(_tutorial?.TopStage);
         AddStage(_battleOverlays?.Top);
+        PlaceStatusIcons();
         AddStage(_statusIconStage, StatusIconGroup);                                // FUN_021586D0: vfunc 0x94(1 << player)
         foreach (var (pf, pursuer) in _pursuers)
             if (pursuer.Node is { } node && pursuer.Order.Visible)

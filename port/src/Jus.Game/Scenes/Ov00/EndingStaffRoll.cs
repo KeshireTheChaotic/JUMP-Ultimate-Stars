@@ -38,8 +38,10 @@ namespace Jus.Game.Scenes.Ov00;
 ///   FUN_0214EC4C(owner, 2) and the task pauses; the backgrounds are replaced (FUN_0215EDBC), and slide in
 ///   again as at the start, task 0x0215EF44.
 /// - End FUN_0215ED2C: layers and the group hidden, task paused.
-/// Order within a frame: the controllers step before the task (the node tree runs before the scene task is
-/// assumed; not read).
+/// Order within a frame: the world 0x020345D4 runs its tasks by ascending priority (sorted by FUN_0201CCA0), this one with the
+/// default 0x80000 (0x0202F378). The "Position" controllers (0xC0000, 0x02012EF0) are in a second list (0x020A1094), whose part
+/// from 0x80000 on is run by the task 0x02012AB8 at 0xA0000. So the task runs first (<see cref="RunTasks"/>), and a controller it
+/// makes takes its first step in the same frame (<see cref="StepControllers"/>).
 /// </summary>
 public sealed class EndingStaffRoll
 {
@@ -157,13 +159,21 @@ public sealed class EndingStaffRoll
         _running = false;
     }
 
+    /// <summary>A whole frame of this part alone; <see cref="EndingScene"/> runs its own task between the two halves.</summary>
     public void Update()
+    {
+        RunTasks();
+        StepControllers();
+    }
+
+    public void RunTasks() { if (_running) _task(); }
+
+    public void StepControllers()
     {
         foreach (var n in new[] { _infoNodeTop, _infoNodeBottom })
             foreach (var t in n.Controllers) t.Step();
         Step(_backTop);
         Step(_backBottom);
-        if (_running) _task();
     }
 
     private static void Step(Back b)

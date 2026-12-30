@@ -74,7 +74,7 @@ public sealed class BattleMapFloorCollision
 
     private FloorObject? OfRecord(BattleHitBox? r) => r is null ? null : _floors.FirstOrDefault(o => o.Records.Contains(r));
 
-    /// <summary>The motions task (0xC0000, FUN_0201C118: evaluate at the current time, then advance): the floor
+    /// <summary>The motions (0xA0000, FUN_0201C118: evaluate at the current time, then advance): the floor
     /// motion's collision props. A changed motion (FUN_02023894) restarts at frame 0; a motion holds its last frame
     /// unless its loop flag (bit 0) is set.</summary>
     public void ApplyMotions()

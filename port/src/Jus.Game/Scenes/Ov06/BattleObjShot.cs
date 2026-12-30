@@ -522,7 +522,7 @@ public sealed partial class BattleShotManager
             else if (ObjectOf(s) is { } o)
             {
                 if (_host.EffectWidget(null, 0x220007) is { } fx && o.Node is not null && o.Move is { } om)
-                    fx.Parent = () => (om.X >> 8, om.Y >> 8);
+                    fx.Parent = () => (om.ShownX >> 8, om.ShownY >> 8);
                 s.Fade = 0;
                 s.Flags |= 0x40;
             }
@@ -740,7 +740,7 @@ public sealed partial class BattleShotManager
     {
         if (_host.EffectWidget(shooter, id) is not { } e) return null;
         var m = obj.Col!.Move;
-        e.Parent = () => (m.X >> 8, m.Y >> 8);
+        e.Parent = () => (m.ShownX >> 8, m.ShownY >> 8);
         e.Flipped = flip;
         return e;
     }

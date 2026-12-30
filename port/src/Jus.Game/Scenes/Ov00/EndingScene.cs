@@ -68,12 +68,12 @@ public sealed class EndingScene : ISceneTask
         if (Finished) return;
         if (Part == 0 && Piece is { } piece)
         {
-            piece.Update();
+            piece.RunTasks();
             if (piece.RequestStaffRoll && !_changing) Request(1);           // FUN_0215DF38 / FUN_0215DD68
         }
         if (Part == 1 && _staffRoll is { } sr)
         {
-            sr.Update();
+            sr.RunTasks();
             if (sr.RequestCopyright && !_changing) { Request(2); _changing = true; }   // FUN_0214EC4C(owner, 2)
         }
         bool fadeDone = _game.Fade.Step();
@@ -113,6 +113,9 @@ public sealed class EndingScene : ISceneTask
                 _step = Step.FadeIn;
                 break;
         }
+        // the controllers run at 0xA0000 (0x02012AB8), after the tasks (0x80000): one made in this frame steps at once
+        if (Part == 0) Piece?.StepControllers();
+        else if (Part == 1) _staffRoll?.StepControllers();
         Draw();
     }
 

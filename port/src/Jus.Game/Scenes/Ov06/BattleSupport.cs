@@ -136,12 +136,12 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     /// motion set's GN targets; note commands 4 / 5 (FUN_0206C650 / FUN_0206C760 on track +0x88) act on them.</summary>
     public BattleGenerators? Generators { get; init; }
 
-    /// <summary>The GN evaluation in the motion task (0xC0000, before the step), as for the characters.</summary>
+    /// <summary>The GN evaluation in the motion task (0xA0000, before the step), as for the characters.</summary>
     internal void StepGenerators(BattleEffects effects, BattleObj obj)
     {
         if (Generators is null || Paused || obj.Move is not { } move) return;
         Generators.Evaluate(sprite.MotionId, _starts, sprite.Frame, (node, id) =>
-            BattleGenerators.Spawn(effects, node, id, () => (move.X >> 8, move.Y >> 8), () => sprite.Flipped));
+            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => sprite.Flipped));
     }
     public void StepMotion() { if (!Paused) sprite.Update(); }
 

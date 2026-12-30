@@ -13,6 +13,10 @@ public sealed class BattleMoveObject
 
     public int X, Y;                   // +0x0C, +0x10
     public int PrevX, PrevY;           // +0x14, +0x18
+    /// <summary>The position of the display node (move +8 → +0x50 +0xC / +0x10, here in 1/256 px): <see cref="BattleMoveManager.CopyPositions"/>
+    /// writes it once a frame, after the move step and the contacts. What is drawn, the status icons and the effects made by a
+    /// motion use this one; a task that runs before the copy still sees the frame before.</summary>
+    public int ShownX, ShownY;
     public short Vx, Vy;               // +0x24, +0x26
     public short InVx, InVy;           // +0x2C, +0x2E: this frame's input velocity (cleared after the step)
     public short Ax, Ay;               // +0x30, +0x32: this frame's acceleration (cleared after the step)
@@ -21,6 +25,9 @@ public sealed class BattleMoveObject
     public short LastExtraX;           // +0x3A
     public byte FrictionX, FrictionY;  // +0x3C, +0x3D (/256 per frame)
     public byte MaxSpeed;              // +0x3E (·256)
+
+    /// <summary>One object of FUN_0208317C.</summary>
+    public void CopyPosition() { ShownX = X; ShownY = Y; }
 
     /// <summary>One frame, FUN_02082E10 (read from the assembly; the decompiler drops its stores).</summary>
     public void Step(short gravity)
@@ -111,6 +118,13 @@ public sealed class BattleMoveManager
     public void Step()
     {
         foreach (var o in _objects) o.Step(Gravity);
+    }
+
+    /// <summary>The task FUN_0208317C (0xA6000): every object of the list hands its position to its node, without a condition.
+    /// An object that FUN_02082DAC took off the list (the grips) keeps the position it was made with.</summary>
+    public void CopyPositions()
+    {
+        foreach (var o in _objects) o.CopyPosition();
     }
 }
 

@@ -67,7 +67,7 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     {
         if (_generators is null || _sprite is null || item.Move is not { } move) return;
         _generators.Evaluate(_sprite.MotionId, _starts, _sprite.Frame, (node, id) =>
-            BattleGenerators.Spawn(effects, node, id, () => (move.X >> 8, move.Y >> 8), () => FacingLeft));
+            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => FacingLeft));
     }
 
     internal void ClearGenerators() => _generators?.RemoveAll();

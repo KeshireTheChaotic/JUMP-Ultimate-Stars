@@ -45,12 +45,26 @@ public sealed class EndingStaffRollTests
         Assert.False(s.GroupShown);
         for (int i = 0; i < 10; i++) s.Update();
         Assert.Equal(0, s.BackBottomX);
+        Assert.False(s.GroupShown);                                   // the task ran before the controllers (0x80000 / 0xA0000)
+        s.Update();
         Assert.True(s.GroupShown);                                    // pages filled when both have stopped
         Assert.True(s.TopLineShown(0));
         Assert.Equal(88, s.TopLineY(0));                              // the header is the page's only line
         Assert.Equal("ShowPage", s.TaskName);
         for (int i = 0; i < 181; i++) s.Update();
         Assert.Equal("WaitSlideOut", s.TaskName);                     // record (2, 0): +0x69 = 1 → slide out
+    }
+
+    /// <summary>The controllers run after the task that makes them, still in the same frame.</summary>
+    [Fact]
+    public void ASlideTakesItsFirstStepInTheFrameThatStartsIt()
+    {
+        var s = Create();
+        if (s is null) return;
+        s.Start();
+        int start = s.BackTopX;
+        s.StepControllers();                                          // what EndingScene does at the end of that frame
+        Assert.NotEqual(start, s.BackTopX);
     }
 
     [Fact]

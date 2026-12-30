@@ -4,14 +4,12 @@ namespace Jus.Game.Scenes;
 
 /// <summary>Translations of the 46 scene exit functions (scene table column 2). Each is called
 /// as exit(&amp;Params[id], exitCode) when the scene finishes and decides the next scene.
-/// Method names carry the original address; untranslated callees go through
-/// <see cref="ISceneExternals"/>.</summary>
+/// Method names carry the original address.</summary>
 public sealed class SceneExits(SceneDirector d)
 {
     private DirectorWork D => d.D;
     private StageWork Stage => d.G.Stage;
     private BattleSetupWork Battle => d.G.Battle;
-    private ISceneExternals X => d.X;
     private CommWrappers Comm => d.Comm.Wrappers;
     private ref SceneParams P(int id) => ref D.Params[id];
 
@@ -81,7 +79,7 @@ public sealed class SceneExits(SceneDirector d)
             if (code == 1) D.SceneId = 1;
             return;
         }
-        X.ReseedRandom();
+        d.Game.ReseedRandom();                                                        // 0x0206E694: OS_GetTick, FUN_02030F24
         if (!NewGame.Start(d.Game)) { D.SceneId = 3; return; }
         d.RequestScene(true, 0xE, 3, -1, 0);
     }

@@ -150,7 +150,9 @@ public sealed class BattleChoiceModeTests
         Assert.True(deck.ChoiceTimer > 0);
         for (int i = 0; i < 8; i++) Step(s);                                           // the cooldown
         Step(s, true, 200, 40);                                                        // top-right quadrant: [2] = player 1
-        Assert.Equal(1, deck.Choice);
+        Assert.Equal(-1, deck.Choice);                                                 // the character's task (0x85000) only stores the touch
+        Step(s);
+        Assert.Equal(1, deck.Choice);                                                  // the deck task (0x81000) reads it a frame later
         _p.SoundLog.Effects.Clear();
         Step(s);                                                                       // release → code 10
         Assert.False(deck.ChoiceMode);

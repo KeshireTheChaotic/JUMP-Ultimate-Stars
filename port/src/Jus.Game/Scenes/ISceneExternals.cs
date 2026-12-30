@@ -1,39 +1,15 @@
 namespace Jus.Game.Scenes;
 
-/// <summary>Original functions the scene flow calls that are not translated yet. Each member names
-/// the original address; implementations replace them one by one with translated C#.
-/// <see cref="UntranslatedExternals"/> logs every call and returns the neutral value.</summary>
+/// <summary>What the console tells the game at the start.</summary>
 public interface ISceneExternals
 {
-    /// <summary>FUN_0206dd30: boot type word at 0x027FFC20 (non-zero = started from a communication
-    /// / download-play boot). Always false for the Windows port.</summary>
+    /// <summary>0x0206DD30: the word at 0x027FFC20 is not 0 (started for communication, e.g. by download play).</summary>
     bool BootedForCommunication { get; }
-
-    /// <summary>FUN_02054b44 + FUN_02030f24(*(0x020A0DA8+4), tick): reseed the game RNG from the clock.</summary>
-    void ReseedRandom();
-    /// <summary>FUN_020703b8(arg) called by FUN_0206f81c.</summary>
-    int Fun020703b8(int arg);
-    /// <summary>FUN_020703c8(a, b) — scene 26 exit.</summary>
-    void Fun020703c8(int a, int b);
-    /// <summary>FUN_0207231c(a) — scene 26 exit.</summary>
-    void Fun0207231c(int a);
-    /// <summary>FUN_02166ef8(code) (overlay 5) — scene 32 exit; returns the branch to take.</summary>
-    int Fun02166ef8(int code);
-    /// <summary>FUN_02166f04(code) (overlay 5) — scene 32 exit.</summary>
-    int Fun02166f04(int code);
 }
 
-/// <summary>Logs each call and returns 0/false so the scene graph can be walked before the
-/// callees are translated.</summary>
-public sealed class UntranslatedExternals(Action<string> log) : ISceneExternals
+/// <summary>The Windows port is always started normally; a soft reset passes its own parameter
+/// (<see cref="JusGame.RequestSoftReset"/>).</summary>
+public sealed class WindowsExternals : ISceneExternals
 {
-    private int Note(string what, int result = 0) { log($"untranslated: {what} -> {result}"); return result; }
-
     public bool BootedForCommunication => false;
-    public void ReseedRandom() => Note("FUN_02054b44/FUN_02030f24 reseed");
-    public int Fun020703b8(int arg) => Note($"FUN_020703b8({arg})");
-    public void Fun020703c8(int a, int b) => Note($"FUN_020703c8({a},{b})");
-    public void Fun0207231c(int a) => Note($"FUN_0207231c({a})");
-    public int Fun02166ef8(int code) => Note($"FUN_02166ef8({code})");
-    public int Fun02166f04(int code) => Note($"FUN_02166f04({code})");
 }

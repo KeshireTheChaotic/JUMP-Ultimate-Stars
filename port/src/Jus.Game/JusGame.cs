@@ -15,7 +15,7 @@ public sealed class JusGame
         // the JUS game tables exported from the player's ROM (jus extract → Data/jus/arm9tables.json)
         Tables = Assets.JusTables.TryLoad(platform.Assets);
         Comm = new Net.Comm.CommSession(this);
-        Director = new SceneDirector(Globals, externals ?? new UntranslatedExternals(platform.Log), Comm,
+        Director = new SceneDirector(Globals, externals ?? new WindowsExternals(), Comm,
             CreateScene, (d, arg) => new AutoSaveTask(this, arg)) { Game = this, CommuBattleArgs = Tables?.CommuBattleArgs, Log = platform.Log };
         Director.SceneCreated += id => platform.Log(id is { } s
             ? $"scene {(int)s:D2} {s} (overlay {SceneTable.All[(int)s].Overlay})"
@@ -94,7 +94,7 @@ public sealed class JusGame
             if (Globals.Director.SceneChangeRequested)                                                     // FUN_0206E5F4
             {
                 Globals.Director.SceneChangeRequested = false;
-                d.X.ReseedRandom();                                                                        // OS_GetTick + FUN_02030F24
+                ReseedRandom();                                                                            // OS_GetTick + FUN_02030F24
                 Globals.Battle.Reset();                                                                    // FUN_020703D8
             }
             return Scenes.Ov07.CommuMenuScene.Create35(this);
@@ -153,9 +153,12 @@ public sealed class JusGame
 
     // jus_Scene21_Exit 0x0206F3E4, next job 3: local J Arena VS CPU chain.
     private static bool IsArenaVs(SceneDirector d) => d.D.BattleKind == 3 && d.D.Params[12].Back == (int)SceneId.JArena21;
-    /// <summary>The game's random generator (MT19937 FUN_02030F24/02031070 at *(0x020A0DA8)+4), seeded with the OS tick
-    /// at boot (FUN_0206DF9C); here from the clock.</summary>
-    public Scenes.Ov06.Mt19937 BattleRandom { get; } = new((uint)Environment.TickCount);
+    /// <summary>The game's random generator (MT19937 FUN_02030F24/02031070 at *(0x020A0DA8)+4). See
+    /// <see cref="ReseedRandom"/>.</summary>
+    public Scenes.Ov06.Mt19937 BattleRandom { get; } = new();
+    /// <summary>FUN_02030F24 with OS_GetTick's low word: at every boot (0x0206DF9C, so after a soft reset too), when the title
+    /// leaves for the menu (0x0206E698) and when the communication menu opens after a scene change (0x0206FD54).</summary>
+    public void ReseedRandom() => BattleRandom.Seed(OsTicks.LowWord(Platform.Clock));
     /// <summary>The JUS game tables (null when the data predates them).</summary>
     public Assets.JusTables? Tables { get; }
     private Assets.IOv06StageTable? StageTable => Tables is null ? null : new Assets.Ov06JusTablesStageTable(Tables);
@@ -186,6 +189,7 @@ public sealed class JusGame
     /// <param name="communication">0x0206DD30: the parameter of the last reset is not 0.</param>
     private void Boot(bool communication)
     {
+        ReseedRandom();                                                               // FUN_0206DF9C
         NewGame.ResetSave(this);                                                      // FUN_02070D64
         Globals.Stage.Reset();                                                        // FUN_020704F4: FUN_020704A8,
         Globals.Battle.Reset();                                                       // FUN_020703D8,
@@ -313,9 +317,10 @@ public sealed class JusGame
             _resetRequested = false;
             SoftReset();
         }
-        // The sound frame task (FUN_0207330c) is registered at boot before the director (FUN_0206DDB4 runs
-        // FUN_0206DF9C → FUN_02073134, then FUN_0206E134); its run order relative to the director and the
-        // scene tasks (task priorities) is not traced. It runs first here.
+        // The sound frame task (FUN_0207330C, made at boot by FUN_02073134), the director (FUN_0206E134) and a scene's task
+        // (unless it sets its own, like the battle) have the priority 0x80000, and among equal ones the newest runs first
+        // (FUN_0201CCA0): in the original the scene runs, then the director, then the sound. Here a new scene runs in the frame
+        // the director makes it in and its end is seen a frame later, so it lasts as many frames as there.
         Platform.Sound.FrameTick();
         if (BootTask is { } boot)
         {
@@ -328,7 +333,7 @@ public sealed class JusGame
             FrameCount++;
             return;
         }
-        // the objects CommInit creates with priority 0x2000; their order among the tasks is not traced either
+        // the objects CommInit creates have the priority 0x2000, so they run before all of these
         Comm.Update();
         Director.Update();
         Director.Current?.Update();

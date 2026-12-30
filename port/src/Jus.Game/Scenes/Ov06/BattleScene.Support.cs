@@ -378,8 +378,7 @@ public sealed partial class BattleScene
         public BattleObj? CharaObject(int player) => s.FighterObject(player);
         public void VanishEffect(BattleSupportObject sup)
         {
-            var m = sup.Move;
-            s._effects.SpawnOnChara(0x220007, () => m is null ? (0, 0) : (m.X >> 8, m.Y >> 8), attached: true);
+            if (sup.Move is { } m) s._effects.SpawnOnChara(0x220007, m, attached: true);
         }
         public void Log(string message) => s._game.Platform.Log(message);
         public (int[] Push, uint Hits)? SweepBox(int[] box, int[] prev, int dx, int dy)

@@ -15,7 +15,7 @@ public interface IBattleObjNode
     /// <summary>The motion set and motion the collision props read their CollisionType/Enable/Rect tracks from
     /// (null when the node has none), the motion start counter and the frame (the motion binder 0x0201F11C).</summary>
     (Assets.AlmtMotionSet Set, int MotionId, int Starts, int Frame)? CollisionMotion { get; }
-    /// <summary>The motion task (priority 0xC0000, FUN_0201C118): advance one frame.</summary>
+    /// <summary>The motion task (FUN_0201C118, run at 0xA0000): advance one frame.</summary>
     void StepMotion();
     /// <summary>Draw at the screen position of the object's world position.</summary>
     void Draw(IScreen screen, int x, int y);
@@ -243,7 +243,7 @@ public sealed class BattleObjManager
     /// </summary>
     private void CreateCol(BattleObj obj, uint p34, uint p38, uint p3C, byte p175, int x, int y)
     {
-        var move = new BattleMoveObject { X = x, Y = y, PrevX = x, PrevY = y, FrictionX = 0x20, FrictionY = 8, MaxSpeed = 0x20, Flags = 1 | 8 };
+        var move = new BattleMoveObject { X = x, Y = y, PrevX = x, PrevY = y, ShownX = x, ShownY = y, FrictionX = 0x20, FrictionY = 8, MaxSpeed = 0x20, Flags = 1 | 8 };
         if (MovesFrozen) move.Flags |= 0x200;
         _moves.Add(move);
         uint c3C = p3C | ((p34 & 0xFCFFFF) != 0 ? 0x23C000u : 0x20C000u);

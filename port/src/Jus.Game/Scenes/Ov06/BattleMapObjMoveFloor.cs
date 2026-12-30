@@ -54,6 +54,7 @@ public sealed class BattleMoveFloor
         // so the move object starts at the home position
         Move.X = Move.PrevX = HomeX;
         Move.Y = Move.PrevY = HomeY;
+        Move.CopyPosition();
         Move.Flags |= BattleMoveObject.FlagNoGravity;        // BattleMapMoveFloorCreate: +0x34 |= 2
         Move.FrictionX = Move.FrictionY = 0;                  // +0x3C = 0
         Move.MaxSpeed = 0x20;                                  // FUN_02082C34: +0x3E = 0x20 for every move object
@@ -206,6 +207,9 @@ public sealed class BattleMapMoveFloors
 
     /// <summary>The floors' part of the move step (task 0xA1000).</summary>
     public void StepMoves() { foreach (var f in Floors) f.Move.Step(0); }
+
+    /// <summary>The floors' part of the position copy (task 0xA6000, <see cref="BattleMoveManager.CopyPositions"/>).</summary>
+    public void CopyPositions() { foreach (var f in Floors) f.Move.CopyPosition(); }
 
     /// <summary>The floor manager task FUN_020860C0 (0xA4000).</summary>
     public void SyncRecords() { foreach (var f in Floors) SyncRecord(f); }

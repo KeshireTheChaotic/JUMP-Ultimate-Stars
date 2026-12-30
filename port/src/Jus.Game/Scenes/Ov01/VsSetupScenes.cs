@@ -685,7 +685,7 @@ public sealed class VsRuleSelectScene : ISceneTask
         comm.BeginDeckExchange(_game.Globals.Save.Image.Data.AsSpan(0xB04 + _raw[0x24] * 0x5C, 0x5C));      // 0x0208846C
         while (!comm.ExchangeDone) yield return 0;
         comm.SendCpuPlayers();
-        comm.SendSeed((uint)(_game.Platform.Clock.Ticks * 33513982L / 64 / TimeSpan.TicksPerSecond));       // OS_GetTick
+        comm.SendSeed(OsTicks.LowWord(_game.Platform.Clock));                                               // OS_GetTick
         yield return 0;
         comm.StartSync();
         yield return 0;

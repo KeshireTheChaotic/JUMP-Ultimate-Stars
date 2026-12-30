@@ -62,7 +62,7 @@ public sealed class BattleKoPopups
         {
             _slots[player, slot] = true;
             int p = player, s = slot;
-            e.Task = w => { if (w.Ended) _slots[p, s] = false; };                  // event 1 → FUN_0215FA6C
+            e.OnEnd = () => _slots[p, s] = false;                                  // event 1 → FUN_0215FA6C
             px += slot == 1 ? -0x18 : slot == 2 ? 0x18 : 0;
         }
         e.X = px;                                                                  // FUN_021519D0

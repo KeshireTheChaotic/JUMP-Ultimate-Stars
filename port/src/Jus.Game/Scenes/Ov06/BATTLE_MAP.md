@@ -86,14 +86,22 @@
   - FUN_0207CE7C / FUN_0207CEC8 (`Fighter.Col3C`) update the hurt records' +0x1C and their nodes' +0x14, so a
     KO'd character's hurt boxes are skipped by the engine's mask test.
   - The body box (+0x70 / +0x74) is the body node's box (FUN_0207D440 / FUN_0207B414).
-  - Frame order (2026-11-17): the run list DAT_020A1094 is sorted ascending by priority (FUN_0201CCA0, a new
-    task in front of equal ones) and the runner 0x02012A14 calls vfunc 0x58 in list order, so lower priorities run
-    first and the newest of equal ones first. `StepWorld` now follows it: characters 0x85000 → note tracks
-    0x86000 → camera 0x99000 → main task 0x9A000 / KO demo 0x9B000 → collision engine 0x9D000 → hit pass 0x9E000
-    → move step + stage contact 0xA1000 → moving floors 0xA4000 → (display-position copy FUN_0208317C 0xA6000) →
-    motions 0xC0000 (FUN_0201C118: evaluate, then advance; the motion base ctor 0x0201B988 sets 0xC0000). The
-    pause task (0x82000) runs before the world. Then not in the port, all added since (checked 2026-12-16): tutorial 0x83000, deck HUD 0x98000 (runs after the
-    world), object manager 0x9C000 / 0x9F000 / 0xA3000, joints 0xA2000, collision cleanup 0xA5000; the start/end
+  - Frame order (2026-11-17, corrected 2026-12-30): the world's list 0x020A0F64 + 4 is sorted ascending by priority
+    (FUN_0201CCA0, a new task in front of equal ones) and 0x020345D4 runs it in list order, so lower priorities run
+    first and the newest of equal ones first. The motions are not in this list. They and the property controllers are
+    in 0x020A1094, and the task 0x02012AB8 (0xA0000) runs that list's part from 0x80000 on, so after 0x9F000 and before
+    the move step 0xA1000 (`StepMotions`; until 2026-12-30 the port ran them last). Order checked in melonDS
+    (2026-12-30): icons → deck → marker → characters → note tracks → deck display → 0x9D000 → 0x9E000 → motions → move step
+    → joints → stage contact → position copy, and a walk stopped by an attack gives the same positions frame by frame.
+    `EarlyTasks` (before the pause task): status icons, pursuer FUN_021618E4 and character widget 0x80000 (default of
+    0x0202F378), deck manager FUN_02076510 0x81000 (reads the touch and the lock that the characters wrote the frame before).
+    `StepWorld`: characters 0x85000 → note tracks
+    0x86000 → … → effect flip 0x8C000 → CPU → battle display 0x97000 → deck display 0x98000 → camera 0x99000 → main task 0x9A000 / KO demo 0x9B000 → collision engine 0x9D000 → hit pass 0x9E000
+    → motions (FUN_0201C118: evaluate, then advance; the motion base ctor 0x0201B988 sets 0xC0000 in their own list; the
+    effects first, since a new motion goes in front) → move step 0xA1000 → joints 0xA2000 → moving floors 0xA4000 → stage
+    contact 0xA5000 → display-position copy FUN_0208317C 0xA6000 (`BattleMoveObject.ShownX/ShownY`: what is drawn, and what
+    icons, pursuer and effects read, so they are a frame behind the move) → segment shots 0xA7000. The
+    pause task (0x82000) runs before the world. Then not in the port, all added since (checked 2026-12-16): tutorial 0x83000, deck HUD 0x98000, object manager 0x9C000 / 0x9F000 / 0xA3000, joints 0xA2000, collision cleanup 0xA5000; the start/end
     demo widgets keep their place after the main task (their node priority is not read). Also not translated then (all translated since, checked 2026-12-16): node deletion (FUN_0207B1C0, not requested by the prop path), work-table
     eviction, the stage-object lists and passes of FUN_0207F480 (FUN_020805E8 list +0xD0, FUN_020802D0 list +0x80),
     help type 3.

@@ -51,7 +51,7 @@ public sealed class BattleMapFloorSprites
             if (_actors[i].MotionId != _floors.Floors[i].CurrentMotion) _actors[i] = Make(_floors.Floors[i].CurrentMotion);
     }
 
-    /// <summary>The motions (task 0xC0000).</summary>
+    /// <summary>The motions (0xA0000).</summary>
     public void Step()
     {
         if (!_floors.GimmicksOn) return;                       // vfunc 0x70 at creation

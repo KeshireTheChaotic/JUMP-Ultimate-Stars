@@ -179,16 +179,30 @@ public sealed class EndingPiece
         _c.Group.Visible = _d.Group.Visible = false;
     }
 
-    /// <summary>One frame: the controllers, the root task, the panels' runs, the contents (task 0x0215C7A8), the characters.</summary>
+    /// <summary>A whole frame of this part alone; <see cref="EndingScene"/> runs its own task between the two halves.</summary>
     public void Update()
     {
-        foreach (var t in _infoNode.Controllers) t.Step();
-        foreach (var p in Panels) p.Move?.Step();
+        RunTasks();
+        StepControllers();
+    }
+
+    /// <summary>The tasks, all with the default priority 0x80000, the last one added first (FUN_0201CCA0): the contents
+    /// (0x0215C7A8, woken last, 0x0215BE64), the root task, then the panels' runs (never asleep).</summary>
+    public void RunTasks()
+    {
+        foreach (var p in (Panel[])[_a, _c, _b, _d])
+            if (_running && p.Pending) LoadPage(p);
         if (_extraFrame) _extraFrame = false;
         else if (_running) _task();
         foreach (var p in Panels) Run(p);
-        foreach (var p in (Panel[])[_a, _c, _b, _d])
-            if (_running && p.Pending) LoadPage(p);
+    }
+
+    /// <summary>The "Position" controllers and the characters' motions (0xC0000 in the list the task 0x02012AB8 runs at 0xA0000),
+    /// after every task of this part.</summary>
+    public void StepControllers()
+    {
+        foreach (var t in _infoNode.Controllers) t.Step();
+        foreach (var p in Panels) p.Move?.Step();
         _effects.Update();
         foreach (var p in Panels) p.Character?.Update();
     }

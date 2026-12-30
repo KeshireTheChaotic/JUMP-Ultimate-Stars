@@ -141,7 +141,7 @@ public sealed class MainCommunicationScene : ISceneTask
                 {
                     w.SendRecord(_game.Globals.PlayerRecords.Of(w.LocalSlot), w.LocalSlot);   // FUN_02086E04
                     yield return 0;
-                    w.SendSeed((uint)(_game.Platform.Clock.Ticks * 33513982L / 64 / TimeSpan.TicksPerSecond));   // OS_GetTick
+                    w.SendSeed(OsTicks.LowWord(_game.Platform.Clock));                                 // OS_GetTick
                     foreach (int f in Frames(8)) yield return f;
                     w.StartSync();                                                     // FUN_020872D4
                     foreach (int f in Frames(8)) yield return f;

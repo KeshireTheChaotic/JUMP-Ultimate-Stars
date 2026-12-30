@@ -10,6 +10,9 @@ public sealed partial class BattleScene
     {
         public SpriteWidget Widget { get; } = widget;
         public int Generation { get; set; }
+        /// <summary>The node's position under the camera node, in world px.</summary>
+        public int X { get; set; }
+        public int Y { get; set; }
     }
 
     private readonly Stage _statusIconStage = new();
@@ -44,32 +47,61 @@ public sealed partial class BattleScene
         return null;
     }
 
-    private void StepStatusIcons()
+    /// <summary>The icon nodes' tasks FUN_02159A60 / FUN_02159AF4 (a sprite node's default priority 0x80000: before the
+    /// characters): the place where the character was shown in the frame before, 0x40 up, 8 px aside when the other slot is in
+    /// use. Not while the player's group stands still.</summary>
+    private void StatusIconTasks(int i, Fighter fighter)
+    {
+        if (_statusIcons is null || fighter.Chara is not { } chara) return;
+        for (int j = 0; j < 2; j++)
+        {
+            if (_statusIcons[i, j] is not { } icon) continue;
+            icon.X = (fighter.Move.ShownX >> 8) + (chara.StatusSlots[1 - j].Id != 0 ? (j == 0 ? -8 : 8) : 0);
+            icon.Y = (fighter.Move.ShownY >> 8) - 0x40;
+        }
+    }
+
+    /// <summary>What the status slots did to their icons in the characters' tasks (0x85000): shown or hidden, and the motion.</summary>
+    private void SyncStatusIcons()
     {
         if (_statusIcons is null) return;
         for (int i = 0; i < _fighters.Length; i++)
         {
-            if (_fighters[i] is not { Chara: { } chara } fighter) continue;
-            var (x, y) = ToScreen(fighter.X >> 8, fighter.Y >> 8);
+            if (_fighters[i]?.Chara is not { } chara) continue;
             for (int j = 0; j < 2; j++)
             {
                 if (_statusIcons[i, j] is not { } icon) continue;
                 var slot = chara.StatusSlots[j];
                 var widget = icon.Widget;
                 widget.Visible = slot.IconMotion >= 0;
-                if (widget.Visible && icon.Generation != slot.IconGeneration)
-                {
-                    icon.Generation = slot.IconGeneration;
-                    widget.SetMotion(slot.IconMotion);
-                }
-                widget.Asleep = !_hitStop.Runs(1u << i);                            // group 1 << player (FUN_021586D0)
-                if (widget.Asleep) continue;                                        // the tasks FUN_02159A60 / AF4 too
-                int offset = chara.StatusSlots[1 - j].Id != 0 ? (j == 0 ? -8 : 8) : 0;
-                widget.X = (x + offset) << 12;                                      // FUN_02159A60 / FUN_02159AF4
-                widget.Y = (y - 0x40) << 12;
+                if (!widget.Visible || icon.Generation == slot.IconGeneration) continue;
+                icon.Generation = slot.IconGeneration;
+                widget.SetMotion(slot.IconMotion);
             }
         }
+    }
+
+    /// <summary>The icons' motions (0xA0000); group 1 &lt;&lt; player (FUN_021586D0).</summary>
+    private void StatusIconMotions()
+    {
+        if (_statusIcons is null) return;
+        for (int i = 0; i < _statusIcons.GetLength(0); i++)
+            for (int j = 0; j < 2; j++)
+                if (_statusIcons[i, j] is { } icon) icon.Widget.Asleep = !_hitStop.Runs(1u << i);
         _statusIconStage.Update();
+    }
+
+    /// <summary>The icons hang under the camera node: their place on the screen follows from this frame's camera.</summary>
+    private void PlaceStatusIcons()
+    {
+        if (_statusIcons is null) return;
+        foreach (var icon in _statusIcons)
+        {
+            if (icon is null) continue;
+            var (x, y) = ToScreen(icon.X, icon.Y);
+            icon.Widget.X = x << 12;
+            icon.Widget.Y = y << 12;
+        }
     }
 
     private sealed class CharaPursuer(byte[] records)
@@ -126,7 +158,9 @@ public sealed partial class BattleScene
         state.Node?.SetFacing(state.Flip);
     }
 
-    private void StepPursuer(Fighter fighter)
+    /// <summary>The pursuer's task FUN_021618E4 (Battle_PursuerCreate sets no priority: 0x80000, before the characters), so it
+    /// follows the character's move object as the frame before left it. Its motion runs with the others at 0xA0000.</summary>
+    private void PursuerTask(Fighter fighter)
     {
         if (!_pursuers.TryGetValue(fighter, out var state) || !state.Awake) return;
         int offsetX = fighter.FacingLeft ? -state.OffsetX : state.OffsetX;
@@ -169,6 +203,5 @@ public sealed partial class BattleScene
             state.Order.Visible = state.Node is not null;
         }
         state.Node?.SetFacing(state.Flip);
-        state.Node?.StepMotion();
     }
 }
