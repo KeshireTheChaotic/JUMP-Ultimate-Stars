@@ -45,6 +45,8 @@ public abstract class CommuPage : ISceneTask
     protected bool Locked;
     protected CommuButton Back = null!;
     private readonly TileBackground _baseBg;
+    /// <summary>"info/bg.dig", which the page's <see cref="Ov00.CommonInfo"/> shares.</summary>
+    protected DsigImage BaseImage { get; }
     private readonly Dictionary<int, (DstxBank, AlmtMotionSet)> _banks = [];
     private readonly List<IEnumerator<int>> _tasks = [];
     private int _baseCounter;
@@ -67,6 +69,7 @@ public abstract class CommuPage : ISceneTask
         foreach (string p in packs) Res.Mount(p);
         var image = DsigImage.Load(Res, "info/bg.dig");
         CommuMenuTopPage.ApplyNcl(image, Res.Read(basePalette));
+        BaseImage = image;
         _baseBg = new TileBackground(image, AltmMap.Load(Res, "info/bg.atm"));
         foreach (string a in archives) Res.Mount(a);
         Window = new Ov05.Ov05MessageWindow(game, CommWinMessages.Load(assets), AlftFont.Load(assets, "font/jskfont.aft"));

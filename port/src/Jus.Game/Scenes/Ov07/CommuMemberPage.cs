@@ -83,7 +83,7 @@ public abstract class CommuMemberPage : CommuPage
         Place(_container, Sprite(0x8F0000, 0x25, 0x70), 200, _top + 0x3C);
         if (watchers) _watcherCount = Place(_container, Sprite(0x8F0000, 7, 0x70), 0x98, 0xA6);
 
-        Info = new CommonInfo(game, 0xB, title: 0);                                    // CommonInfo_Create(0xB, 0, 1, -1)
+        Info = new CommonInfo(game, 0xB, title: 0, background: BaseImage);                                    // CommonInfo_Create(0xB, 0, 1, -1)
         Info.Show(host ? 100 : 0x67);
         game.PlayMusic(5, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);

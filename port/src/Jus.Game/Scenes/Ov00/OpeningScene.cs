@@ -25,7 +25,7 @@ namespace Jus.Game.Scenes.Ov00;
 /// unless it is owned already: the movie stops, a window names the koma, and the scene leaves with exit code 1 (autosave).
 ///
 /// Not translated: closing the lid (sleep).</summary>
-public sealed class OpeningScene : ISceneTask
+public sealed class OpeningScene : ISceneTask, IOwnFrameLoop
 {
     /// <summary>Brightness ramp run every vblank by 0x0214E61C (fields +0x58..+0x5C).</summary>
     private sealed class Ramp
@@ -110,6 +110,9 @@ public sealed class OpeningScene : ISceneTask
     }
 
     public bool Finished { get; private set; }
+    /// <summary>The movie task FUN_021524C4 loops until the movie stops; its frame callbacks run no other task, only the one set
+    /// when leaving does (0x0214DE00: a normal frame).</summary>
+    public bool OwnLoop => !_leaving && !_movie.Stopped;
     /// <summary>Movie frames decoded so far.</summary>
     public int MovieFrame => _movie.Position;
     public bool SkipEnabled => _skipEnabled;

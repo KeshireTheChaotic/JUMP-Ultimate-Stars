@@ -129,6 +129,7 @@ public sealed class DeckMakeScene : ISceneTask
     {
         if (Finished) return;
         _window.Update();
+        if (_window.TakesFocus && _list is not null) _list.FocusLost = true;
         _help?.Update(_game.Platform.Input);
         if(_editor is {} edit){edit.Update(_game.Platform.Input);_state.RefreshDeck();}   // locked while KomaHelp runs (FUN_021590b0)
         else if(_help is not null)_list?.AdvanceFocusArt();    // the input is locked, the sprites go on
@@ -259,6 +260,7 @@ public sealed class DeckMakeScene : ISceneTask
         var open = Frames(2, () =>
         {
             _help = new KomaHelp(_game, from);
+            if (_list is not null) _list.FocusLost = true;     // KomaHelp's group takes the focus
             _step = () =>
             {
                 if (_help is not { Finished: true }) return;

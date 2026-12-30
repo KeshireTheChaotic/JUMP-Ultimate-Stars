@@ -77,7 +77,7 @@ public sealed class CommuFriendListPage : CommuPage
         AddGlow(0x810000, 0x11, 4);
         FillRows();
 
-        Info = new CommonInfo(game, 0xF, title: 0);                                    // CommonInfo_Create(0xF, 0, 1, -1)
+        Info = new CommonInfo(game, 0xF, title: 0, background: BaseImage);                                    // CommonInfo_Create(0xF, 0, 1, -1)
         Info.Show(0x73);
         game.PlayMusic(5, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);

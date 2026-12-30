@@ -254,7 +254,8 @@ internal sealed class KomaStateView
             _dirty = false;
             _show = Page switch                                                // 0x0216D610 + page * 0x10
             {
-                0 => ShowSummary, 1 => ShowMoves, 2 => ShowExplanation, 3 => ShowPartners, 4 => ShowKoma, _ => () => true
+                0 => ShowSummary, 1 => ShowMoves, 2 => ShowExplanation, 3 => ShowPartners, 4 => ShowKoma,
+                _ => () => { Clear(); return true; }                           // page 5 shows only the deck: FUN_021556D8 hides the old page
             };
             if (Page != 4) HideKoma();
         }
@@ -400,7 +401,7 @@ internal sealed class KomaStateView
         int face=(k.HighNibble==3?0x5F1000:0x5F2000)+k.Character;                                      // FUN_02078CB8
         Status=(baseHp,effective,sp,face);
         int width=HpBarWidth(baseHp);
-        BattleHudQuadWidget Quad(int x,int y,int colour=0x7FFF){var w=new BattleHudQuadWidget(_hudTexture){Colour=colour};w.SetPixelPosition(x,y);Add(0x7F,w.Draw);return w;}
+        BattleHudQuadWidget Quad(int x,int y,int colour=0x7FFF){var w=new BattleHudQuadWidget(_hudTexture,1){Colour=colour};w.SetPixelPosition(x,y);Add(0x7F,w.Draw);return w;}
         void Hp(int x,int w,int colour)
         {
             var q=Quad(x,0x19,colour);

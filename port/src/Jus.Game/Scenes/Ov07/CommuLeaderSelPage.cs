@@ -84,7 +84,7 @@ public sealed class CommuLeaderSelPage : CommuPage
 
         // the first refresh, if hosts are known already; the rows are filled in any case (0x0215BCD4 through +0x10 = 0)
         Refresh();
-        Info = new CommonInfo(game, 10, title: 0);                                     // CommonInfo_Create(10, 0, 1, -1)
+        Info = new CommonInfo(game, 10, title: 0, background: BaseImage);                                     // CommonInfo_Create(10, 0, 1, -1)
         Info.Show(0x62);
         Back.Disabled = true;                                                          // SetState(8)
         _slide.Play(1);

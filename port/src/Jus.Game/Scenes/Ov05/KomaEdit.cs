@@ -66,7 +66,7 @@ public sealed class KomaEdit
         public bool Focus, Pressed, Disabled, Locked, Aa, Ab = true, LockAll;
         public int Shortcut;
         public SpriteActor? Sprite;
-        public int Idle, PressMotion, FocusMotion;
+        public int Idle, PressMotion, DisabledMotion;                         // DisabledMotion: 0x021B400C, states 8 and 10
         public bool RecordHandler;
     }
 
@@ -205,7 +205,7 @@ public sealed class KomaEdit
             var w = Make(Kind.Tool, _tools, 0x0216FE58u + (uint)i * 0x24, i, true);
             w.LockAll = true;
             w.RecordHandler = true;
-            if (w.Sprite is { } s) w.FocusMotion = (int)U32(0x0216FC64u + (uint)i * 4);   // 0x021B400C(…, DAT_0216FC64[i])
+            if (w.Sprite is { } s) w.DisabledMotion = (int)U32(0x0216FC64u + (uint)i * 4);   // 0x021B400C(…, DAT_0216FC64[i])
             _tool[i] = w;
         }
         _tool[0].Shortcut |= 0x200;                                            // 0x021B77A8(tool 0, 0x200)
@@ -226,7 +226,7 @@ public sealed class KomaEdit
             for (int x = 0; x < 5; x++) { Link(_cell[y * 5 + x + 5], 1, _cell[y * 5 + x]); Link(_cell[y * 5 + x], 2, _cell[y * 5 + x + 5]); }
         // reserve column (records 0x0216FF0C), in the grid group
         for (int i = 0; i < 7; i++) _reserve[i] = Make(Kind.Reserve, _grid, 0x0216FF0Cu + (uint)i * 0x24, i, true);
-        _reserve[0].FocusMotion = 0x820018;                                   // 0x021B400C(reserve 0, 0x820018)
+        _reserve[0].DisabledMotion = 0x820018;                                  // 0x021B400C(reserve 0, 0x820018)
         _reserve[0].LockAll = true;
         for (int i = 0; i < 6; i++) { Link(_reserve[i + 1], 1, _reserve[i]); Link(_reserve[i], 2, _reserve[i + 1]); }
         _heldStock = StockSprite();                                           // +0xF8, prio 0x60
@@ -654,12 +654,13 @@ public sealed class KomaEdit
         {
             case 0:
                 if (_held is not null) break;
-                LockTools(true, false);
+                LockTools(true, true);
                 if (_deck.BattleCount != 0) { for (int i = 0; i < 3; i++) _sealEnabled[i] = true; }
                 else { _sealEnabled[0] = false; _sealEnabled[1] = _sealEnabled[2] = _deck.SupportCount != 0; }
                 for (int i = 0; i < 3; i++) _sealSprites[i].SetMotion(0x820000 + Tbl(0x0216D67Cu + (uint)i * 3 + (_sealEnabled[i] ? 0u : 1u)));
                 SealPanel(true);                                               // FUN_0215B228(1)
-                LockGrid(true, false);
+                LockTools(true, true);
+                LockGrid(true, true);
                 Sound(4);
                 Callback(3, 0, null, null);
                 _sealTask = UnlockOnce;                                        // FUN_0215B390
@@ -1608,7 +1609,7 @@ public sealed class KomaEdit
         {
             if (w.Sprite is not { } s) continue;
             s.Update();
-            int want = w.Pressed ? w.PressMotion : w.Focus && w.G.Focus && w.FocusMotion != 0 ? w.FocusMotion : w.Idle;
+            int want = w.Pressed ? w.PressMotion : w.Disabled && w.DisabledMotion != 0 ? w.DisabledMotion : w.Idle;
             if (s.MotionId != want && s.HasMotion(want)) s.SetMotion(want);
             if (w.Pressed && !s.Looping && s.Ended)
             {
@@ -1676,8 +1677,7 @@ public sealed class KomaEdit
         foreach (var w in _all)
         {
             if (w.Sprite is not { } s || !w.G.Visible) continue;
-            var (x, y) = Abs(w);
-            if (x >= 256) continue;
+            var (x, y) = Abs(w);                                               // the tools' sprites reach 16 px left of their group at x = 256
             s.X = x; s.Y = y; s.Draw(screen);
         }
         if (_selectVisible) { var (x, y) = Abs(_tool[3]); _selectSprite.X = x; _selectSprite.Y = y; _selectSprite.Draw(screen); }

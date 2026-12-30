@@ -486,7 +486,7 @@ public sealed class OptionScene : ISceneTask
 
     private void ApplyDim(int level) => _dimLevel = _dimTarget < 0 ? -level >> 1 : (level - 16) >> 1;
 
-    /// <summary>The confirmation dialog's darkening (FUN_0215ABDC(display, 0x37, −8)): BG0 too.</summary>
+    /// <summary>The confirmation dialog's darkening (FUN_0215ABDC(display, 0x37, −8)): BG0 (the 3D panel) too.</summary>
     internal bool DimSprites { get; set; }
     public int DimLevel => _dimLevel;
 
@@ -510,10 +510,9 @@ public sealed class OptionScene : ISceneTask
         _bg2.ScrollY = -(_bgNode.Y >> 12);
         _bg2.Draw(bottom);
         _bg1.DrawAt(bottom, _root.X >> 12, _root.Y >> 12);
-        if (!DimSprites) Darken(bottom, _dimLevel);                          // mask 0x36: BG1, BG2, backdrop
-        _stage.Draw(bottom);
-        if (DimSprites) Darken(bottom, _dimLevel);                           // mask 0x37: BG0 as well
-        _sub?.Draw(bottom);
+        _stage.Draw(bottom);                                                 // hardware sprites of the main display (FUN_021583DC)
+        if (!DimSprites) Darken(bottom, _dimLevel);                          // mask 0x36: BG1, BG2, sprites, backdrop
+        _sub?.Draw(bottom);                                                  // the panels are 3D (BG0); darkens itself with 0x37
         var top = p.TopScreen;
         top.Clear(0xFF000000);
         Info.Draw(top);

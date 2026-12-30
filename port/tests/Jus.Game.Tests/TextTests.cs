@@ -41,7 +41,7 @@ public sealed class TextTests
     public void PrintCopiesGlyphsAndAdvances()
     {
         var f = Js8;
-        var c = new TextCanvas(f, 61, 20) { PaletteIndex = 3 };
+        var c = new TextCanvas(f, 61, 20, tiles: true) { PaletteIndex = 3 };
         Assert.Equal((64, 24), (c.Width, c.Height));                   // rounded up to 8
         c.Print("A B\nC");
         Assert.Equal((5, 8), (c.CursorX, c.CursorY));                  // 'C' on the second line

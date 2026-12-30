@@ -137,6 +137,7 @@ internal sealed class BattleOverlays
                 var (widget, right) = _bands[i];
                 widget.Visible = demo.Kind != 2;
                 widget.X = (right ? -(i / 2 + 1) * 0x48 : 0x100 + i / 2 * 0x48) << 12;
+                widget.Y = (right ? 0xA0 : 0x20) << 12;
             }
         }
         if (_start is { } start)
@@ -146,14 +147,18 @@ internal sealed class BattleOverlays
         foreach (var (widget, right) in _bands)
         {
             if (!widget.Visible) continue;
-            widget.X += right ? 0x3000 : -0x3000;
             if (flow.ExitCode == 1) widget.Visible = false;
-            else if (demo.Counter < 0x6B)
+            else if (demo.Counter < 0x6B)                                               // 0x02153570 / 0x021536D8: along the screen,
             {
+                widget.X += right ? 0x3000 : -0x3000;
                 if (right && widget.X > 0x100000) widget.X -= 0x1B0000;
                 if (!right && widget.X < -0x48000) widget.X += 0x168000;
             }
-            else if (right ? widget.X > 0xC0000 : widget.X < -0x8000) widget.Visible = false;
+            else                                                                        // then off it, up and down (FUN_02153684)
+            {
+                widget.Y += right ? 0x3000 : -0x3000;
+                if (right ? widget.Y > 0xC0000 : widget.Y < -0x8000) widget.Visible = false;
+            }
         }
         if (_ko is { } koWidget)
         {

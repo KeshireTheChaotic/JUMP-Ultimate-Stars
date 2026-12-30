@@ -66,7 +66,7 @@ public sealed class CommuStrangersPage : CommuPage
             row.Parts[7] = Appear(list, Sprite(0x8F0000, 0x14, 0x80), 0x98, y);
         }
 
-        Info = new CommonInfo(game, 0xD, title: 0);                                    // CommonInfo_Create(0xD, 0, 1, -1)
+        Info = new CommonInfo(game, 0xD, title: 0, background: BaseImage);                                    // CommonInfo_Create(0xD, 0, 1, -1)
         Info.Show(0x6B);
         _wifi?.Window.Attach(new CommuWindow(Window), 0, false);                       // 0x021A3228(window, 0, 0)
         game.Fade.Start(FadeKind.FromBlack, 1);

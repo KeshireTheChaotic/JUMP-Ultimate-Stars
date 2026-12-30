@@ -21,6 +21,8 @@ public sealed class JGalaxyTables
     public required (string Bg2, string? Bg3)[] Backgrounds { get; init; }
     /// <summary>ov02 0x0215C3A4: the warp picture's palette file by target galaxy (JGalaxyWarp_Create 0x0215528C).</summary>
     public string[] WarpPalettes { get; init; } = [];
+    /// <summary>ov02 0x0215C108: the galaxy map's picture by reachable galaxies (JGalaxyMap_Create 0x02150B4C).</summary>
+    public string[] Maps { get; init; } = [];
     /// <summary>ov02 0x0215AFE8 (19 × u32): stage codes (+0x2D) with a <c>&lt;code&gt;_battle.bin</c> palette animation
     /// (FUN_0214F264).</summary>
     public int[] BattlePaletteCodes { get; init; } = [];
@@ -51,6 +53,9 @@ public sealed class JGalaxyTables
             WarpPalettes = j.TryGetProperty("warpPalettes", out var w)
                 ? [.. w.EnumerateArray().Select(e => e.GetString() ?? "")]
                 : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy warp palettes: re-run `jus extract`"),
+            Maps = j.TryGetProperty("maps", out var m)
+                ? [.. m.EnumerateArray().Select(e => e.GetString() ?? "")]
+                : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy maps: re-run `jus extract`"),
             BattlePaletteCodes = j.TryGetProperty("battlePaletteCodes", out var c)
                 ? [.. c.EnumerateArray().Select(e => e.GetInt32())]
                 : throw new InvalidDataException("jus/arm9tables.json has no J Galaxy battle palette codes: re-run `jus extract`"),

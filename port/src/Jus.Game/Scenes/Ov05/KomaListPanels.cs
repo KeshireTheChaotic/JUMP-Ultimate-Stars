@@ -363,6 +363,7 @@ public sealed class KomaListPanels
     public void Draw(IScreen s)
     {
         _tabMap.DrawOver(s);
+        _list.DrawFocus(s);
         _list.DrawButtons(s);
         bool open=Mode==3&&!_closing;
         for(int k=0;k<6;k++)if(_list.FilterActive(k)||open&&k==_tab)Block(_tabs,8+k,TabX(k),0,s);   // FUN_0215224C, +0x546
@@ -403,7 +404,7 @@ public sealed class KomaListPanels
             }
             else if(_tab==0&&!_onClose)
             {
-                var name=new TextCanvas(_font,0xD8,0x10){PaletteIndex=0,Background=TileBackground.Black};   // FUN_0215E7BC(…, 0xD8, 0)
+                var name=new TextCanvas(_font,0xD8,0x10,tiles:true){PaletteIndex=0,Background=TileBackground.Black};   // FUN_0215E7BC(…, 0xD8, 0)
                 name.Print(Title(_choices[ChoiceIndex(_cellRow,_cellCol)]));
                 name.Draw(s,X(_tab),Y(_tab)+8);                           // FUN_021533B0: (8, 0x18) in the panel
             }

@@ -97,7 +97,7 @@ public sealed class JGalaxyTests
         var game = new JusGame(p, new TestExternals());
         var s = new JGalaxyScene(game, 0);
         Assert.NotNull(s.Map);
-        Assert.Equal(0, s.Map!.MapIndex);                              // fresh save: jgalaxy/map00
+        Assert.Equal("jgalaxy/map00", s.Map!.MapName);                              // fresh save: jgalaxy/map00
         Assert.Single(s.Map.Dots);
         Assert.Equal(JGalaxyMap.TitleHiddenX << 12, s.Map.Title.X);
         Run(p, s, limit: 8);

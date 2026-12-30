@@ -107,7 +107,7 @@ public sealed class JQuizRulesPage : JQuizPage
         : base(game, "ruleselect/ruleselect.aar", "Common/button.aar", "jquiz/com_rule_obj_3d.aar", "ruleselect/rule_button.aar")
     {
         bool host = Comm.LocalSlot == 0;                                              // +0xB9
-        Info = new CommonInfo(game, 0x13, title: 2);                                  // CommonInfo_Create(0x13, 2, 1, -1)
+        Info = new CommonInfo(game, 0x13, title: 2, background: BaseImage);                                  // CommonInfo_Create(0x13, 2, 1, -1)
         Info.Show(host ? 0x74 : 0x75);
         _leave = new CommWrapDisconnect(game, Window, () => Close(10), () => Locked = true, () => (Locked, InputOn) = (false, true));
         _panel = new TileBackground(DsigImage.Load(Res, "jquiz/com_rule00.dig"), AltmMap.Load(Res, "jquiz/com_rule00.atm"));
@@ -232,7 +232,7 @@ public sealed class JQuizStartPage : JQuizPage
             _signs[i] = Place(null, Sprite(0x820000, i == 0 ? 5 : motion, 0xA0), 0x148, i == 0 ? 0x44 : 0x60);
             _signs[i].Visible = false;
         }
-        Info = new CommonInfo(game, 0x14, title: 2, engine: 0);                       // CommonInfo_Create(0x14, 2, 0, -1)
+        Info = new CommonInfo(game, 0x14, title: 2, engine: 0, background: BaseImage);                       // CommonInfo_Create(0x14, 2, 0, -1)
         Info.Show(message);
         if (group) Comm.SetWindow(this);
         Game.Fade.Start(FadeKind.FromBlack, 1);

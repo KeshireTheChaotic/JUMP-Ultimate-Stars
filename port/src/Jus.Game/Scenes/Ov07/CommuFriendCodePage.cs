@@ -34,7 +34,7 @@ public sealed class CommuFriendCodePage : CommuPage
         Code = System.Text.Encoding.ASCII.GetString(digits);
         for (int i = 0; i < digits.Length; i++) Place(_container, Sprite(0x810000, digits[i] - '0' + 3, 0x80), 0x57 + i * 0xB, 0x88);
 
-        Info = new CommonInfo(game, 0x10, title: 0);                                   // CommonInfo_Create(0x10, 0, 1, -1)
+        Info = new CommonInfo(game, 0x10, title: 0, background: BaseImage);                                   // CommonInfo_Create(0x10, 0, 1, -1)
         Info.Show(0x72);
         game.PlayMusic(5, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);

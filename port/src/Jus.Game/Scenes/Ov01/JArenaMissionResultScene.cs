@@ -9,7 +9,10 @@ namespace Jus.Game.Scenes.Ov01;
 /// ResultMission_Create(1) on the top display; the three stored ranking records
 /// are rendered on the bottom (0x02071D00/1C/3C, 0x021540AC).
 /// FUN_02153D70 starts the result panel after fading in; FUN_02154098
-/// unlocks the A button when the banner starts. The scene exits to Params[25].Next.
+/// unlocks the A button (shown from the start) when the banner starts. The scene exits to Params[25].Next.
+/// The lower picture slides in from y -0xC0 in 8 frames from the start on (group +0x28); when it has arrived (0x02153FF4) the
+/// three records slide in from x -0x80, each four frames after the one before (group +0x2C), and a record's "new" mark appears
+/// when it has arrived (0x02154024 / 0x02154048).
 /// Record mutation belongs to jus_Scene25_Create (ArenaMissionRecords), not this display.
 /// </summary>
 public sealed class JArenaMissionResultScene : ISceneTask
@@ -18,8 +21,12 @@ public sealed class JArenaMissionResultScene : ISceneTask
     private readonly JusGame _game;
     private readonly TileBackground _info,_bg;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _bank,_buttons;
+    private readonly SpriteActor _title;
     private readonly Record[] _records;
-    private int _phase,_frames,_slide;
+    private int _phase,_frames,_arrived;
+    private readonly Stage _stage=new();
+    private readonly Widget _picture;
+    private readonly Widget[] _rows=new Widget[3];
     private bool _next;
     public ResultMissionPanel Panel { get; }
     public bool Finished { get; private set; }
@@ -36,11 +43,38 @@ public sealed class JArenaMissionResultScene : ISceneTask
         _info=VsSceneArt.Background(res,"info/bg");
         _bg=VsSceneArt.Background(res,"JArena/a_result01");
         _bank=VsSceneArt.Bank(res,0x8A1000);
+        _title=new(_bank.Bank,_bank.Motions,0x8A1000){X=128};
         _buttons=VsSceneArt.Bank(res,0x510000);
         MissionId=game.Globals.Stage.S8(0);
         _records=Enumerable.Range(0,3).Select(i=>ReadRecord(game.Globals.Save.Image.Data,MissionId,i)).ToArray();
-        Panel = new ResultMissionPanel(game,1) { OnBanner=()=>{_next=true;_slide=8;} };
+        Panel = new ResultMissionPanel(game,1) { OnBanner=()=>_next=true };
+        var pictureGroup=_stage.Add(new Widget { IsGroup=true });
+        var recordGroup=_stage.Add(new Widget { IsGroup=true, ChildDelay=4 });
+        _picture=Sliding(pictureGroup,(0,-0xC0),(0,0));
+        _picture.State.OnEnd(0x10,()=>recordGroup.State.SetState(recordGroup,0x10));      // 0x02153FF4
+        for(int i=0;i<3;i++)
+        {
+            int place=i,y=i==0?0x50:0x58+0x18*i;
+            _rows[i]=Sliding(recordGroup,(-0x80,y),(0x80,y));
+            _rows[i].State.OnEnd(0x10,()=>_arrived|=1<<place);                            // 0x02154024
+        }
+        pictureGroup.State.SetState(pictureGroup,0x10);
         game.Fade.Start(FadeKind.FromBlack,1);
+    }
+    /// <summary>A hidden child that slides to its place in 8 frames when its group is shown (FUN_02023940, 'LI').</summary>
+    private static Widget Sliding(Widget group,(int X,int Y) from,(int X,int Y) to)
+    {
+        var w=group.Add(new Widget { Visible=false });
+        var slide=w.DynamicMotions=new DynamicMotionSet();
+        w.SetPixelPosition(from.X,from.Y);
+        slide.AddPositionKey(w,0);
+        w.SetPixelPosition(to.X,to.Y);
+        slide.AddPositionKey(w,8);
+        slide.SetCurve(LinearInterpolator.Linear);
+        slide.SetId(1);
+        w.State.SetShowMotion(1);
+        w.SetPixelPosition(from.X,from.Y);
+        return w;
     }
     /// <summary>FUN_02071D00/1C/3C: lower 30 bits are the value, bit 30 marks a valid record, bit 31 a new record.</summary>
     public static Record ReadRecord(byte[] save,int mission,int place)
@@ -64,7 +98,6 @@ public sealed class JArenaMissionResultScene : ISceneTask
         }
         else if(_next)
         {
-            if (_slide>0) --_slide;
             var input=_game.Platform.Input;
             if ((input.Trigger&PadButtons.A)!=0 || (input.TouchTrigger && input.TouchX>=208 && input.TouchY>=176))
             {
@@ -74,6 +107,8 @@ public sealed class JArenaMissionResultScene : ISceneTask
             }
         }
         Panel.Update();
+        _stage.Update();
+        _title.Update();
         Draw();
     }
     private void Draw()
@@ -83,20 +118,18 @@ public sealed class JArenaMissionResultScene : ISceneTask
         _info.ScrollX=-(_frames>>2);
         _info.ScrollY=_frames>>2;
         _info.Draw(p.BottomScreen);
-        VsSceneArt.Draw(_bank,0x8A1000,128,0,p.BottomScreen);
-        if(!_next) return;
-        int x=-(32*_slide);
-        _bg.DrawAt(p.BottomScreen,0,-24*_slide);
+        _title.Draw(p.BottomScreen);
+        VsSceneArt.Draw(_buttons,0x510014,256,192,p.BottomScreen);
+        if(_picture.Visible) _bg.DrawAt(p.BottomScreen,0,_picture.Y>>12);
         for(int i=0;i<3;i++)
         {
-            int y=i==0?80:i==1?112:136;
-            int cx=128+x;
+            if(!_rows[i].Visible) continue;
+            int cx=_rows[i].X>>12,y=_rows[i].Y>>12;
             VsSceneArt.Draw(_bank,0x8A1001+i,cx,y,p.BottomScreen);
             DrawValue(i,cx,y,p.BottomScreen);
-            if(_records[i].New)
+            if(_records[i].New && (_arrived>>i&1)!=0)
                 VsSceneArt.Draw(_bank,0x8A1004,cx+(i==0?-96:-80),y,p.BottomScreen);
         }
-        VsSceneArt.Draw(_buttons,0x510014,256,192,p.BottomScreen);
     }
 
     private void DrawValue(int place,int x,int y,IScreen screen)

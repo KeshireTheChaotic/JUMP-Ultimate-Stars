@@ -372,7 +372,9 @@ public sealed partial class BattleScene : ISceneTask
         }
         if (tables?.BattleHud is { } hud)
         {
-            _marker = new BattleHudMarker(p.Assets, hud, setup.PlayerCount, team: setup.Teams(game), symbolMode: false, symbol: 0);
+            // symbol counts instead of ranks: FUN_02150F68(rule), not for kinds 5 and 7 (0x0214CF10's cases leave it 0); NN = 0x020AFEA4
+            bool symbols = setup.Kind is not (5 or 7) && sel is { } sr && BattleMapItems.SymbolRule(sr.Rule);
+            _marker = new BattleHudMarker(p.Assets, hud, setup.PlayerCount, team: setup.Teams(game), symbols, game.Globals.Battle.I32(0x14));
             if (!setup.Watching && _decks.ElementAtOrDefault(setup.LocalPlayer) is { } me)   // FUN_02087724() ≠ 2
             {
                 var deckUi = _deckUi = new BattleDeckUiDisplay(p.Assets, me, setup.PlayerCount, setup.LocalPlayer, (a, b) => p.Sound.PlayEffect(a, b));
@@ -605,7 +607,7 @@ public sealed partial class BattleScene : ISceneTask
         return null;
     }
 
-    private bool _running;                       // FUN_0214DA44 has run (characters take input)
+    private bool _running;                       // chara +0xF5: FUN_0214DA44 has run (attacks may start, FUN_02159D7C)
 
     public void Update()
     {
@@ -616,9 +618,9 @@ public sealed partial class BattleScene : ISceneTask
     {
         _ai?.LatchDevices();                                                        // pads latch before the task list (FUN_02034690)
         _tutorial?.LatchDevices();
-        _tutorial?.UpdateScript(input, _flow is { Pause.Paused: true });           // script + sprite node tasks (0x80000); the sprites stop with the world as before
+        _tutorial?.UpdateScript(input, _flow is { Pause.Paused: true } or { WorldAsleep: true });           // script + sprite node tasks (0x80000); the sprites stop with the world as before
         _flow?.UpdatePause(input);                                                  // pause task 0x82000
-        bool frozen = _flow is { Pause.Paused: true };
+        bool frozen = _flow is { Pause.Paused: true } or { WorldAsleep: true };            // FUN_020314C0(world +0x140)
         if (!frozen) StepWorld(input);                                              // the world tasks, main task at 0x9A000
         else _flow?.UpdateMain();
         if (_flow is { Finished: true })
@@ -629,26 +631,36 @@ public sealed partial class BattleScene : ISceneTask
             return;
         }
         // HUD
-        for (int i = 0; i < _decks.Length; i++)
+        for (int i = 0; i < _decks.Length && !frozen; i++)
         {
             if (_decks[i] is not { } d) continue;
             d.Step();                                                               // its touch comes from the chara task (BattleFighterLink.BeforeStates)
         }
-        if (_window is not null)
+        if (_window is not null && !frozen)
         {
             if (_flow is not null) _window.Time = _flow.Rules.Time;                         // battle work +0x10 (the window divides by 0x90)
             _window.Update();
         }
-        _deckUi?.Update();
+        if (!frozen) _deckUi?.Update();
         if (_flow is { } flow) _battleOverlays?.Update(flow, _game.Globals.Save.Image);
-        if (_marker is not null)
-        {
-            for (int i = 0; i < _fighters.Length; i++)
-                if (_fighters[i] is { } f) _marker.SetPosition(i, ToScreen(f.X >> 8, f.Y >> 8).X, ToScreen(f.X >> 8, f.Y >> 8).Y);
-            _marker.CameraPlayer = _setup.LocalPlayer;
-            _marker.Update();
-        }
         if (draw) Draw();
+    }
+
+    /// <summary>The marker task FUN_021686D8 (0x84000: before the characters, so it uses their last positions and the last
+    /// camera). Ranks battle +0x4C, symbol counts +0x1C, 0x020AFEA0 = 9.</summary>
+    private void MarkerTask()
+    {
+        if (_marker is null) return;
+        for (int i = 0; i < _fighters.Length; i++)
+        {
+            if (_flow is { } flow) { _marker.RankValue[i] = flow.Rules.Rank[i]; _marker.SymbolValue[i] = flow.Rules.Score[i]; }
+            if (_fighters[i] is not { } f) continue;
+            var (x, y) = ToScreen(f.X >> 8, f.Y >> 8);
+            _marker.SetPosition(i, x, y);
+        }
+        _marker.Mode9 = _game.Globals.Battle.I32(0x10) == 9;
+        _marker.CameraPlayer = _setup.LocalPlayer;
+        _marker.Update();
     }
 
     /// <summary>
@@ -667,6 +679,7 @@ public sealed partial class BattleScene : ISceneTask
     {
         int n = _fighters.Length;
         _tutorial?.Update();                                                        // tutorial task 0x83000 (with the world tasks)
+        MarkerTask();                                                               // 0x84000
         for (int i = n - 1; i >= 0; i--)                                             // 0x85000
         {
             if (_fighters[i] is not { } f) continue;
@@ -689,7 +702,7 @@ public sealed partial class BattleScene : ISceneTask
                 }
                 else
                 {
-                    var pin = !_running ? default : _net is { } net ? net[i] : i == _setup.LocalPlayer ? input : default;
+                    var pin = _net is { } net ? net[i] : i == _setup.LocalPlayer ? input : default;   // also before the start: +0xF5 only stops attacks (0x02159D7C)
                     c.Update(pin);
                     SetPadWord(i, (uint)pin.Held);                                  // the shots' pad (shot +0x14, BattleScene.Objects.cs)
                 }
@@ -708,7 +721,7 @@ public sealed partial class BattleScene : ISceneTask
         _camera.Update();
         UpdateLayerAnimations();                                                           // 0x99000
         _flow?.UpdateMain();                                                        // 0x9A000 / 0x9B000
-        if (_flow is { Finished: true }) return;
+        if (_flow is { Finished: true } or { WorldAsleep: true }) return;           // the KO frame: the later tasks no longer run
         _objMan?.RunUpdate1();                                                      // object update list 1 (0x9C000)
         _colMan.Step();                                                             // FUN_0207B3EC (0x9D000)
         ResolveHits();                                                              // FUN_0207F480 (0x9E000)
@@ -932,6 +945,14 @@ public sealed partial class BattleScene : ISceneTask
             s._marker?.ShowAll(true);
             s._window?.Show(true);
             foreach (var d in s._decks) if (d is not null) d.BattleRunning = true;
+        }
+        public void MarkerPulse(bool on)
+        {
+            // A watcher (slot 4..7) has no marker. The original writes behind its four records there: for slot 4 that replaces
+            // the marker task's function, for 5..7 it hits other memory. That memory error is not copied.
+            if (s._setup.LocalPlayer >= s._setup.PlayerCount) return;
+            if (on) s._marker?.StartPulse(s._setup.LocalPlayer);
+            else s._marker?.StopPulse(s._setup.LocalPlayer);
         }
         public void EnterHitStop(int moverMask)
         {

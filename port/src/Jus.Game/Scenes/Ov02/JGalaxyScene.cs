@@ -286,7 +286,7 @@ public sealed class JGalaxyScene : ISceneTask
             case 0: case 1:                                         // 0x0214E058
                 if (_map is null)
                 {
-                    _map = new JGalaxyMap(_res, _rules);
+                    _map = new JGalaxyMap(_res, _rules, _tables);
                     if (!initial) _game.Fade.Start(FadeKind.FromBlack, 1);
                 }
                 else _game.Fade.Start(previousMode == 3 ? FadeKind.TopFromWhite : FadeKind.TopFromBlack, 1);

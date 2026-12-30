@@ -84,7 +84,7 @@ public abstract class CommuHostListPage : CommuPage
         _cursor.Visible = false;
         AddGlow(0x8E0000, 0x11, 4);
 
-        Info = new CommonInfo(game, 10, title: 0);                                     // CommonInfo_Create(10, 0, 1, -1)
+        Info = new CommonInfo(game, 10, title: 0, background: BaseImage);                                     // CommonInfo_Create(10, 0, 1, -1)
         Info.Show(pairs ? 0x63 : 0x62);
         game.PlayMusic(5, 0);                                                          // FUN_020734E0(5), FUN_0207361C(5, 0)
         game.Fade.Start(FadeKind.FromBlack, 1);

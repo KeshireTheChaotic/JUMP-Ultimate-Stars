@@ -155,11 +155,11 @@ public sealed class VsCpuFlowTests
         g.Globals.Save.Image.Data[0x9DC+13/8]|=1<<(13%8);
         var s=new VsStageSelectScene(g);
         void Frames(int n,PadButtons k=0){for(int i=0;i<n;i++){p.Input=InputState.Next(p.Input,k,false,0,0);s.Update();}}
-        Frames(25);Frames(1,PadButtons.Y);Frames(20);Assert.True(s.SmallMap);
-        Frames(1,PadButtons.Start);Frames(20);Assert.True(s.PreviewOnBottom);
-        Frames(1,PadButtons.B);Frames(20);Assert.False(s.PreviewOnBottom);
-        Frames(1,PadButtons.Y);Frames(20);Assert.False(s.SmallMap);
-        Frames(1,PadButtons.A);Frames(30);Assert.True(s.Finished);Assert.Equal(13,g.Globals.Battle.I32(0xC));
+        Frames(25);Frames(1,PadButtons.Y);Frames(30);Assert.True(s.SmallMap);
+        Frames(1,PadButtons.Start);Frames(60);Assert.True(s.PreviewOnBottom);
+        Frames(1,PadButtons.Start);Frames(60);Assert.False(s.PreviewOnBottom);      // START again, not B (melonDS 2026-12-29)
+        Frames(1,PadButtons.Y);Frames(30);Assert.False(s.SmallMap);
+        Frames(1,PadButtons.A);Frames(60);Assert.True(s.Finished);Assert.Equal(13,g.Globals.Battle.I32(0xC));
     }
     [Fact]
     public void RuleSelectRejectsSingleTeamThenAllowsTwoTeams()

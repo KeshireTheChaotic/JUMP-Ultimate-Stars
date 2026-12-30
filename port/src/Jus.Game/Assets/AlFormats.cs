@@ -242,6 +242,15 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     public void DrawWrappedAt(IScreen screen, int x, int y, int y0, int y1) =>
         Render(screen, wrap: true, opaque: false, x, y, y0, y1);
 
+    /// <summary><see cref="DrawWrappedAt(IScreen, int, int, int, int)"/> limited to the columns <paramref name="x0"/> ≤ x &lt;
+    /// <paramref name="x1"/> too (a hardware window).</summary>
+    public void DrawWrappedAt(IScreen screen, int x, int y, int y0, int y1, int x0, int x1)
+    {
+        (_x0, _x1) = (x0, x1);
+        Render(screen, wrap: true, opaque: false, x, y, y0, y1);
+        (_x0, _x1) = (0, IScreen.Width);
+    }
+
     private void Render(IScreen screen, bool wrap, bool opaque, int ox, int oy, int y0 = 0, int y1 = IScreen.Height)
     {
         if (!Visible) return;

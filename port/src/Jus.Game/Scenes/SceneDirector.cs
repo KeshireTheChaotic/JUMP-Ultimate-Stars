@@ -8,6 +8,13 @@ public interface ISceneTask
     void Update();
 }
 
+/// <summary>A scene that runs a loop of its own for a while: 0x0206E1DC (jus_Scene_Update) is not called then, so the play time
+/// stands still.</summary>
+public interface IOwnFrameLoop
+{
+    bool OwnLoop { get; }
+}
+
 /// <summary>The part of a scene's create function that already runs engine frames: it stands in for the scene until the
 /// scene is there.</summary>
 public interface ISceneLoader : ISceneTask
@@ -79,7 +86,7 @@ public sealed class SceneDirector
     /// <summary>0x0206E1DC jus_Scene_Update, run once per frame.</summary>
     public void Update()
     {
-        G.Save.TickPlayTime();                                     // FUN_02070f44
+        if (Current is not IOwnFrameLoop { OwnLoop: true }) G.Save.TickPlayTime();   // FUN_02070f44
         if (Current is ISceneLoader loader && loader.TakeScene() is { } loaded) Current = loaded;
         bool finished = Current is not null && Current.Finished;
         if (finished)

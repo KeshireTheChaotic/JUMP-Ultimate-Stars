@@ -11,8 +11,12 @@ public interface IBattleFlowHost
     /// <summary>FUN_0214D9C8: top display blend (0x0214DA28(…, 1, 0x3E)) and the stage music.</summary>
     void StartStageMusic();
     /// <summary>The non-rule part of FUN_0214DA44 (and FUN_021683E4 before it): markers on (FUN_02168590), window
-    /// on (FUN_02154468(…, 1)), comic deck +0x1912 = 1, every chara +0xF5 = 1 (input on).</summary>
+    /// on (FUN_02154468(…, 1)), comic deck +0x1912 = 1, every chara +0xF5 = 1 (attacks may start, FUN_02159D7C;
+    /// walking and jumping work from the first frame).</summary>
     void BattleBegin();
+    /// <summary>The local player's marker (battle +0xF0, player +0x15C): FUN_021683B8 pulses it from the start demo on
+    /// (0x0214DAFE), FUN_021683E4 lets it shrink back when the battle begins (0x0214DB3C).</summary>
+    void MarkerPulse(bool on) { }
     /// <summary>First hit-stop frame of FUN_0214DBCC: object manager FUN_02083810(1), map FUN_02162D18, shots
     /// FUN_0216AC78, object control FUN_02168CCC; players in <paramref name="moverMask"/> keep moving (move object
     /// +0x34 &amp;= ~0x200), the others get FUN_02156F6C(chara, 1); world task FUN_020316E4(0x0FFDF900 | mask).</summary>
@@ -269,12 +273,19 @@ public sealed class BattleFlow
     /// <summary>FUN_0214E26C: cancel the hit-stop counter.</summary>
     public void CancelHitStop() { if (HitStop != 0) HitStop = 0; }
 
+    /// <summary>The world of battle +0x140 sleeps for good: from the KO frame (0x0214DDBC) or <see cref="End"/>. It holds
+    /// everything Battle_Add makes between its FUN_0214D95C and FUN_0214D998: characters, camera, stage, items, shots,
+    /// markers, deck, HUD window (which therefore never slides out). Only the pause, KO demo and start / end demo objects
+    /// are outside it.</summary>
+    public bool WorldAsleep { get; private set; }
+
     /// <summary>FUN_0214DF14 with work +0x164 = <paramref name="code"/>: pause off, the main task wakes, the world
     /// sleeps, next state the end wait.</summary>
     public void End(int code)
     {
         ExitCode = code;
         Pause.Disable();
+        WorldAsleep = true;                                                  // FUN_020314C0(world +0x140, 0x7FFFFFFF)
         Current = State.EndWait;
         _endWaitEntered = false;
     }
@@ -320,11 +331,12 @@ public sealed class BattleFlow
                     MainUpdate();
                     return;
                 }
+                _host.MarkerPulse(true);
                 Demo.Start(_kind == 7 ? 1 : 0);                             // FUN_02153108; FUN_0215FAA8(0) is HUD
                 Current = State.StartDemo;
                 return;
             case State.StartDemo:                                            // 0x0214DB20
-                if (Demo.Ready) { Begin(); Current = State.PauseWait; }
+                if (Demo.Ready) { _host.MarkerPulse(false); Begin(); Current = State.PauseWait; }
                 goto case State.PauseWait;
             case State.PauseWait:                                            // 0x0214DB60
                 if (Demo.Done) { Pause.Enable(); Current = State.Main; }
@@ -336,6 +348,7 @@ public sealed class BattleFlow
             case State.Ko:                                                   // 0x0214DDBC
                 FrameCounter++;
                 _host.FreezeForEnd();
+                WorldAsleep = true;                                          // 0x0214DE1C: FUN_020314C0(world +0x140, 0x7FFFFFFF)
                 _host.PlaySe(0x7A, 6);
                 Current = State.EndDemo;
                 CommCheck();

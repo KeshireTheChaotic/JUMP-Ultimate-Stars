@@ -48,6 +48,10 @@ public class Widget
     /// <summary>Local position, 20.12.</summary>
     public int X { get; set; }
     public int Y { get; set; }
+    /// <summary>For hardware sprites: the ALWidget group (1, 2, … in the order they were made) whose picture this is; a later
+    /// group is in front of an earlier one. 0: a plain sprite, or an ALWidget of the first group if it has state motions.
+    /// See <see cref="Stage.DrawOrder"/>.</summary>
+    public int DrawGroup { get; set; }
     /// <summary>Uniform scale, 20.12 (FUN_020235dc).</summary>
     public int Scale { get; set; } = 0x1000;
     /// <summary>Opacity, 20.12 (widget vfunc 0xF8).</summary>
@@ -182,6 +186,8 @@ public sealed class SpriteWidget(DstxBank bank, AlmtMotionSet motions, int motio
     public int MotionId => Actor.MotionId;
     public int Cell => Actor.Cell;
     public bool AtEnd => Actor.AtEnd;
+    /// <summary>A hardware sprite (tiles); linear textures are 3D sprites.</summary>
+    public bool IsObj => !Actor.Bank.Texture.IsLinear;
 
     private SpriteMotionPlayer? _player;
     public override IAlMotion? Motion => (IAlMotion?)DynamicMotions ?? (_player ??= new SpriteMotionPlayer(Actor));
@@ -296,6 +302,12 @@ public sealed class Tween
 
     /// <summary>vfunc 0x70: stop where it is (the value stays).</summary>
     public void Stop() => Running = false;
+    /// <summary>FUN_02013AEC: back to the start (flag 4: the end), forwards again (flag 4: backwards).</summary>
+    public void Restart()
+    {
+        _forward = (Flags & FlagReverse) == 0;
+        Time = _forward ? 0 : Duration;
+    }
 
     private void Finish()
     {
@@ -324,10 +336,17 @@ public sealed class Stage
     public void Update() => Root.Tick();
 
     /// <summary>All visible widgets of one plane in drawing order (FUN_02031EAC): higher DrawPrio &gt;&gt; 4 first
-    /// (further back), equal keys oldest insertion first (the last inserted is in front).</summary>
+    /// (further back), equal keys oldest insertion first (the last inserted is in front). An ALWidget is not in the list of
+    /// its picture's display. Its own drawable is in the widget layer's display (the third, after the two screens' displays)
+    /// and draws the picture from there (0x021B8128), so among hardware sprites (OBJ) the widgets are in front of all plain
+    /// sprites of their plane, whatever the DrawPrio (seen in melonDS: the Start button of the deck check, 0x21000, is in
+    /// front of the title, 0x20000). The layer is drawn as a tree: the groups in the order they were made, inside a group the
+    /// widgets by DrawPrio (<see cref="Widget.DrawGroup"/>). 3D sprites are sorted by their depth, which is the DrawPrio.
+    /// </summary>
     public List<Widget> DrawOrder(int layer)
     {
         var list = new List<Widget>();
+        static int Group(Widget w) => w is not SpriteWidget { IsObj: true } ? 0 : w.DrawGroup != 0 ? w.DrawGroup : w.State.HasMotions ? 1 : 0;
         void Walk(Widget w)
         {
             if (!w.Visible || w.Destroyed) return;
@@ -335,7 +354,7 @@ public sealed class Stage
             foreach (var c in w.Children) Walk(c);
         }
         Walk(Root);
-        return [.. list.OrderByDescending(w => w.DrawPrio >> 4).ThenBy(w => w.Sequence)];
+        return [.. list.OrderBy(Group).ThenByDescending(w => w.DrawPrio >> 4).ThenBy(w => w.Sequence)];
     }
 
     public void Draw(IScreen screen, int layer = 0)
@@ -516,6 +535,8 @@ public sealed class AlWidgetState
     public Action<int>? OnAnySet { get; set; }
     /// <summary>+0xDC: the focus handler, run when flags 1 and 2 are both set (vfunc 0x13C = FUN_021B62A4).</summary>
     public Action? OnFocus { get; set; }
+    /// <summary>+0xE0: run by ClearState when 1 or 2 is cleared (vfunc 0x140).</summary>
+    public Action? OnBlur { get; set; }
     /// <summary>Set by a press with <see cref="LockAllOnPress"/> (DAT_021D5160 = −1). One engine global; kept
     /// per thread so parallel test runs of separate games don't share it.</summary>
     public static bool InputLockAll { get => _lockAll; set => _lockAll = value; }
@@ -547,6 +568,9 @@ public sealed class AlWidgetState
         if (i >= 0) list[i] = (flag, handler);
         else list.Add((flag, handler));
     }
+
+    /// <summary>True for an ALWidget with a picture (a plain sprite has no state motions).</summary>
+    public bool HasMotions => _motions.Count > 0;
 
     private int? MotionFor(int flags) => _motions.TryGetValue(flags, out int m) ? m : null;
 
@@ -637,6 +661,7 @@ public sealed class AlWidgetState
         if ((flag & 3) != 0 && (Flags & 4) != 0) ClearState(w, 4);
         Flags &= ~flag;
         foreach (var (f, h) in _end.ToArray()) if (f == flag) h();
+        if ((flag & 3) != 0 && (Flags & 3) != 3) OnBlur?.Invoke();
         if (w.IsGroup && (flag & 1) != 0)
             foreach (var c in w.Children.ToList()) c.State.ClearState(c, 2);
         return true;

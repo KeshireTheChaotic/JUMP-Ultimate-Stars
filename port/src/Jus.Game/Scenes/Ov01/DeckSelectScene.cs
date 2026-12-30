@@ -90,7 +90,7 @@ public sealed class DeckSelectScene : ISceneTask
 
     public const int ListX = 10, ListY = 0x30, RowHeight = 0x18, VisibleRows = 5;
 
-    private enum Phase { FadeIn, Opening, Browse, Message, Password, FadeOut }
+    private enum Phase { FadeIn, Opening, Browse, Message, Menu, Password, FadeOut }
     private readonly JusGame _game;
     private readonly AlftFont _font,_smallFont;
     private readonly ResourceManager _deckResources;
@@ -146,11 +146,18 @@ public sealed class DeckSelectScene : ISceneTask
     private readonly DeckSelectDeckDisp _disp;
     private readonly Ov05MessageWindow _window;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _glyphBank,_manageBank,_buttonArt;
-    private int _actionCursor=-1,_swapSource=-1,_pendingManage=-1;
+    private int _swapSource=-1,_pendingManage=-1;
+    private readonly DeckSelectMenu _menu=new();
+    /// <summary>Layers 0x3E are darkened by <see cref="JusGame.Fade2"/> (0x0215AAA0 … 0x0215AAF4), except window 0 while it is on.</summary>
+    private bool _dimmed,_menuWindow;
+    private Action? _afterDim;
+    /// <summary>+0x2DC: CommonPaletteAnime_Create(the row cursor's palette, 0x21, 5, 5, 0x80), +0x16 = 0x8DF, +0x18 = 0, +0x1A = 0x1E.</summary>
+    private readonly PaletteAnimation _skinGlow;
     private readonly int _openingMessage=-1;                            // +0x30C
-    public bool ManagementOpen=>_actionCursor>=0;
+    public bool ManagementOpen=>_menu.Shown;
+    public DeckSelectMenu Menu=>_menu;
     public bool SwapPending=>_swapSource>=0;
-    public int ActionIndex=>_actionCursor;
+    public int ActionIndex=>_menu.Focus;
     private bool HasNewRow=> (_mode==7&&_tab==0 || _mode==10&&_tab==2)&&_pages[_tab].Count<50;
     private int ListCount=>_pages[_tab].Count+(HasNewRow?1:0);
     private bool NewRow=>HasNewRow&&_cursor==_pages[_tab].Count;
@@ -234,7 +241,7 @@ public sealed class DeckSelectScene : ISceneTask
         switch (_mode)
         {
             case 1 or 4: ApplyNcl(sel00, res.Read("deckselect/deck_a_sel00.ncl")); ApplyNcl(info, res.Read("JArena/arena_bg.ncl")); header = 0x880001; _personalKind = 1; break;
-            case 5: header = 0x880000; break;
+            case 5 or 7: header = 0x880000; break;                       // jump table 0x02157CE6: 7 as 5 (the listing hides it)
             case 6: ApplyNcl(sel00, res.Read("deckselect/deck_c_sel00.ncl")); header = 0x880003; break;
             case < 0xD: ApplyNcl(sel00, res.Read("deckselect/deck_t_sel00.ncl")); ApplyNcl(info, res.Read("Commu/com_bg.ncl")); header = 0x880002; _personalKind = 2; break;
             default: header = -1; p.Log($"DeckSelect: mode {_mode} ≥ 0xD leaves the header motion unset in 0x0215754C"); break;
@@ -321,6 +328,7 @@ public sealed class DeckSelectScene : ISceneTask
         // registrations (0xF3A0+ / 0xF3B0+, and the copies of 0xF080+ / 0xF090+ / 0xF0A0 / 0xF0A1 / 0xF380) serve the
         // rows of the received decks (FUN_0215B22C).
         if (!banks.TryGetValue(0x880000, out _glyphBank)) banks[0x880000] = _glyphBank = (new DstxBank(res.Read(0x880000, (byte)'@')), new AlmtMotionSet(res.Read(0x880000, (byte)'A')));
+        _skinGlow = new PaletteAnimation(_glyphBank.Bank.Texture, 0x21, 5, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
         for (int i = 0; i < 10; i++) _font.RegisterInlineGlyph(0xF080 + i, new RowGlyph(0x88001B + i, 0), 0, -12, 7, 8);
         for (int i = 0; i < 10; i++) _font.RegisterInlineGlyph(0xF090 + i, new RowGlyph(0x880025 + i, 0), 0, -12, 7, 8);
         _font.RegisterInlineGlyph(0xF0A0, null, 0, 0, 4, 8);
@@ -566,8 +574,12 @@ public sealed class DeckSelectScene : ISceneTask
                 if (_window.Closed)
                 {
                     _phase=Phase.Browse;
+                    _window.DimBackground = true;                       // func_0x021BAD80(+0x2D8, 1)
                     if(_pendingManage>=0)CompleteManagement();
                 }              // 0x0215A664's wait loop
+                break;
+            case Phase.Menu:
+                StepDim();
                 break;
             case Phase.Password:
                 _passwordPage!.Update(input, (uint)input.Trigger | repeat);
@@ -592,6 +604,7 @@ public sealed class DeckSelectScene : ISceneTask
             _startButton.Visible = _mode is 1 or 4 or 5;
         }
         _scrollBar.Place(_scroll, ListCount, VisibleRows);              // vfunc 0x178 = 0x021AEAE8
+        _skinGlow.Update();
         _disp.Update();
         _sub.Update();
         _main.Update();
@@ -965,10 +978,54 @@ public sealed class DeckSelectScene : ISceneTask
         _phase = Phase.Message;
     }
 
+    /// <summary>0x0215B8BC (mode 7) / 0x0215CEB4 (received decks): the pop-up beside the row, the first action focused, then the
+    /// darkening 0x0215AAA0, which waits for its end; mode 7 sounds after it, the received decks before.</summary>
     private void OpenActions()
     {
-        _actionCursor = 0;
-        Effect(0);
+        int panel = _mode != 7 ? 0x881008 : NewRow ? 0x881001 : _pages[0].Count >= DeckSaveData.MaxDecks ? 0x881003
+            : _pages[0].Count < 2 ? 0x881004 : 0x881002;                // 0x0215B598
+        _menu.Open(_cursor - _scroll, Actions, panel);
+        if (_mode != 7) Effect(0);                                      // 0x0215CF70
+        _dimmed = _menuWindow = true;
+        Dim(0x12, _mode == 7 ? () => Effect(0) : null);
+    }
+
+    /// <summary>0x0215AAA0 (kind 0x12) and 0x0215AAF4 (kind 0x11): layers 0x3E of the sub engine at half brightness, the input locked
+    /// until the fade is over.</summary>
+    private void Dim(int kind, Action? then)
+    {
+        _game.Fade2.Start(kind, 0, 0x3E);
+        AlWidgetState.InputLockAll = true;                              // func_0x021B65BC
+        _afterDim = then;
+        _phase = Phase.Menu;
+        StepDim();
+    }
+
+    private void StepDim()
+    {
+        if (!_game.Fade2.Step()) return;
+        if (_game.Fade2.Sub.Value == 0) _dimmed = _menuWindow = false;  // FUN_021500B0(…, 0, 0)
+        AlWidgetState.InputLockAll = false;
+        _phase = Phase.Browse;
+        var then = _afterDim;
+        _afterDim = null;
+        then?.Invoke();
+    }
+
+    /// <summary>0x0215A56C: the pop-up away, the list focused again, the darkening taken back.</summary>
+    private void CloseActions(Action? then = null)
+    {
+        _menu.Hide();
+        Dim(0x11, then);
+    }
+
+    /// <summary>An action's question: window 0 off, so the pop-up is darkened too, and no darkening by the window itself
+    /// (func_0x021BAD80(+0x2D8, 0)).</summary>
+    private void AskInMenu(int action, int message)
+    {
+        _menuWindow = false;
+        _window.DimBackground = false;
+        Ask(action, message);
     }
 
     /// <summary>0x0215D4F0: ask to put the owner of the deck on the friend list, when their record has friend data
@@ -1114,32 +1171,45 @@ public sealed class DeckSelectScene : ISceneTask
     // 0215B31C / 0215B8BC: list A opens original contextual actions. The new row is not a save record.
     private void ManageInput(InputState input,uint keys)
     {
-        var actions=Actions;
-        if ((input.Trigger & PadButtons.B) != 0)                        // 0x0215A4FC
+        if ((keys & (uint)PadButtons.B) != 0)                           // 0x0215A4FC, the shortcut key of +0x8C
         {
-            _actionCursor = -1;
             Effect(1);
+            CloseActions();
             return;
         }
-        if((keys&(uint)PadButtons.Up)!=0)_actionCursor=(_actionCursor+actions.Length-1)%actions.Length;
-        if((keys&(uint)PadButtons.Down)!=0)_actionCursor=(_actionCursor+1)%actions.Length;
-        if((input.Trigger&PadButtons.A)==0)return;
-        Effect(0);
-        switch (actions[_actionCursor])
+        bool press = (input.Trigger & PadButtons.A) != 0;
+        if (input.TouchEdge())                                          // FUN_021B6FE4: +0xAA = 0, the focus first
         {
-            case 5: _actionCursor = -1; break;                          // 0x0215A534
-            case 4 when _mode != 7: Ask(7, 0x57); break;                // 0x0215D13C
-            case 4: Ask(4, 0x57); break;                                // 0x0215BF60
-            case 2: Ask(2, 0x56); break;                                // 0x0215BDCC
-            case 3:                                                     // 0x0215C16C
-                _actionCursor = -1;
-                _swapSource = _cursor;                                  // +0x312, +0x314 = 1 (0x02159790)
-                RowPalettesAll();
-                RowPalettesSwap();
+            int item = _menu.ItemAt(input.TouchX, input.TouchY);
+            if (item < 0) return;
+            press = item == _menu.Focus;
+            if (!press) { _menu.SetFocus(item); KeySound(); return; }
+        }
+        else
+        {
+            int step = (keys & (uint)PadButtons.Down) != 0 ? 1 : (keys & (uint)PadButtons.Up) != 0 ? -1 : 0;
+            if (step != 0) { _menu.Move(step); KeySound(); }
+        }
+        if (!press) return;
+        switch (_menu.Action)
+        {
+            case 5: Effect(0); CloseActions(); break;                   // 0x0215A534
+            case 4 when _mode != 7: Effect(0); AskInMenu(7, 0x57); break;   // 0x0215D13C
+            case 4: Effect(0); AskInMenu(4, 0x57); break;               // 0x0215BF60
+            case 2: Effect(0); AskInMenu(2, 0x56); break;               // 0x0215BDCC
+            case 3:                                                     // 0x0215C16C: the darkening back with the pop-up still there
+                Dim(0x11, () =>
+                {
+                    _menu.Hide();
+                    _swapSource = _cursor;                              // +0x312, +0x314 = 1 (0x02159790)
+                    RowPalettesAll();
+                    RowPalettesSwap();
+                    Effect(0);
+                });
                 break;
-            case 0: LeaveWithDeck(4); break;                            // edit 0x0215BCCC
-            case 1: LeaveWithDeck(3); break;                            // rename 0x0215BD4C
-            case 6: LeaveWithDeck(2); break;                            // create 0x0215BC4C
+            case 0: Effect(0); LeaveWithDeck(4); break;                            // edit 0x0215BCCC
+            case 1: Effect(0); LeaveWithDeck(3); break;                            // rename 0x0215BD4C
+            case 6: Effect(0); LeaveWithDeck(2); break;                            // create 0x0215BC4C
         }
     }
 
@@ -1162,7 +1232,11 @@ public sealed class DeckSelectScene : ISceneTask
             RefreshList();
             return;
         }
-        if (_window.Answer != 0) return;                                // FUN_021BACFC: button 0 is "yes"
+        if (_window.Answer != 0)                                        // FUN_021BACFC: button 0 is "yes"
+        {
+            _menuWindow = _menu.Shown;                                  // FUN_021500B0(…, 0, 1)
+            return;
+        }
         if(action==8){Leave(0);return;}
         if (action == 11)                                               // 0x021A2310
         {
@@ -1176,12 +1250,13 @@ public sealed class DeckSelectScene : ISceneTask
         {
             ReceivedDecks.Remove(_game, _cursor);                       // FUN_020720E4
             if (_mode == 12) { Leave(0); return; }                      // 0x0215D338
-            _actionCursor = -1;
             _pages[2].Clear();
             for (int i = 0; i < ReceivedDecks.Count(_game); i++) AddDeck(2, i, ReceivedDecks.Deck(_game, i).ToArray(), _pages[2]);
             RefreshList();
+            CloseActions();
             return;
         }
+        bool close=false;
         var save=_game.Globals.Save;var image=save.Image.Data;
         if(action==2&&_cursor<_pages[0].Count)
         {
@@ -1203,7 +1278,7 @@ public sealed class DeckSelectScene : ISceneTask
             byte[] defaultName=ShiftJis.Encode(_game.Tables!.DefaultDeckName);
             defaultName.AsSpan(0,Math.Min(0x1A,defaultName.Length)).CopyTo(last[0x40..]);
             save.Dirty.Add((DeckSaveData.CountOffset,1));
-            _actionCursor=-1;
+            close=true;
         }
         else if(action==3&&_swapSource>=0&&_cursor<_pages[0].Count)
         {
@@ -1217,6 +1292,7 @@ public sealed class DeckSelectScene : ISceneTask
         for(int i=0;i<image[DeckSaveData.CountOffset];i++)AddDeck(0,i,DeckSaveData.Deck(image,i).ToArray(),_pages[0]);
         _cursor=Math.Clamp(_cursor,0,Math.Max(0,ListCount-1));_scroll=Math.Clamp(_scroll,0,Math.Max(0,ListCount-VisibleRows));
         RowPalettesAll();RowPalettesPast();ShowDeck();
+        if(close)CloseActions();                                        // 0x0215BF60
     }
     /// <summary>0x021594EC with 0x02159790: the rows of the tab again, the cursor on its row or on the last one.</summary>
     private void RefreshList()
@@ -1226,20 +1302,6 @@ public sealed class DeckSelectScene : ISceneTask
         TabState();
         SetCursor(Math.Clamp(_cursor, 0, Math.Max(0, ListCount - 1)));
         RowPalettesPast();
-    }
-
-    private void DrawManagement(IScreen screen)
-    {
-        if(!ManagementOpen)return;
-        int[] actions=Actions;
-        int height=actions.Length*19+13;
-        int y=Math.Clamp(ListY+(_cursor-_scroll)*RowHeight+9-height/2,0,192-height);
-        // Original 881002/3/4 are variants depending on available copy/swap;
-        // 881001 is the two-action new-row panel.
-        int motion=_mode!=7?0x881008:NewRow?0x881001:_pages[0].Count>=50?0x881003:_pages[0].Count<2?0x881004:0x881002;
-        VsSceneArt.Draw(_manageBank,motion,171,y+height/2,screen);
-        // Original 881000 focus marker is parented to each action at 19px intervals.
-        VsSceneArt.Draw(_manageBank,0x881000,91,y+6+19*_actionCursor,screen);
     }
 
     /// <summary>0x0215A354 (Thumb, read with DecompileThumbAt): SE 0x78/0, node +0x154 shown/hidden, +0x300 toggled,
@@ -1270,15 +1332,17 @@ public sealed class DeckSelectScene : ISceneTask
     }
     /// <summary>DeckSelect_PersonalCreate 0x0215E900: kind 1 writes 1 colour at 0xB1 from 0x02169DFC and 10 at 0xC2 from
     /// 0x02169DFE, kind 2 the same from 0x02169E12 / 0x02169E14 (FUN_02029C68 into personal_bg2's palette); kind 0 none.</summary>
-    private void ApplyPersonalColours(IPlatform p)
+    private void ApplyPersonalColours(IPlatform p)=>ApplyPersonalColours(_personalBg,_personalLayout,_personalKind,p);
+    /// <param name="layout">The bytes from 0x02169DE0 on (0x48).</param>
+    internal static void ApplyPersonalColours(TileBackground personalBg,byte[] layout,int kind,IPlatform p)
     {
-        if(_personalKind==0)return;
-        int src=_personalKind==1?0x1C:0x32;                            // 0x02169DFC / 0x02169E12 - 0x02169DE0
-        var pal=_personalBg.Image.Palette555;
+        if(kind==0)return;
+        int src=kind==1?0x1C:0x32;                                     // 0x02169DFC / 0x02169E12 - 0x02169DE0
+        var pal=personalBg.Image.Palette555;
         if(pal.Length<0xC2+10){p.Log($"DeckSelect: personal_bg2 has {pal.Length} colours, < 0xCC");return;}
-        pal[0xB1]=BinaryPrimitives.ReadUInt16LittleEndian(_personalLayout.AsSpan(src));
-        for(int i=0;i<10;i++)pal[0xC2+i]=BinaryPrimitives.ReadUInt16LittleEndian(_personalLayout.AsSpan(src+2+2*i));
-        _personalBg.Image.Refresh();
+        pal[0xB1]=BinaryPrimitives.ReadUInt16LittleEndian(layout.AsSpan(src));
+        for(int i=0;i<10;i++)pal[0xC2+i]=BinaryPrimitives.ReadUInt16LittleEndian(layout.AsSpan(src+2+2*i));
+        personalBg.Image.Refresh();
     }
     /// <summary>FUN_0215EFFC + task 0x0215EE38: with a record, the text fields are set to its name (+0, 0x14 bytes),
     /// the popular name FUN_02075788(pname, min(+0x34, count − 1)) (≤ 24 bytes), the location FUN_02075678(location,
@@ -1399,11 +1463,12 @@ public sealed class DeckSelectScene : ISceneTask
         int gx = _group60.X >> 12;
         _sel01.ScrollX = -gx;
         _sel01.ScrollY = -8;
-        _sel01.DrawOver(bottom);
+        _sel01.DrawWrappedAt(bottom, 0, 0, 0x23, 0xB0, 0, 0xFF);        // window 1 (0x02158580, table 0x0216DE4C); outside it only planes 0x1A
         _sel00.ScrollX = -gx;
         _sel00.ScrollY = 0;
         _sel00.DrawOver(bottom);
-        if(ListCount>0)VsSceneArt.Draw(_glyphBank,0x880004,122+gx,ListY+(_cursor-_scroll)*24+12,bottom);
+        if (ListCount > 0)                                              // the focus skin 0x02158EB8: (0x6E, 8) on the row, DrawPrio 0xA2, behind the texts 0x68 / 0x69
+            VsSceneArt.Draw(_glyphBank, 0x880004, ListX + gx + 0x6E, ListY + (_cursor - _scroll) * RowHeight + 8, bottom);
         DrawRows(bottom, gx);
         if (_scrollBar.Visible)
         {
@@ -1414,7 +1479,8 @@ public sealed class DeckSelectScene : ISceneTask
         }
         _bar?.Draw(bottom);
         _sub.Draw(bottom);
-        DrawManagement(bottom);
+        _menu.Draw(_manageBank, _glyphBank, bottom);
+        if (_dimmed) Gfx.Shade(bottom, Gfx.BlendLut(_game.Fade2.Sub.Value), except: _menuWindow ? _menu.Window() : default);
         if (_phase == Phase.Message || _disconnect is not null && _window.Open) _window.Draw(bottom);
     }
 

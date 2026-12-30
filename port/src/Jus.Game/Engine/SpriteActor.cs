@@ -117,6 +117,25 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             var (w, h) = DstxBank.Sizes[code];
             int tilesPerRow = w / 8;
             int u0 = (part.Tile & 31) * 8, v0 = (part.Tile >> 5) * 8;
+            if (linear)
+            {
+                // a 3D sprite: corners and texture positions as the 3D engine has them
+                int sx = (int)Math.Round(s * 0x1000), sy = (int)Math.Round(sv * 0x1000);
+                int l = FlatPolygon.Column(X, part.X, sx), t = FlatPolygon.Line(Y, part.Y, sy);
+                int r = FlatPolygon.Column(X, part.X + w, sx), b = FlatPolygon.Line(Y, part.Y + h, sy);
+                int l0 = Math.Max(l, Math.Max(0, left)), t0 = Math.Max(t, Math.Max(0, top));
+                int r1 = Math.Min(r, Math.Min(IScreen.Width, right)), b1 = Math.Min(b, Math.Min(IScreen.Height, bottom));
+                if (l0 >= r1 || t0 >= b1) continue;
+                var across = columns[..(r1 - l0)];
+                var down = lines[..(b1 - t0)];
+                FlatPolygon.Texels(across, l0 - l, r - l, hflip ? w * 16 - 8 : 0, hflip ? -8 : w * 16);
+                FlatPolygon.Texels(down, t0 - t, b - t, vflip ? h * 16 - 8 : 0, vflip ? -8 : h * 16);
+                var picture = tex.LinearTexels(twoBpp);
+                Region(across, u0, picture.Stride);
+                Region(down, v0, tex.Height);
+                Gfx.Blit(screen, picture, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour, Alpha = a }, l0, across, t0, down);
+                continue;
+            }
             // destination rectangle of this part
             int x0 = Math.Max(Math.Max(0, left), (int)Math.Floor(X + part.X * s)), y0 = Math.Max(Math.Max(0, top), (int)Math.Floor(Y + part.Y * sv));
             int x1 = Math.Min(Math.Min(IScreen.Width, right), (int)Math.Ceiling(X + (part.X + w) * s));
@@ -134,16 +153,8 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
                 int y = (int)Math.Floor((y0 + i + 0.5 - Y) / sv) - part.Y;
                 rows[i] = (short)(y < 0 || y >= h ? -1 : vflip ? h - 1 - y : y);
             }
-            // OBJ textures use 1D tile mapping; linear textures are a 2D region at (u0, v0)
-            Texels texels;
-            if (frame is not null) texels = new(frame, 4, true, frameBase[k] * 64, tilesPerRow, true);
-            else if (linear)
-            {
-                texels = tex.LinearTexels(twoBpp);
-                Region(cols, u0, texels.Stride);
-                Region(rows, v0, tex.Height);
-            }
-            else texels = tex.TileTexels(part.Tile, tilesPerRow);
+            // OBJ textures use 1D tile mapping
+            var texels = frame is not null ? new Texels(frame, 4, true, frameBase[k] * 64, tilesPerRow, true) : tex.TileTexels(part.Tile, tilesPerRow);
             Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour, Alpha = a }, x0, cols, y0, rows);
         }
     }

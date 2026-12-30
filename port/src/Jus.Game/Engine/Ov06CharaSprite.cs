@@ -103,7 +103,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             DrawTransformed(screen, x, y, parts, tex);
             return;
         }
-        Span<short> columns = stackalloc short[64], lines = stackalloc short[64];
+        Span<short> columns = stackalloc short[64], lines = stackalloc short[65];
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
@@ -113,9 +113,17 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             bool hflip = ((part.Size & 0x10) != 0) ^ Flipped, vflip = ((part.Size & 0x20) != 0) ^ FlippedV;
             int left = Flipped ? x - part.X - w : x + part.X, top = FlippedV ? y - part.Y - h : y + part.Y;
             int tilesPerRow = w / 8;
-            Span<short> cols = columns[..w], rows = lines[..h];
+            int size = h;
+            if (frame is null && tex.IsLinear)                                          // a 3D cell: lines as FlatPolygon has them
+            {
+                int end = FlatPolygon.Line(y, top + h - y);
+                top = FlatPolygon.Line(y, top - y);
+                if ((size = end - top) <= 0) continue;
+            }
+            Span<short> cols = columns[..w], rows = lines[..size];
             for (int i = 0; i < w; i++) cols[i] = (short)(hflip ? w - 1 - i : i);
-            for (int i = 0; i < h; i++) rows[i] = (short)(vflip ? h - 1 - i : i);
+            if (size != h) FlatPolygon.Texels(rows, 0, size, vflip ? h * 16 - 8 : 0, vflip ? -8 : h * 16);
+            else for (int i = 0; i < h; i++) rows[i] = (short)(vflip ? h - 1 - i : i);
             Texels texels;
             if (frame is not null) texels = new(frame, 4, true, frameBase[k] * 64, tilesPerRow, true);
             else if (tex.IsLinear)

@@ -32,26 +32,24 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
         Span<short> columns = stackalloc short[IScreen.Width], lines = stackalloc short[IScreen.Height];
         foreach (var q in _quads)
         {
-            int x0 = ox + q.X0, y0 = oy + q.Y0;
-            var cols = Positions(columns, ref x0, q.X1 - q.X0, q.U0, q.U1, texture.Width);
-            var rows = Positions(lines, ref y0, q.Y1 - q.Y0, q.V0, q.V1, texture.Height);
-            Gfx.Blit(screen, texels, paint, x0, cols, y0, rows);
+            int x0 = FlatPolygon.Column(ox, q.X0), y0 = FlatPolygon.Line(oy, q.Y0);
+            var cols = Positions(columns, ref x0, FlatPolygon.Column(ox, q.X1) - x0, q.U0, q.U1, texture.Width);
+            var rows = Positions(lines, ref y0, FlatPolygon.Line(oy, q.Y1) - y0, q.V0, q.V1, texture.Height);
+            if (cols.Length > 0 && rows.Length > 0) Gfx.Blit(screen, texels, paint, x0, cols, y0, rows);
         }
     }
 
-    /// <summary>The texel of each pixel of a span that is <paramref name="size"/> pixels long from <paramref name="at"/> on: u0 + (i + 0.5) / size
-    /// of the way to u1.</summary>
+    /// <summary>The texel of each pixel on the screen of a side that is <paramref name="size"/> pixels long from <paramref name="at"/> on
+    /// (<see cref="FlatPolygon"/>); u is in 1/4096 of the texture.</summary>
     private static ReadOnlySpan<short> Positions(Span<short> table, ref int at, int size, int u0, int u1, int texSize)
     {
         int first = Math.Max(0, -at), end = Math.Min(size, table.Length - at);
         if (first >= end) return default;
-        for (int i = first; i < end; i++)
-        {
-            int t = (int)((u0 * 2L * size + (u1 - u0) * (2L * i + 1)) * texSize / (0x1000L * 2 * size));
-            table[i - first] = (short)(t < 0 || t >= texSize ? -1 : t);
-        }
+        var part = table[..(end - first)];
+        FlatPolygon.Texels(part, first, size, u0 * texSize * 16 >> 12, u1 * texSize * 16 >> 12);
+        foreach (ref short t in part) if (t >= texSize) t = -1;
         at += first;
-        return table[..(end - first)];
+        return part;
     }
 }
 
@@ -79,7 +77,8 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
 /// <item>Timer FUN_021550C8 (battle work +0x10 / 0x90, two digits, −1 hides the tens), digits FUN_021551D0.</item>
 /// </list>
 /// Not translated: the widgets' motion pause/resume (FUN_020282F4/FUN_02028330; every HUD motion is a held
-/// single cell) and the quad colour argument (DAT_02093D5C, assumed white).
+/// single cell). The bars' vertex colour DAT_02093D5C is white: they show the texture's palette 1 unchanged (compared with
+/// the original, 2026-12-29).
 /// </summary>
 public sealed class BattleHudWindow
 {
@@ -219,7 +218,7 @@ public sealed class BattleHudWindow
 
     private static BattleHudQuadWidget Bar(DsigImage texture, int x, int y)
     {
-        var w = new BattleHudQuadWidget(texture) { DrawPrio = 0x48 << 12, Visible = false };
+        var w = new BattleHudQuadWidget(texture, 1) { DrawPrio = 0x48 << 12, Visible = false };   // 0x0215537C: the part list's palette (+0x28) = 1
         w.SetPixelPosition(x, y);
         return w;
     }

@@ -33,6 +33,15 @@ public sealed class DeckSelectTests
     private static int Yes(FakePlatform p, DeckSelectScene s, int frames) =>
         Run(p, s, n => n == 1 ? PadButtons.Left : n == 3 ? PadButtons.A : 0, frames);
 
+    /// <summary>A on a deck: the list darkens first, then the actions open and take input.</summary>
+    private static void Actions(FakePlatform p, DeckSelectScene s, int down = 0)
+    {
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Assert.True(s.ManagementOpen);
+        Run(p, s, n => n < 2 * down && n % 2 == 1 ? PadButtons.Down : 0, frames: 2 * down + 2);
+        Assert.Equal(down, s.ActionIndex);
+    }
+
     [Fact]
     public void ReadsSavedDeckSlotsByNativeCountStrideAndName()
     {
@@ -231,14 +240,12 @@ public sealed class DeckSelectTests
     {
         var(p,g)=GameWithSave();
         var s=new DeckSelectScene(g,7);
-        Run(p,s,frames:25);Run(p,s,n=>n==1?PadButtons.A:0,frames:2);
-        Assert.True(s.ManagementOpen);
+        Run(p,s,frames:25);Actions(p,s);
         Assert.True(Run(p,s,n=>n==1?PadButtons.A:0,frames:60)>0);
         Assert.Equal(4,g.Globals.Director.ExitCode);
         var(p2,g2)=GameWithSave();g2.Globals.Save.Image.Data[0xab4]=0;
         var newDeck=new DeckSelectScene(g2,7);Assert.Equal(1,newDeck.VisibleEntryCount);
-        Run(p2,newDeck,frames:25);Run(p2,newDeck,n=>n==1?PadButtons.A:0,frames:2);
-        Assert.True(newDeck.ManagementOpen);
+        Run(p2,newDeck,frames:25);Actions(p2,newDeck);
         Assert.True(Run(p2,newDeck,n=>n==1?PadButtons.A:0,frames:60)>0);
         Assert.Equal(2,g2.Globals.Director.ExitCode);Assert.Equal(0,g2.Globals.Save.Image.Data[0xab4]);
     }
@@ -247,8 +254,7 @@ public sealed class DeckSelectTests
     {
         var(p,g)=GameWithSave();var s=new DeckSelectScene(g,7);
         Run(p,s,frames:25);
-        Run(p,s,n=>n==1?PadButtons.A:n==3?PadButtons.Down:0,frames:4);
-        Assert.Equal(1,s.ActionIndex);
+        Actions(p,s,down:1);
         Assert.True(Run(p,s,n=>n==1?PadButtons.A:0,frames:60)>0);
         Assert.Equal(3,g.Globals.Director.ExitCode);
     }
@@ -260,7 +266,8 @@ public sealed class DeckSelectTests
         byte[] record=s.CurrentEntries[0].Record.ToArray();
         int count=s.UserDeckCount;
         Run(p,s,frames:25);
-        Run(p,s,n=>n==1?PadButtons.A:n==3||n==5?PadButtons.Down:n==7?PadButtons.A:0,frames:30);
+        Actions(p,s,down:2);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:40);
         Assert.Equal(0x56,s.Message);
         Yes(p,s,80);
         Assert.True(s.Finished);Assert.Equal(3,g.Globals.Director.ExitCode);
@@ -277,7 +284,8 @@ public sealed class DeckSelectTests
         var expected=data.AsSpan(0xb60,0x5c).ToArray();
         var s=new DeckSelectScene(g,7);
         Run(p,s,frames:25);
-        Run(p,s,n=>n==1?PadButtons.A:n is 3 or 5 or 7 or 9?PadButtons.Down:n==11?PadButtons.A:0,frames:35);
+        Actions(p,s,down:4);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:40);
         Assert.Equal(0x57,s.Message);
         Run(p,s,n=>n==1?PadButtons.A:0,frames:30);                    // "no": nothing changes and the actions are still open
         Assert.Null(s.Message);Assert.True(s.ManagementOpen);Assert.Equal(2,data[0xab4]);
@@ -296,7 +304,8 @@ public sealed class DeckSelectTests
         byte[] a=data.AsSpan(0xb04,0x5c).ToArray(),b=data.AsSpan(0xb60,0x5c).ToArray();
         var s=new DeckSelectScene(g,7);
         Run(p,s,frames:25);
-        Run(p,s,n=>n==1?PadButtons.A:n is 3 or 5 or 7?PadButtons.Down:n==9?PadButtons.A:0,frames:12);
+        Actions(p,s,down:3);
+        Run(p,s,n=>n==1?PadButtons.A:0,frames:30);
         Assert.True(s.SwapPending);
         Run(p,s,n=>n==1?PadButtons.Down:n==3?PadButtons.A:0,frames:30);
         Assert.Equal(0x55,s.Message);
@@ -447,7 +456,8 @@ public sealed class DeckSelectTests
         Run(p, s, frames: 25);
         CommuFriendPagesTests.Snapshot(p, "sw0");
         Run(p, s, n => n == 1 ? PadButtons.Down : 0, frames: 5);
-        Run(p, s, n => n == 1 ? PadButtons.A : n is 3 or 5 or 7 ? PadButtons.Down : n == 9 ? PadButtons.A : 0, frames: 12);
+        Actions(p, s, down: 3);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
         Assert.True(s.SwapPending);
         for (int i = 0; i < 8; i++) { CommuFriendPagesTests.Snapshot(p, $"swt{i}"); Run(p, s, n => i == 0 && n == 1 ? PadButtons.Down : 0, frames: 4); }
         CommuFriendPagesTests.Snapshot(p, "sw2");
@@ -588,9 +598,8 @@ public sealed class DeckSelectTests
         Assert.Null(s.Message);
         Run(p, s, n => n == 1 ? PadButtons.R : 0, frames: 10);
         Assert.Equal(2, s.Tab);
-        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 3);
-        Assert.True(s.ManagementOpen);
-        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 30);
+        Actions(p, s);
+        Run(p, s, n => n == 1 ? PadButtons.A : 0, frames: 40);
         Assert.Equal(0x57, s.Message);
         Yes(p, s, 50);
         Assert.False(s.ManagementOpen);

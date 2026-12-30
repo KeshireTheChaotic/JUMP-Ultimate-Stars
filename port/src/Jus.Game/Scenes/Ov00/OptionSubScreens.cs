@@ -470,6 +470,7 @@ public sealed class SaveDeleteScreen : OptionSubScreen
     public override void Draw(IScreen screen)
     {
         base.Draw(screen);
+        if (Option.DimSprites) OptionScene.Darken(screen, Option.DimLevel);
         if (_confirm == 0) return;
         _window.Draw(screen);
     }

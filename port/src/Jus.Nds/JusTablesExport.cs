@@ -121,13 +121,13 @@ public static class JusTablesExport
                 ["left"] = ReadWords(OvRaw(7, 0x02168A20u, 3 * 4)),
                 ["right"] = ReadWords(OvRaw(7, 0x02168A3Cu, 8 * 4)),
             },
-            // CommonInfo_Create copies a 15-tile title strip into each of two BG maps.
+            // CommonInfo_Create 0x021BCF1C: 15 colours for each of the panel's two images, by area (communication, J Arena, J Quiz)
             ["commonWindowTiles"] = ReadWords(OvRaw(12, 0x021D0118u, 16))
                 .Concat(Enumerable.Range(0, 4).Select(i => (int)BinaryPrimitives.ReadUInt16LittleEndian(OvRaw(12, 0x021D0128u + (uint)(i*2), 2)))).ToArray(),
             ["commonInfoTitles"] = new Dictionary<string, object>
             {
-                ["background"] = Hex(OvRaw(12, 0x021D019Au, 2 * 0x1E)),
-                ["window"] = Hex(OvRaw(12, 0x021D0140u, 2 * 0x1E)),
+                ["background"] = Hex(OvRaw(12, 0x021D019Au, 3 * 0x1E)),
+                ["window"] = Hex(OvRaw(12, 0x021D0140u, 3 * 0x1E)),
             },
             // battle stage collision (BattleCol / FUN_0216220C, FUN_0207E864): 16-entry kind tables and the
             // corner order/masks in overlay 6, and the default body box {x, y, half-w, half-h} at 0x02092E50
@@ -200,6 +200,7 @@ public static class JusTablesExport
                 ["02160FD0"] = Hex(OvRaw(0, 0x02160FD0u, 8)),      // ov00 movie stream fade volumes (task 0x021524C4)
                 ["021601EC"] = Hex(OvRaw(0, 0x021601ECu, 49 * 4)), // ov00 EndingStaffRoll line y by count (FUN_0215F4E4)
                 ["0216191C"] = Hex(OvRaw(0, 0x0216191Cu, 0xB0)),   // ov00 staff_back names + table 0x021619AC (FUN_0215EDBC)
+                ["02161098"] = Hex(OvRaw(0, 0x02161098u, 12 * 4)), // ov00 TopMenu help messages by item / locked item (FUN_02155C68)
                 ["021612E0"] = Hex(OvRaw(0, 0x021612E0u, 5 * 4)),  // ov00 TopMenuChara slot spacing divisors (0x02156378)
                 // ov11 BattleAI.cpp data tables (Scenes/Ov11/BattleAiTables.cs): 0x021810A8..0x02181620 (state/target
                 // lists, probability thresholds, think weights, field-object tables), 0x0218190C (8 × u32 random
@@ -288,6 +289,8 @@ public static class JusTablesExport
                 ["02169E70"] = Hex(OvRaw(1, 0x02169E70u, 4 * 0x18)),
                 // RuleSelect.cpp: its sprites (20 x {x, y, motion, bank, prio}, 0x02161F3C)
                 ["02169EE8"] = Hex(OvRaw(1, 0x02169EE8u, 20 * 0x14)),
+                // StageSelect.cpp: the button records (7 × 0x18: x, y, idle motion, pressed motion, handler, key), read by ALWidgetImp::Create 0x02160E08
+                ["02169E28"] = Hex(OvRaw(1, 0x02169E28u, 7 * 0x18)),
                 // Result.cpp: the points of a group battle (3 x 4 x 6 u16: 2 to 4 sides, place, balance; 0x02167414)
                 ["0216A078"] = Hex(OvRaw(1, 0x0216A078u, 3 * 4 * 6 * 2)),
                 // ov12 StageView.cpp preview (Scenes/Ov01/StageViewPreview.cs): the camera speeds 0x021D0218 (3 × s32, FUN_021C4D68),
@@ -374,6 +377,9 @@ public static class JusTablesExport
                 // 0x0215528C → FUN_0201710C)
                 ["warpPalettes"] = Enumerable.Range(0, 5).Select(i =>
                     OvStr(2, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215C3A4u + (uint)i * 4, 4)))).ToArray(),
+                // galaxy map pictures ov02 0x0215C108 (5 × char*, indexed by the reachable galaxies; JGalaxyMap_Create 0x02150B4C)
+                ["maps"] = Enumerable.Range(0, 5).Select(i =>
+                    OvStr(2, BinaryPrimitives.ReadUInt32LittleEndian(OvRaw(2, 0x0215C108u + (uint)i * 4, 4)))).ToArray(),
                 // 0x0215AFE8 (19 × u32): the stage codes whose <code>_battle.bin palette animation JGalaxyBattle's
                 // FUN_0214F264 loads (searched for stage +0x2D, `ldr r0,[r1,r2,lsl #2]`, r2 < 0x13)
                 ["battlePaletteCodes"] = Enumerable.Range(0, 19).Select(i =>

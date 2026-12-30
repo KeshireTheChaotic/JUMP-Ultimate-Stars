@@ -56,7 +56,7 @@ public sealed class CommuFriendMenuPage : CommuPage
         _cursor.Visible = false;
         AddGlow(0x810000, 0x11, 0xF);
 
-        Info = new CommonInfo(game, 0xE, title: 0);                                    // CommonInfo_Create(0xE, 0, 1, -1)
+        Info = new CommonInfo(game, 0xE, title: 0, background: BaseImage);                                    // CommonInfo_Create(0xE, 0, 1, -1)
         ShowInfo();
         game.PlayMusic(5, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);

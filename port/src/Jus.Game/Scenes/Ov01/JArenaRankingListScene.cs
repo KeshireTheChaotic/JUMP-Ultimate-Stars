@@ -92,9 +92,11 @@ public sealed class JArenaRankingListScene : ISceneTask
     private readonly ComicDeck _deck;
     private readonly BattleAbilityTable _abilities;
     private readonly JusTables _tables;
-    private readonly SpriteActor _focus;
+    private readonly SpriteActor _focus,_title,_personalTitle;
     private readonly PaletteAnimation _pulse;
     private int _phase,_frame;
+    /// <summary>The table and its widgets slide in from x 0x100 from the start on, 'LI' in 8 frames (0x02154A6C).</summary>
+    private int _slide=9;
     /// <summary>The list 0x02154D50 at (4, 0x2C): rows of 0xE8 x 0x20, wraps, pages overlap by one row.</summary>
     private const int ListX=4,ListY=0x2C,RowHeight=0x20,VisibleRows=4;
     private readonly ListCursor _list=new(VisibleRows){Overlap=1,Count=20};
@@ -134,7 +136,10 @@ public sealed class JArenaRankingListScene : ISceneTask
         _deck=new ComicDeck(KomaTable.Load(assets),KomaShapes.Load(assets));
         _abilities=BattleAbilityTable.Load(assets);
         _deckDisplay=new(assets,i=>(uint)i<(uint)_tables.SeriesCodes.Length?_tables.SeriesCodes[i]:null,_deckStage);
+        DeckSelectScene.ApplyPersonalColours(_personalBg,_tables.ReadRange(0x02169DE0,0x48),1,game.Platform);   // 0x02155F74: 0x0215E900(1, 1)
         _focus=new(_art.Bank,_art.Motions,0x85000C);
+        _title=new(_tabs.Bank,_tabs.Motions,0x851000){X=128};
+        _personalTitle=new(_personalArt.Bank,_personalArt.Motions,0x800001){X=128};
         _pulse=new(_art.Bank.Texture,0x31,0xF,5){P16=0x8DF,P1A=0x1E,Flags1C=3};
         _window=new(game,CommWinMessages.Load(assets),_font);
         _list.Moved=Refresh;_list.KeySound=()=>_game.Platform.Sound.PlayEffect(0x78,3);
@@ -190,6 +195,7 @@ public sealed class JArenaRankingListScene : ISceneTask
     {
         if(Finished)return;
         ++_frame;
+        if(_slide>0)--_slide;
         var p=_game.Platform;var input=p.Input;var bar=_bar.Touch(input,_phase!=1);uint keys=(uint)input.Trigger|_repeat.Update((uint)input.Held);
         if(_phase==0){if(_game.Fade.Step())_phase=1;}
         else if(_phase==1)
@@ -213,7 +219,7 @@ public sealed class JArenaRankingListScene : ISceneTask
             Data.Commit();_game.Globals.Director.ExitCode=Row|(Group<<8);Finished=true;return;
         }
         _bar.Place(_list.Top,_list.Count,VisibleRows);
-        _deckDisplay.Update();_deckStage.Update();_pulse.Update();_focus.Update();Draw();
+        _deckDisplay.Update();_deckStage.Update();_pulse.Update();_focus.Update();_title.Update();if(PersonalView)_personalTitle.Update();Draw();
     }
     private byte[] Lookup(byte[] data,int id,int stride)
     {
@@ -225,7 +231,7 @@ public sealed class JArenaRankingListScene : ISceneTask
     }
     private void DrawPersonal(IScreen screen)
     {
-        _personalBg.Draw(screen);VsSceneArt.Draw(_personalArt,0x800001,128,0,screen);
+        _personalBg.Draw(screen);_personalTitle.Draw(screen);
         if(!Data.Revealed(Group))return;
         var rec=Data.Personal(Group,Selected.Participant);
         VsSceneArt.TextWide(_smallFont,rec[..0x14],screen,112,49,0);
@@ -243,40 +249,43 @@ public sealed class JArenaRankingListScene : ISceneTask
     {
         var p=_game.Platform;var s=p.BottomScreen;
         _info.ScrollX=-(_frame>>2);_info.ScrollY=_frame>>2;_info.Draw(s);
-        _table.DrawOver(s);
-        VsSceneArt.Draw(_tabs,0x851000,128,0,s);
-        VsSceneArt.Draw(_tabs,0x851016,12,30,s);VsSceneArt.Draw(_tabs,0x851017,232,30,s);
+        int x0=_slide*32;
+        Gfx.Fill(s,Math.Min(x0,0xE0)+4,0x2C,0xE6,0x80,0xFF000000);   // window 0 (0x02155C90); in the slide's first frame it is one step ahead (melonDS)
+        // the rows' own pictures (DrawPrio 0xFE = priority 3) lie behind the table, which covers their black right edge
+        for(int i=_list.Top;i<Math.Min(_list.Top+VisibleRows,20);i++)VsSceneArt.Draw(_rows,0x8B0000,x0+111,ListY+RowHeight*(i-_list.Top)+16,s);
+        _table.DrawAt(s,x0,0);
+        _title.Draw(s);
+        VsSceneArt.Draw(_tabs,0x851016,x0+12,30,s);VsSceneArt.Draw(_tabs,0x851017,x0+232,30,s);
         int[] tabX=[42,89,139,192];
-        for(int g=0;g<4;g++)VsSceneArt.Draw(_tabs,0x851000+(g==3&&(_game.Globals.Save.ProgressFlags&0x40)==0?0x15:0x0D+2*g+(g==Group?1:0)),tabX[g],36,s);
+        for(int g=0;g<4;g++)VsSceneArt.Draw(_tabs,0x851000+(g==3&&(_game.Globals.Save.ProgressFlags&0x40)==0?0x15:0x0D+2*g+(g==Group?1:0)),x0+tabX[g],36,s);
         bool revealed=Data.Revealed(Group);
         for(int i=_list.Top;i<Math.Min(_list.Top+VisibleRows,20);i++)
         {
             int y=ListY+RowHeight*(i-_list.Top);var e=Data.Entries(Group)[i];var rec=Data.Personal(Group,e.Participant);
-            VsSceneArt.Draw(_rows,0x8B0000,111,y+16,s);
-            // back to front by DrawPrio (0x02154D50): row 0xFE, player 0x83, focus 0x82, the rest 0x81, medal 0x61
-            if(revealed&&e.Player)VsSceneArt.Draw(_art,0x85000B,119,y+16,s);
-            if(i==Row){_focus.X=119;_focus.Y=y+16;_focus.Draw(s);}
+            // back to front by DrawPrio (0x02154D50): row 0xFE (above), player 0x83, focus 0x82, the rest 0x81, medal 0x61
+            if(revealed&&e.Player)VsSceneArt.Draw(_art,0x85000B,x0+119,y+16,s);
+            if(i==Row){_focus.X=x0+119;_focus.Y=y+16;_focus.Draw(s);}
             if(revealed)
             {
                 int rank=e.Rank+1;
-                if(rank<=3)VsSceneArt.Draw(_art,0x850018+e.Rank,20,y+20,s);
+                if(rank<=3)VsSceneArt.Draw(_art,0x850018+e.Rank,x0+20,y+20,s);
                 else
                 {
-                    if(rank>=10)VsSceneArt.Draw(_art,0x85001B+rank/10,18,y+16,s);
-                    VsSceneArt.Draw(_art,0x85001B+rank%10,rank>=10?26:21,y+16,s);
+                    if(rank>=10)VsSceneArt.Draw(_art,0x85001B+rank/10,x0+18,y+16,s);
+                    VsSceneArt.Draw(_art,0x85001B+rank%10,x0+(rank>=10?26:21),y+16,s);
                 }
-                if(Data.Flag(Group,e.Participant))VsSceneArt.Draw(_art,0x850025,156,y+24,s);
-                VsSceneArt.Draw(_art,0x850026+Math.Min(rec[0x36],(byte)6),183,y+16,s);        // table 0x02169D2C
+                if(Data.Flag(Group,e.Participant))VsSceneArt.Draw(_art,0x850025,x0+156,y+24,s);
+                VsSceneArt.Draw(_art,0x850026+Math.Min(rec[0x36],(byte)6),x0+183,y+16,s);        // table 0x02169D2C
             }
-            VsSceneArt.TextWide(_smallFont,revealed?rec[..0x14]:Encoding.Unicode.GetBytes("???"),s,36,y+16,0);   // 0x02169D34
-            VsSceneArt.Text(_font,revealed?Lookup(_names,rec[0x34],4):[0x81,0x48,0x81,0x48,0x81,0x48],s,36,y+3,0);   // *0x0216C1A8
+            VsSceneArt.TextWide(_smallFont,revealed?rec[..0x14]:Encoding.Unicode.GetBytes("???"),s,x0+36,y+16,0);   // 0x02169D34
+            VsSceneArt.Text(_font,revealed?Lookup(_names,rec[0x34],4):[0x81,0x48,0x81,0x48,0x81,0x48],s,x0+36,y+3,0);   // *0x0216C1A8
             int score=revealed?e.Score:0;
-            string digits=score.ToString();int x=score>=100?207:score>=10?211:215;
+            string digits=score.ToString();int x=x0+(score>=100?207:score>=10?211:215);
             foreach(char d in digits){VsSceneArt.Draw(_art,0x85002D+d-'0',x,y+12,s);x+=8;}
         }
-        VsSceneArt.Draw(_tabs,0x851005,_bar.X+8,_bar.Y+10,s);
-        VsSceneArt.Draw(_tabs,0x851009,_bar.X+8,_bar.Y+_bar.Length-10,s);
-        VsSceneArt.Draw(_tabs,0x851007,_bar.X+9,_bar.ThumbY,s);
+        VsSceneArt.Draw(_tabs,0x851005,x0+_bar.X+8,_bar.Y+10,s);
+        VsSceneArt.Draw(_tabs,0x851009,x0+_bar.X+8,_bar.Y+_bar.Length-10,s);
+        VsSceneArt.Draw(_tabs,0x851007,x0+_bar.X+9,_bar.ThumbY,s);
         VsSceneArt.Draw(_buttons,0x510000,256,192,s);
         VsSceneArt.Draw(_buttons,Data.CanToggle(Group,Selected.Participant)?0x510017:0x51002B,208,192,s);
         VsSceneArt.Draw(_buttons,0x510025,160,192,s);

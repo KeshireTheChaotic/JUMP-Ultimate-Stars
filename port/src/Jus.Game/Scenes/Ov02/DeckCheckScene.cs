@@ -89,7 +89,7 @@ public sealed class DeckCheckScene : ISceneTask
         Page.Load(record);
         Deck = new BattleDeck(Page);
         string? Series(int c) => (uint)c < (uint)tables.SeriesCodes.Length ? tables.SeriesCodes[c] : null;
-        _panels = new ComicDeckDisp(p.Assets, Deck, Series);                          // ComicDeck_DispCreate(1, 0, 3, 1, 1)
+        _panels = new ComicDeckDisp(p.Assets, Deck, Series, deckMake: true, originX: 8);   // ComicDeckCreate(1, 1), ComicDeck_DispCreate(1, 0, 3, 1, 1), FUN_0207903C(disp, 8, 0)
         Objs = new ComicDeckDispObjs(p.Assets, _top, Page, Deck, BattleAbilityTable.Load(p.Assets),
             tables.ReadRange(0x02092E34, 8), tables.ReadRange(0x02092E3C, 8), 0x60, p.Log);   // FUN_02079C30(disp, 0x60)
 
@@ -101,7 +101,7 @@ public sealed class DeckCheckScene : ISceneTask
         _window = _bottom.Add(new Widget { X = WindowStartX });
 
         // deck name (ALTextDS 0xA0 × 0x10, child of the window)
-        var canvas = new TextCanvas(AlftFont.Load(p.Assets, "font/jskfont.aft"), 0xA0, 0x10) { Background = TileBackground.Black };   // vfunc 0xA4(0)
+        var canvas = new TextCanvas(AlftFont.Load(p.Assets, "font/jskfont.aft"), 0xA0, 0x10, tiles: true) { Background = TileBackground.Black };   // vfunc 0xA4(0)
         canvas.Print(Page.Name);                                                      // Print stops at the terminator
         var text = _window.Add(new TextWidget(canvas) { DrawPrio = 0x20000 });
         text.SetPixelPosition(8, 0x68);

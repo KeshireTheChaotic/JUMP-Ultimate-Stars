@@ -56,8 +56,11 @@ public sealed class TopMenuTests
         Assert.Equal(8, _game.Globals.Director.ExitCode);
 
         var t = new TopMenuScene(new JusGame(_p, new TestExternals()), 0);
-        Run(t, touchAt: (204, 102), touchFrame: 12);              // Option
-        Assert.Equal(7, t.Cursor);
+        Run(t, touchAt: (204, 102), touchFrame: 12, limit: 40);   // Option is not on the screen yet: the buttons come 4 frames apart
+        Assert.Equal(0, t.Cursor);
+        Assert.Equal(-1, Run(t, touchAt: (204, 102), touchFrame: 40, limit: 60));   // the first touch gives it the focus (FUN_021B6FE4)
+        Assert.Equal((7, false), (t.Cursor, t.Finished));
+        Assert.True(Run(t, touchAt: (204, 102), touchFrame: 5) > 0);                // the second selects it
     }
 
     [Fact]

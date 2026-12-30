@@ -7,14 +7,19 @@ namespace Jus.Game.Engine;
 /// with an <see cref="AlftFont"/>, then drawn with one of the font image's palettes.
 ///
 /// From the engine:
-/// - Size (vfunc_34/35/36): width and height are rounded up to multiples of 8.
+/// - Two kinds, chosen by the display a text is created on (CreateDrawFunc 0x021C78EC): BG texts (class 021d4a2c, a tile
+///   bitmap; <see cref="Tiles"/>) and sprite texts (021d4b9c on OBJs, 021d4c54 on the 3D layer; both use ALTextImp's
+///   functions below). They differ in the size and in the width of a space.
+/// - Size (vfunc_34/35/36): a BG text rounds width and height up to multiples of 8 (0x021C9C78); a sprite text keeps them
+///   (0x021C76E0), and uses the width only to align.
 /// - Alignment (vfunc_33, +0xF8): 0 left, 1 right, 2 centre. Print (vfunc_26, 0x021C69F4) applies it once,
 ///   before the first character, from the width of the first line (vfunc_37): x = width − line (right) or
 ///   (width − line) / 2 (centre, unsigned), y unchanged.
 /// - Print walks the string: lead bytes 0x80–0x9F / 0xE0–0xFF take two bytes (code = b0 &lt;&lt; 8 | b1);
 ///   '\n' (vfunc_29, 0x021C6B04) sets x = 0 and moves y down by the cell height; anything else goes to
 ///   <see cref="Put"/>.
-/// - Put (vfunc_25, 0x021C8B18): ' ' advances half a cell, 0x8140 (ideographic space) a full cell; any other
+/// - Put (vfunc_25, 0x021C8B18; sprite texts 0x021C67DC): ' ' advances half a cell in a BG text, and in a sprite text a
+///   full cell unless the font counts half-width glyphs (FUN_021CB320); 0x8140 (ideographic space) a full cell; any other
 ///   code copies the glyph's whole cell to the cursor and advances a full cell, or half a cell for
 ///   half-width glyphs (font flag 4 only). Each 8x8 tile it touches takes the current palette index
 ///   (SetFontPaletteIndex, +0x174 / the tile map at +0x194).
@@ -45,6 +50,9 @@ public sealed class TextCanvas
     public AlftFont Font { get; set; }
     public int Width { get; }
     public int Height { get; }
+    /// <summary>A BG text (class 021d4a2c); false = a sprite text on OBJs or the 3D layer.</summary>
+    public bool Tiles { get; }
+    private readonly int _lineWidth;                                           // +0xFC, the width lines are aligned in
     public int Alignment { get; set; }
     public int PaletteIndex { get; set; }
     public int CursorX { get; set; }
@@ -57,10 +65,12 @@ public sealed class TextCanvas
     /// <summary>The inline glyphs placed since the last <see cref="Clear"/>, in print order.</summary>
     public List<InlinePlacement> Inline { get; } = [];
 
-    public TextCanvas(AlftFont font, int width, int height)
+    public TextCanvas(AlftFont font, int width, int height, bool tiles = false)
     {
         Font = font;
+        Tiles = tiles;
         Width = (width + 7) & ~7;
+        _lineWidth = tiles ? Width : width;
         Height = (height + 7) & ~7;
         _pixels = new byte[Width * Height];
         _tilePalette = new byte[(Width / 8) * (Height / 8)];
@@ -80,8 +90,8 @@ public sealed class TextCanvas
 
     public void Print(ReadOnlySpan<byte> text)
     {
-        if (Alignment == 1) CursorX = Width - Font.MeasureLine(text);
-        else if (Alignment == 2) CursorX = (int)((uint)(Width - Font.MeasureLine(text)) >> 1);
+        if (Alignment == 1) CursorX = _lineWidth - Font.MeasureLine(text);
+        else if (Alignment == 2) CursorX = (int)((uint)(_lineWidth - Font.MeasureLine(text)) >> 1);
         for (int i = 0; i < text.Length && text[i] != 0;)
         {
             byte b = text[i];
@@ -128,7 +138,7 @@ public sealed class TextCanvas
     public void Put(int code)
     {
         int w = Font.CellWidth, h = Font.CellHeight;
-        if (code == 0x20) { CursorX += w >> 1; return; }
+        if (code == 0x20) { CursorX += Tiles || Font.IsHalfWidth(code) ? w >> 1 : w; return; }
         if (code == 0x8140) { CursorX += w; return; }
         if (Font.InlineGlyphs.TryGetValue(code, out var g))
         {

@@ -57,7 +57,7 @@ public sealed class JGalaxyRules(JGalaxyData data, SaveWork save, JGalaxyTables?
 
     /// <summary>JGalaxyMap_Create: how many galaxies after the first are reachable — galaxy g counts when
     /// one of its unlocked planets has a stage warping to a planet of a later galaxy; the count stops at the
-    /// first galaxy without one (only galaxies 0..count−2 are tested). It picks jgalaxy/map00..02 and the
+    /// first galaxy without one (only galaxies 0..count−2 are tested). It picks the map picture (table 0x0215C108) and the
     /// map markers.</summary>
     public int ReachableGalaxies()
     {

@@ -880,7 +880,7 @@ public sealed class InputScene : ISceneTask
         if (_messageVisible)
             for (int i = 0; i < _messageLines.Count; i++)
             {
-                var c = new TextCanvas(_alft, 0xD8, 0x10) { Background = TileBackground.Black };   // FUN_0215E7BC(…, 0, 0, 0xD8, 0)
+                var c = new TextCanvas(_alft, 0xD8, 0x10, tiles: true) { Background = TileBackground.Black };   // FUN_0215E7BC(…, 0, 0, 0xD8, 0)
                 c.Print(_messageLines[i]);
                 c.Draw(top, 0x10, (Mode == 4 ? 0x28 : 0x50) + i * 0x10);
             }

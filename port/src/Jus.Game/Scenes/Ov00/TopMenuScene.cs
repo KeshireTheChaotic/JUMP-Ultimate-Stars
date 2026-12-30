@@ -15,8 +15,15 @@ namespace Jus.Game.Scenes.Ov00;
 /// 0x02153CE0: 0x20) show resource 0x50000C+alt and only buzz (0x02155C54: SE 0x78/2); the focus
 /// pulse (jus_TagIPCT "Scale" 1.0 ↔ 0x111E over 30 frames, ping-pong, started on focus 0x02155A24 and
 /// stopped on 0x02155B28); d-pad moves along the links (up/down: +0xC, left: +0xD, right: +0xE);
-/// A / touch selects (0x02155B94: SE 0x78/0); B → result 8 (0x02155C00: SE 0x78/1); fades; exit code
+/// A selects (0x02155B94: SE 0x78/0), a touch on an item focuses it and selects it when it has the focus
+/// (FUN_021B6FE4, defaults); B → result 8 (0x02155C00: SE 0x78/1); fades; exit code
 /// = cursor (+0x7C, cleanup 0x0215512C).
+/// Menu group +0x30 (child of the root +0x2C, +0x140 = 4): vfunc 0x148(0x10) shows the buttons 4 frames apart, each growing
+/// with its motion 0x500000+i (FUN_021B4034(resource − 0xC)); its own "show" motion lasts 60 frames. When the last button has
+/// arrived (its flag-0x10 end handler 0x02155C8C) the labels' parent +0x5C becomes visible.
+/// Focus skin 0x021556C8: sprite 0x500024 over the focused button's rim (0x02155800: SE 0x78/3 when it moves), its own pulse, glow
+/// CommonPaletteAnime(0x500000's palette, 0x22, 0xE, kind 5) to 0x8DF in 30 steps.
+/// Top screen: CommonInfo_Create(0, −1, 1, −1), +0x60; message 0x02161098[item, or alt when locked] (FUN_02155C68).
 /// Back button: widget 0x510000 (Common/button.aar) at (255, 191), touch box (−48, −16)–(0, 0), same as B;
 /// pressed motion 0x510001 (literal 0x02154CCC).
 /// The deck's characters and name (<see cref="TopMenuChara"/>, TopMenu_CharaCreate 0x02155CB4, created last)
@@ -36,8 +43,7 @@ namespace Jus.Game.Scenes.Ov00;
 /// 0x20 clear, koma +0x76 ≠ −1 and that koma not owned (save +0x8F4). Then the menu group is not shown at
 /// once (vfunc 0x148(0x10) skipped); after the fade, task 0x0215500C switches to 0x0215505C: input locked,
 /// CommonWindow message 0xC with the galaxy name (FUN_021BAC78), SE 0x78/9, wait for FUN_021BAD2C, then the
-/// group is focused and shown. The port has no menu group, so the buttons stay visible during the message and
-/// only take input after it.</summary>
+/// group is focused and shown.</summary>
 public sealed class TopMenuScene : ISceneTask
 {
     /// <summary>Menu table 0x0216003C: x, y, unlock check, alt, links.</summary>
@@ -57,6 +63,14 @@ public sealed class TopMenuScene : ISceneTask
     private readonly Stage _stage = new();
     private readonly SpriteWidget[] _buttons = new SpriteWidget[8], _labels = new SpriteWidget[8];
     private Tween? _pulseTween;
+    private readonly Widget _menu, _labelGroup;             // +0x30, +0x5C
+    private readonly SpriteWidget _skin;
+    private readonly Tween _skinPulse;
+    private readonly PaletteAnimation _skinGlow;            // +0x64
+    private readonly FocusFollow<SpriteWidget> _follow = new();
+    private readonly PadRepeat _pad = new();
+    /// <summary>+0x60.</summary>
+    public CommonInfo Info { get; }
     /// <summary>The on-screen back button: widget 0x510000 from Common/button.aar, record 0x02160030
     /// {x 255, y 191, resource 0x510000}, touch box (−48, −16)–(0, 0) around that anchor, B bound to it
     /// (key 0x20); its handler 0x02155C00 is the B path (SE 0x78/1, result 8).</summary>
@@ -81,7 +95,8 @@ public sealed class TopMenuScene : ISceneTask
     public bool Announce { get; private set; }
     public byte[]? AnnouncedName { get; private set; }
     private readonly Scenes.Ov05.Ov05MessageWindow _window;      // CommonWindow_Create(0, 1, 1), +0x70
-    private int _cursor;                    // +0x7C
+    private int _cursor;                    // +0x7C; 8 = back
+    private int _focused;                   // the button that holds the focus skin
 
     /// <summary>Focus pulse: 1.0 → 0x111E/4096 and back, 15 frames each way (30 frames, flags 0 halve it).</summary>
     public const int PulseHalf = 15;
@@ -99,18 +114,57 @@ public sealed class TopMenuScene : ISceneTask
         _bgAnims = PaletteAnimation.Load(bg00, res.Read("topmenu/top_bg00.bin"));
         var bank = new DstxBank(res.Read(0x500000, (byte)'@'));
         var motions = new AlmtMotionSet(res.Read(0x500000, (byte)'A'));
+        // the focus skin 0x021556C8: its sprite has the buttons' priority 0x80 and is shown after its button, so it covers the rim
+        _skin = new SpriteWidget(bank, motions, 0x500024) { Layer = MenuPlane, DrawPrio = 0x80000, Visible = false };
+        _skinPulse = _skin.Attach(Tween.Scale(_skin, 0x111E, 2 * PulseHalf, 0, repeat: true, from: 0x1000));
+        _skinGlow = new PaletteAnimation(bank.Texture, 0x22, 0xE, 5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 };
+        // the menu group: its "Disp" motions 0 (keys at 0 and 0x3C) and 1 (key at 0) only give the states their length
+        _menu = _stage.Add(new Widget { IsGroup = true, ChildDelay = 4 });
+        var show = new DynamicMotionSet();
+        _menu.DynamicMotions = show;
+        show.AddPositionKey(_menu, 0);
+        show.AddPositionKey(_menu, 0x3C);
+        show.SetId(0);
+        show.NewMotion();
+        show.AddPositionKey(_menu, 0);
+        show.SetId(1);
+        _menu.State.SetShowMotion(0);                                              // FUN_021B4034
+        _menu.State.SetStateMotion(3, 1);                                          // FUN_021B3FB0
+        _menu.State.SetPressedMotion(1);                                           // FUN_021B3FC4
+        _menu.State.SetState(_menu, 1);                                            // the first child of the root group: 0x021B7A58
+        // the skin is a child of the focused button (transform parent +0x18): the ring's size is the product of both pulses
+        _stage.Add(new Widget { OnUpdate = w =>
+        {
+            var b = _buttons[_focused];
+            (w.X, w.Y, w.Scale, _skin.Visible) = (b.X, b.Y, b.Scale, b.Visible);
+        } }).Add(_skin);
+        _labelGroup = _stage.Add(new Widget { Visible = false });                  // vfunc 0xD8(0)
         uint flags = game.Globals.Save.ProgressFlags;
         for (int i = 0; i < 8; i++)
         {
+            int index = i;
             var it = Items[i];
             _unlocked[i] = it.Flag == 0 || (flags & (uint)it.Flag) != 0;
             int id = 0x50000C + (_unlocked[i] ? i : it.Alt);
-            // ALCollision box 0x18000 (radius 24) around each button (func 0x021B0F78)
-            _buttons[i] = _stage.Add(new SpriteWidget(bank, motions, id) { Layer = MenuPlane, TouchBox = (-24, -24, 24, 24) });
-            _buttons[i].SetPixelPosition(it.X, it.Y);
-            _labels[i] = _stage.Add(new SpriteWidget(bank, motions, id + 0xC) { Layer = MenuPlane });
+            // ALCollision box 0x18000 (radius 24) around each button (func 0x021B0F78); not visible before its show message
+            var b = _menu.Add(new SpriteWidget(bank, motions, id) { Layer = MenuPlane, DrawPrio = 0x80000, TouchBox = (-24, -24, 24, 24), Visible = false });
+            b.SetPixelPosition(it.X, it.Y);
+            // 0x021B7A58 while the button is created: the group's first child gets the focus, all get the active flag. The handlers
+            // come later, so item 0 has the focus without its pulse until the focus comes back to it.
+            if (i == 0) b.State.SetState(b, 1);
+            b.State.SetState(b, 2);
+            b.State.SetIdleMotion(id);                                             // ALWidgetImp::Create 0x021554FC
+            b.State.SetStateMotion(3, id);
+            b.State.SetTouchMotion(id - 0xC);                                      // FUN_021B4034
+            b.State.SetPressedMotion(id);                                          // FUN_021B3FC4
+            b.State.OnStart(4, _unlocked[i] ? Select : Buzz);                      // 0x02155B94 / 0x02155C54
+            b.State.OnFocus = () => FocusIn(index);                                // +0xDC = 0x02155A24
+            b.State.OnBlur = () => FocusOut(index);                                // +0xE0 = 0x02155B28
+            _buttons[i] = b;
+            _labels[i] = _labelGroup.Add(new SpriteWidget(bank, motions, id + 0xC) { Layer = MenuPlane, DrawPrio = 0x20000 });
             _labels[i].SetPixelPosition(it.X, it.Y + 20);
         }
+        _buttons[7].State.OnEnd(0x10, () => _labelGroup.Visible = true);           // 0x02155C8C
         res.Mount("topmenu/galaxy_obj.aar");                                       // nested in topmenu.aar
         var gBank = new DstxBank(res.Read(0x520000, (byte)'@'));
         var gMotions = new AlmtMotionSet(res.Read(0x520000, (byte)'A'));
@@ -131,6 +185,8 @@ public sealed class TopMenuScene : ISceneTask
         _back.SetPixelPosition(BackX, BackY);
         // TopMenu_Add: states 4..7 → 0x510001 (FUN_021B3FC4), 0x10.. → 0x510000 (FUN_021B4034), +0xB1 = 1,
         // key B (FUN_021B77A8), flag-4-cleared handler 0x02155C00 (FUN_021B6760)
+        _back.State.SetIdleMotion(0x510000);                                       // ALWidgetImp::Create 0x021554FC
+        _back.State.SetStateMotion(3, 0x510000);
         _back.State.SetPressedMotion(0x510001);
         _back.State.SetTouchMotion(0x510000);
         _back.State.LockAllOnPress = true;
@@ -144,18 +200,24 @@ public sealed class TopMenuScene : ISceneTask
         _topJp.State.SetTouchMotion(0x530000);                                    // FUN_021B4034(record +8)
         _topJp.State.SetPressedMotion(0x530001);                                  // FUN_021B3FC4(0x530001)
         _topJp.State.OnStart(4, TopJpPressed);                                    // FUN_021B65E8(4, 0x02155C30)
-        _cursor = Math.Clamp(cursor, 0, 7);
-        StartPulse();
+        Info = new CommonInfo(game, 0);                                           // CommonInfo_Create(0, -1, 1, -1)
+        _cursor = _focused = Math.Clamp(cursor, 0, 7);
         game.PlayMusic(2, 0);                                                     // FUN_020734e0(2), FUN_0207361c(2, 0)
         game.Fade.Start(FadeKind.FromBlack, 1);                                   // FUN_02073ebc(2, 1)
         _window = new Scenes.Ov05.Ov05MessageWindow(game, CommWinMessages.Load(p.Assets), AlftFont.Load(p.Assets, "font/jskfont.aft"));
         if ((game.Globals.Save.ProgressFlags & 8) != 0) CheckGalaxies(res);
+        if (!Announce) _menu.State.SetState(_menu, 0x10);
+        _buttons[_cursor].State.SetState(_buttons[_cursor], 1);
+        ShowHelp(_cursor);                                                         // FUN_02155C68
+        _follow.Request(_buttons[_cursor]);
         Chara = new TopMenuChara(game, _stage, ObjPlane, res);                    // TopMenu_CharaCreate (last in TopMenu_Add)
     }
 
     public bool Finished { get; private set; }
     public int Cursor => _cursor;
     public double FocusScale => _buttons[_cursor].Scale / 4096.0;
+    /// <summary>Which buttons are on the screen, and whether the labels are (for tests).</summary>
+    public (int Buttons, bool Labels) Shown => (_buttons.Count(b => b.Visible), _labelGroup.Visible);
 
     public void Update()
     {
@@ -177,7 +239,12 @@ public sealed class TopMenuScene : ISceneTask
                 break;
             case Phase.Announce:
                 _window.Update();
-                if (_window.Closed) _phase = Phase.Menu;                  // FUN_021BAD2C, then unlock + focus
+                if (_window.Closed)                                       // FUN_021BAD2C, then unlock + focus
+                {
+                    _menu.State.SetState(_menu, 1);
+                    _menu.State.SetState(_menu, 0x10);
+                    _phase = Phase.Menu;
+                }
                 break;
             case Phase.Menu:
                 HandleInput();
@@ -192,39 +259,37 @@ public sealed class TopMenuScene : ISceneTask
                 break;
         }
         Chara.Update();
+        _follow.Update(FollowFocus);
         _stage.Update();
+        _skinGlow.Update();
         foreach (var a in _galaxyGlow) a.Update();
+        Info.Update();
         Draw();
     }
 
+    /// <summary>The pad messages as in J Arena's menu (<see cref="Ov03.JArenaTopMenu"/>): B's shortcut and the links (up, down, left,
+    /// right: vfunc 0x160 in that order) on trigger | repeat, A on the trigger.</summary>
     private void HandleInput()
     {
         if (AlWidgetState.InputLockAll) return;                       // FUN_021B712C: DAT_021D5160 = −1 blocks widget input
         var input = _game.Platform.Input;
-        uint trg = (uint)input.Trigger;
-        var it = Items[_cursor];
-        int next = _cursor;
-        if ((trg & 0x3) != 0) next = it.UpDown;            // up / down
-        else if ((trg & 0x8) != 0) next = it.Left;
-        else if ((trg & 0x4) != 0) next = it.Right;
-        if (next != _cursor) Focus(next);
-
+        uint trg = (uint)input.Trigger, trgOrRepeat = trg | _pad.Update((uint)input.Held);
         if (input.TouchTrigger)
         {
             var obj = _stage.HitTest(input.TouchX, input.TouchY, ObjPlane);
             if (obj == _back) { Back(); return; }
             if (obj == _topJp) { _topJp.State.SetState(_topJp, 4); return; }
-            var hit = _stage.HitTest(input.TouchX, input.TouchY, MenuPlane);
-            int i = Array.IndexOf(_buttons, hit);
-            if (i >= 0)
+            if (_stage.HitTest(input.TouchX, input.TouchY, MenuPlane) is SpriteWidget hit && Array.IndexOf(_buttons, hit) is >= 0 and var i)
             {
-                Focus(i);
-                Select();
+                hit.State.SetState(hit, i == _cursor ? 4 : 1);         // FUN_021B6FE4: the focused one is pressed
                 return;
             }
         }
-        if ((trg & 0x10) != 0) Select();                  // A
-        else if ((trg & 0x20) != 0) Back();               // B (widget 0x510000, key 0x20)
+        if ((trgOrRepeat & 0x20) != 0) { Back(); return; }            // B (widget 0x510000, key 0x20)
+        var it = Items[_cursor];
+        int next = (trgOrRepeat & 0x3) != 0 ? it.UpDown : (trgOrRepeat & 0x8) != 0 ? it.Left : (trgOrRepeat & 0x4) != 0 ? it.Right : _cursor;
+        if (next != _cursor) _buttons[next].State.SetState(_buttons[next], 1);
+        else if ((trg & 0x10) != 0) _buttons[_cursor].State.SetState(_buttons[_cursor], 4);   // A
     }
 
     /// <summary>The back widget pressed (touch or B): vfunc 0x15C = FUN_021B6244 → SetState(4) (FUN_021B59A4)
@@ -295,36 +360,57 @@ public sealed class TopMenuScene : ISceneTask
         Chara.RequestChange();
     }
 
-    /// <summary>Focus in (0x02155A24) on the new item, focus out (0x02155B28) on the old one.</summary>
-    private void Focus(int index)
+    /// <summary>0x02155A24: +0x7C and the help message (FUN_02155C68), the pulse from its start; the skin asks to follow
+    /// (<see cref="FocusFollow{T}"/>).</summary>
+    private void FocusIn(int index)
     {
-        if (_cursor <= 7)
-        {
-            _pulseTween?.Stop();
-            if (_pulseTween is not null) _buttons[_cursor].Detach(_pulseTween);
-            _buttons[_cursor].Scale = 0x1000;
-        }
-        _cursor = index;
+        ShowHelp(index);
         StartPulse();
+        _follow.Request(_buttons[index]);
+    }
+
+    private void ShowHelp(int index)
+    {
+        _cursor = _focused = index;
+        try { if (_game.Tables is { } t) Info.Show(BitConverter.ToInt32(t.ReadRange(0x02161098 + (uint)(_unlocked[index] ? index : Items[index].Alt) * 4, 4))); }
+        catch (KeyNotFoundException) { _game.Platform.Log("TopMenu: message table ov00 0x02161098 not exported (re-run jus extract)"); }
+    }
+
+    /// <summary>0x02155B28: scale 1.0, the pulse stops.</summary>
+    private void FocusOut(int index)
+    {
+        if (_pulseTween is { } t)
+        {
+            t.Stop();
+            _buttons[index].Detach(t);
+            _pulseTween = null;
+        }
+        _buttons[index].Scale = 0x1000;
+    }
+
+    /// <summary>0x02155800: the skin goes to the focused button, with SE 0x78/3 unless it is its first time.</summary>
+    private void FollowFocus(SpriteWidget button, bool jump)
+    {
+        if (!jump) _game.Platform.Sound.PlayEffect(0x78, 3);
     }
 
     /// <summary>Focus pulse: a jus_TagIPCT "Scale" controller 1.0 → 0x111E, 30 frames, flags 0 (halved to
     /// 15, ping-pong), repeating; time runs 1..15, then 14..0, evaluated after each step with 'LI'.</summary>
     private void StartPulse()
     {
-        if (_cursor > 7) return;
+        FocusOut(_cursor);
         var b = _buttons[_cursor];
         _pulseTween = b.Attach(Tween.Scale(b, 0x111E, 2 * PulseHalf, 0, repeat: true, from: 0x1000));
+        _skinPulse.Restart();                                          // the ring's controller, FUN_02013AEC
     }
 
+    /// <summary>0x02155C54: locked.</summary>
+    private void Buzz() => _game.Platform.Sound.PlayEffect(0x78, 2);
+
+    /// <summary>0x02155B94.</summary>
     private void Select()
     {
-        if (!_unlocked[_cursor])
-        {
-            _game.Platform.Sound.PlayEffect(0x78, 2);     // 0x02155C54: locked
-            return;
-        }
-        _game.Platform.Sound.PlayEffect(0x78, 0);         // 0x02155B94
+        _game.Platform.Sound.PlayEffect(0x78, 0);
         Leave();
     }
 
@@ -367,12 +453,13 @@ public sealed class TopMenuScene : ISceneTask
         // screens swapped: the main engine (menu) is on the bottom screen
         var menu = p.BottomScreen;
         menu.Clear(0xFF000000);
-        _bg3.DrawAt(menu, 0, 0);                         // BG3, priority 3
+        // BG3, priority 3: top_bg00 hangs on the galaxies' node (FUN_0214F3E0(+0x20, +0x28): vfunc 0xD4, transform parent)
+        _bg3.DrawAt(menu, _galaxyParent.X >> 12, _galaxyParent.Y >> 12);
         _stage.Draw(menu, GalaxyPlane);                  // BG0 = 3D, priority 2 (DrawPrio 0xE0)
         _stage.Draw(menu, MenuPlane);                    // the same layer (0x80 / 0x20)
         _bg2.DrawAt(menu, 0, 0);                         // BG2, priority 1: the frame covers the menu's 3D objects
         _stage.Draw(menu, ObjPlane);                     // OBJs 0x60 / 0x61: priority 1, in front of BG2
         if (_phase == Phase.Announce) _window.Draw(menu);
-        p.TopScreen.Clear(0xFF000000);
+        Info.Draw(p.TopScreen);
     }
 }

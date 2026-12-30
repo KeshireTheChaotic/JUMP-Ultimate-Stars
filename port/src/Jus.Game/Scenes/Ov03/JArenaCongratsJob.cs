@@ -10,10 +10,12 @@ namespace Jus.Game.Scenes.Ov03;
 /// 2026-12-29).
 /// <list type="bullet">
 /// <item>Layers, back to front (tables 0x0215D57C, 0x0215E924, 0x0215E8EC): top info/bg, congra_top00 and the leader's picture
-/// "c" (Common/chr/&lt;name&gt;, character 12 when a file is missing); bottom info/bg, congra00, pictures "b" and "a". The overall
+/// "c" (Common/chr/&lt;name&gt;; the game's data has none); bottom info/bg, congra00, pictures "b" and "a" (character 12 when "a" is
+/// missing). The overall
 /// arena (group 3) has congra_top10 + congra_all_a and congra00.dig with congra10.atm + congra_all_b. info/bg scrolls by
 /// (n / 4, −n / 4) (0x0215B330).</item>
-/// <item>Sprites in front of them (tables 0x0215D5A1 / 0x0215D5F4; [ ] = DrawPrio, higher is further back). Top: 0x891002 [0x19],
+/// <item>Sprites in front of them (tables 0x0215D5A1 / 0x0215D5F4; [ ] = DrawPrio, higher is further back inside a widget group;
+/// the groups are these, 0x881007, the late four and the challenge plate, back to front). Top: 0x891002 [0x19],
 /// 0x881003 [0x15], 0x881000 + group [0x11]; bottom: 0x891001 [0x19], 0x881009 + group [0x17]. Group 3: 0x891000 [0x11] and the
 /// two of bank 0x89.</item>
 /// <item>0x881007 [0x12] comes first; when its motion has ended (0x0215B380) the four of table 0x0215D595 / 0x0215D5D4 follow:
@@ -24,7 +26,8 @@ namespace Jus.Game.Scenes.Ov03;
 /// one colour only).</item>
 /// <item>Task: 0x0215AC60 fade in, auxiliary sequence 0x3A; 0x0215AE24 after 5,000,000 ticks leaves, or announces the challenge;
 /// 0x0215B04C after 3,000,000 more leaves; 0x0215ACA8 ends the job with next 0x1F and cursor = "there is a challenge".</item>
-/// <item>Challenge: plate 0x8C1000 [0x3E] at (128, 80) of the bottom screen, behind the other sprites. FUN_02073F64(8) and
+/// <item>Challenge: plate 0x8C1000 [0x3E] at (128, 80) of the bottom screen, in a widget group of its own,
+/// the last, so in front of the other sprites (seen in melonDS). FUN_02073F64(8) and
 /// FUN_02073FA4(0x11), never stepped, darken both displays by 8/16 (all layers). On the bottom screen window 0 keeps its brightness
 /// (+0x8FD = 0, +0x8FF = 1; both sides show all layers): lines 16..155, 116 wide around +0xEC, rounded at the ends by the line
 /// callbacks 0x0215B270 (lines 16..25, table 0x0215D5C0), 0x0215B1FC (26) and 0x0215B2C4 (147..156, table 0x0215D61C from its
@@ -81,13 +84,13 @@ public sealed class JArenaCongratsJob : IJArenaJob
         var a = VsSceneArt.Bank(r, 0x881000);
         var b = VsSceneArt.Bank(r, 0x891000);
         TileBackground Layer(string dig, string atm) => new(DsigImage.Load(r, dig), AltmMap.Load(r, atm));
-        SpriteWidget Sprite(Stage stage, (DstxBank, AlmtMotionSet) bank, int id, int x, int y, int drawPrio, bool shown = true)
+        SpriteWidget Sprite(Stage stage, (DstxBank, AlmtMotionSet) bank, int id, int x, int y, int drawPrio, bool shown = true, int group = 1)
         {
-            var w = stage.Add(new SpriteWidget(bank.Item1, bank.Item2, id) { DrawPrio = drawPrio << 12, Visible = shown });
+            var w = stage.Add(new SpriteWidget(bank.Item1, bank.Item2, id) { DrawPrio = drawPrio << 12, Visible = shown, DrawGroup = group });
             w.SetPixelPosition(x, y);
             return w;
         }
-        _challenge = Sprite(_bottomStage, VsSceneArt.Bank(r, 0x8C1000), 0x8C1000, 0x80, 0x50, 0x3E, shown: false);
+        _challenge = Sprite(_bottomStage, VsSceneArt.Bank(r, 0x8C1000), 0x8C1000, 0x80, 0x50, 0x3E, shown: false, group: 4);
         if (Group == 3)
         {
             _top = VsSceneArt.Background(r, "JArena/congra_top10");
@@ -97,8 +100,8 @@ public sealed class JArenaCongratsJob : IJArenaJob
             Sprite(_topStage, b, 0x891000, 0x80, 0, 0x11);
             Sprite(_topStage, b, 0x891002, 0x80, 0x60, 0x19);
             Sprite(_bottomStage, b, 0x891001, 0x80, 0x60, 0x19);
-            _late.Add(Sprite(_bottomStage, b, 0x891003, 0x80, 0x80, 0x18));
-            _late.Add(Sprite(_bottomStage, b, 0x891004, 0x80, 0x50, 0x11));
+            _late.Add(Sprite(_bottomStage, b, 0x891003, 0x80, 0x80, 0x18, group: 2));
+            _late.Add(Sprite(_bottomStage, b, 0x891004, 0x80, 0x50, 0x11, group: 2));
         }
         else
         {
@@ -115,9 +118,9 @@ public sealed class JArenaCongratsJob : IJArenaJob
                 catch (FileNotFoundException) { return null; }
                 catch (KeyNotFoundException) { return null; }
             }
-            _portraitTop = TryPortrait(leader, "c");
-            if (_portraitTop is null) { leader = 12; _portraitTop = TryPortrait(leader, "c"); }
+            if (TryPortrait(leader, "a") is null) leader = 12;                 // 0x0215A2D0..0x0215A364: picture "a" decides
             PortraitId = leader;
+            _portraitTop = TryPortrait(leader, "c");                           // 0x0215A3E0: may be missing (no character has one)
             _portraitBottomA = TryPortrait(leader, "a") ?? throw new InvalidDataException("Missing congratulations portrait a");
             _portraitBottomB = TryPortrait(leader, "b") ?? throw new InvalidDataException("Missing congratulations portrait b");
             Sprite(_topStage, a, 0x881000 + Group, 0x80, 0, 0x11);
@@ -126,11 +129,11 @@ public sealed class JArenaCongratsJob : IJArenaJob
             Sprite(_bottomStage, b, 0x891001, 0x80, 0x60, 0x19);
             Sprite(_bottomStage, a, 0x881009 + Group, 0x80, 0xAC, 0x17);
             _palette = new(_bottom.Image, 0xC1, 12, 0) { P16 = 8, P17 = 10, Dir19 = 1 };
-            _intro = Sprite(_topStage, a, 0x881007, 0x80, 0x70, 0x12);
-            _late.Add(Sprite(_topStage, a, 0x881008, 0x80, 0x98, 0x13, shown: false));
-            _late.Add(Sprite(_topStage, a, 0x881004 + Group, 0x80, 0x54, 0x14, shown: false));
-            _late.Add(Sprite(_bottomStage, a, 0x88100C, 0x80, 0x74, 0x16, shown: false));
-            _late.Add(Sprite(_bottomStage, a, 0x88100D, 0x80, 0x8C, 0x18, shown: false));
+            _intro = Sprite(_topStage, a, 0x881007, 0x80, 0x70, 0x12, group: 2);
+            _late.Add(Sprite(_topStage, a, 0x881008, 0x80, 0x98, 0x13, shown: false, group: 3));
+            _late.Add(Sprite(_topStage, a, 0x881004 + Group, 0x80, 0x54, 0x14, shown: false, group: 3));
+            _late.Add(Sprite(_bottomStage, a, 0x88100C, 0x80, 0x74, 0x16, shown: false, group: 3));
+            _late.Add(Sprite(_bottomStage, a, 0x88100D, 0x80, 0x8C, 0x18, shown: false, group: 3));
         }
         ChallengeId = ArenaChallenge.Prepare(_game, Group);                   // 0x021C5498; +1 = its result
         _game.Platform.Sound.FadeOutMusic(8);

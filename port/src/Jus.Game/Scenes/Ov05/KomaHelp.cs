@@ -73,7 +73,7 @@ public sealed class KomaHelp
         var res = new ResourceManager(game.Platform.Assets);
         res.Mount("deckmake/deckmake.aar");
         res.Mount(Str(U32(0x0217017Cu)));                                      // DAT_0217017C
-        _info = new CommonInfo(game, 0x15, -1, 0, engine: 0);
+        _info = new CommonInfo(game, 0x15, character: 0, title: -1, engine: 0);   // func_0x021BCF1C(0x15, −1, 0, 0)
         var bank = VsSceneArt.Bank(res, 0x840000);
         _skin = new SpriteActor(bank.Item1, bank.Item2, 0x840000);
         // CommonPaletteAnime_Create(palette, 1, 2, 5, 0x80); +0x16 = +0x18 = 0x7400, +0x1A = 0x20, +0x1C = 3, +0x1B = 1

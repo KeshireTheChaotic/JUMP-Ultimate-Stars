@@ -165,7 +165,7 @@ public sealed class CommuMenuTopPage : ISceneTask
         ApplyNcl(baseImg, res.Read("Commu/com_bg.ncl"));
         _baseBg = new TileBackground(baseImg, AltmMap.Load(res, "info/bg.atm"));
         _topRight = new TileBackground(DsigImage.Load(res, "Commu/top_right.dig"), AltmMap.Load(res, "Commu/top_right.atm"));
-        HelpPanel = new CommonInfo(game, 9, title: 0);                          // CommonInfo_Create(9, 0, 1, -1)
+        HelpPanel = new CommonInfo(game, 9, title: 0, background: baseImg);                          // CommonInfo_Create(9, 0, 1, -1)
         if (game.Tables?.CommuTopInfo is null)
             p.Log("CommuMenuTop: help message tables unavailable (ov07 0x02168A20/0x02168A3C); re-run jus extract");
 

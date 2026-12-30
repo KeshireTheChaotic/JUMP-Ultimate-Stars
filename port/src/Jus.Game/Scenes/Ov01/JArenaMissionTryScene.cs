@@ -11,7 +11,11 @@ namespace Jus.Game.Scenes.Ov01;
 /// FUN_02152680: apply the selected mission, then fade and exit with 0x100 | cursor.
 /// The original swaps the DS engines (0x021504F0); list on bottom, detail on top.
 /// The list is an engine list (<see cref="ListCursor"/>; wraps, pages overlap by one row) with the scroll bar 0x02151C90, which is
-/// there only for more than six missions (+0x114). Exact slide and palette-controller timing remain open.
+/// there only for more than six missions (+0x114).
+/// Window 0 (0x021504F0, moved with the sliding list by 0x02151838) is 0xE8 wide on the lines 0x1F..0xA8. Inside it only the rows'
+/// layers (BG3, whose picture JArena/mis00 is not in the game's data, and the 3D texts and icons) and the sprites are shown, outside it info/bg, JArena/mis01 and the
+/// sprites; so the unused rows are black. The cursor is the widget skin 0x871001 (0x02151BF8) at (0x6E, 7) of the focused row, its
+/// colours 0x11..0x13 pulse (0x02151AC8); it stays at the first row when there are no missions.
 /// </summary>
 public sealed class JArenaMissionTryScene : ISceneTask
 {
@@ -22,6 +26,8 @@ public sealed class JArenaMissionTryScene : ISceneTask
     private readonly DstxBank _rowBank;
     private readonly AlftFont _font;
     private readonly TileBackground _listBg, _detailBg, _list, _detail;
+    private readonly SpriteActor _title, _cursor, _new;
+    private readonly PaletteAnimation _pulse;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _listIcons, _detailIcons, _markers, _header, _buttons, _recordDigits;
     private readonly PadRepeat _repeat = new();
     private readonly int[] _ids;
@@ -29,7 +35,13 @@ public sealed class JArenaMissionTryScene : ISceneTask
     private readonly ListCursor _rows = new(VisibleRows) { Overlap = 1 };
     private readonly ScrollBar _bar = new(VisibleRows * RowHeight - 9, 10, 0x20)        // 0x02151C90, thumb motion 4 at (8, 0x10)
         { X = ListX + 0xE8, Y = ListY, Box = (0, 0, 0x10, VisibleRows * RowHeight - 9), ThumbBox = (0, 0, 0x10, 0x20) };
-    private int _phase, _frame, _exit, _slide;
+    /// <summary>The top screen's texts are children of a node at (0, 2) (0x02150ACC).</summary>
+    private const int TextLine = 2;
+    private const int WindowTop = 0x1F, WindowBottom = 0xA9, WindowWidth = 0xE8;
+    /// <summary>Both panels slide in from the start on, 'LI' in 8 frames (0x02150ACC): the list from x −0x100, the top panel
+    /// from 0xC0.</summary>
+    private int _slide = 9;
+    private int _phase, _frame, _exit;
     public bool Finished { get; private set; }
     public bool InputEnabled => _phase == 1;
     public IReadOnlyList<int> MissionIds => _ids;
@@ -59,6 +71,10 @@ public sealed class JArenaMissionTryScene : ISceneTask
         _rowBank = new DstxBank(_rowRaw);
         _markers = VsSceneArt.Bank(res,0x870000);
         _header = VsSceneArt.Bank(res,0x871000);
+        _title = new SpriteActor(_header.Bank,_header.Motions,0x871000) { X=128 };
+        _cursor = new SpriteActor(_header.Bank,_header.Motions,0x871001);
+        _new = new SpriteActor(_markers.Bank,_markers.Motions,0x870008);
+        _pulse = new(_header.Bank.Texture,0x11,3,5) { P16 = 0x8DF, P18 = 0, P1A = 0x1E, Flags1C = 1 };   // 0x02151AC8
         _listIcons = VsSceneArt.Bank(res,0xA00000);
         _detailIcons = VsSceneArt.Bank(res,0xA01000);
         _buttons = VsSceneArt.Bank(res,0x510000);
@@ -89,10 +105,11 @@ public sealed class JArenaMissionTryScene : ISceneTask
         var input = _game.Platform.Input;
         uint keys = (uint)input.Trigger | _repeat.Update((uint)input.Held);
         ++_frame;
+        if (_slide > 0) --_slide;
         var bar = _bar.Touch(input,_phase != 1);
         if (_phase == 0)
         {
-            if (_game.Fade.Step()) { _phase = 1; _slide = 8; }
+            if (_game.Fade.Step()) _phase = 1;
         }
         else if (_phase == 2)
         {
@@ -105,7 +122,6 @@ public sealed class JArenaMissionTryScene : ISceneTask
         }
         else
         {
-            if (_slide > 0) --_slide;
             _rows.Keys(keys);
             if ((input.Trigger & PadButtons.B) != 0) Leave(false);
             else if ((input.Trigger & PadButtons.A) != 0) Leave(true);
@@ -126,6 +142,9 @@ public sealed class JArenaMissionTryScene : ISceneTask
             }
         }
         _bar.Place(_rows.Top,_ids.Length,VisibleRows);
+        _title.Update();
+        _new.Update();
+        _pulse.Update();
         Draw();
     }
     private static byte[] Cstr(ReadOnlySpan<byte> d)
@@ -144,6 +163,9 @@ public sealed class JArenaMissionTryScene : ISceneTask
         int o = id*16 + line*4;
         return Cstr(_ruleText.AsSpan(o+BinaryPrimitives.ReadInt32LittleEndian(_ruleText.AsSpan(o))));
     }
+    /// <summary>The line at which a row's block appears. Its layer takes the first block's position &amp; 7 as its scroll
+    /// (0x02040250, +0x954), and a block goes to the tile of position + scroll: 0x21 + 24·n is shown two lines higher.</summary>
+    private static int BlockLine(int y) => (y+(ListY&7)>>3<<3)-(ListY&7);
     private static void Icon((DstxBank Bank, AlmtMotionSet Motions) b, int baseId, int series, int x, int y, IScreen screen)
     {
         int id = baseId + series;
@@ -157,22 +179,25 @@ public sealed class JArenaMissionTryScene : ISceneTask
         _listBg.ScrollY = _detailBg.ScrollY = _frame>>2;
         _listBg.Draw(p.BottomScreen);
         _detailBg.Draw(p.TopScreen);
-        int x = _slide*32;
+        int x = _slide*32, tx = _slide*24;
         _list.DrawAt(p.BottomScreen,-x,0);
-        _detail.DrawAt(p.TopScreen,x,0);
-        VsSceneArt.Draw(_header,0x871000,128,0,p.BottomScreen);
+        _detail.DrawAt(p.TopScreen,tx,0);
+        int right = WindowWidth-Math.Min(x,0xE0);     // in the slide's first frame the window is already one step ahead (melonDS)
+        if (right > 0) Gfx.Fill(p.BottomScreen,0,WindowTop,right,WindowBottom-WindowTop,0xFF000000);
+        _title.Draw(p.BottomScreen);
         VsSceneArt.Draw(_buttons,0x510000,256,192,p.BottomScreen);
         for (int row=0; row<VisibleRows && _rows.Top+row<_ids.Length; row++)
         {
             int i = _rows.Top+row, id=_ids[i], y=ListY+row*RowHeight;
             var rec = _missions.Record(id);
-            int cell = i==_rows.Row ? 1 : 0;
-            DstxBgBlock.Draw(p.BottomScreen,_rowBank,cell,DstxBgBlock.ReadEntry(_rowRaw,cell),-x,y,_rowBank.Texture.Palette);
+            DstxBgBlock.Draw(p.BottomScreen,_rowBank,0,DstxBgBlock.ReadEntry(_rowRaw,0),-x,BlockLine(y),_rowBank.Texture.Palette);
             Icon(_listIcons,0xA00000,rec[0x74]-1,14-x,y+8,p.BottomScreen);
             VsSceneArt.Text(_font,Cstr(rec[..0x20]),p.BottomScreen,26-x,y,6);
             VsSceneArt.Draw(_markers,(sbyte)rec[0x77]==-1 ? 0x87000A : 0x870009,203-x,y+7,p.BottomScreen);
-            if (IsNew(id)) VsSceneArt.Draw(_markers,0x870008,14-x,y+8,p.BottomScreen);
+            if (IsNew(id)) { (_new.X,_new.Y) = (14-x,y+8); _new.Draw(p.BottomScreen); }
         }
+        (_cursor.X,_cursor.Y) = (ListX+0x6E-x,ListY+Math.Max(0,_rows.Row-_rows.Top)*RowHeight+7);
+        _cursor.Draw(p.BottomScreen);
         if (_bar.Visible)
         {
             VsSceneArt.Draw(_header,0x871002,_bar.X+8-x,_bar.Y+10,p.BottomScreen);
@@ -182,27 +207,27 @@ public sealed class JArenaMissionTryScene : ISceneTask
         if (SelectedMission < 0) return;
         var r = _missions.Record(SelectedMission);
         int series = r[0x74]-1;
-        Icon(_detailIcons,0xA01000,series,14+x,17,p.TopScreen);
-        VsSceneArt.Text(_font,Title(series),p.TopScreen,24+x,8,4);
-        VsSceneArt.Text(_font,Cstr(r[..0x20]),p.TopScreen,24+x,40,6);
+        Icon(_detailIcons,0xA01000,series,14+tx,17,p.TopScreen);
+        VsSceneArt.Text(_font,Title(series),p.TopScreen,24+tx,8+TextLine,4,tiles:true);
+        VsSceneArt.Text(_font,Cstr(r[..0x20]),p.TopScreen,24+tx,40+TextLine,6,tiles:true);
         int line=0;
         if (r[0x20]!=0 || r[0x48]!=0)
         {
             for (int i=0;i<2;i++,line++)
-                VsSceneArt.Text(_font,Cstr(r.Slice(0x20+i*0x28,0x28)),p.TopScreen,16+x,56+line*16,0);
+                VsSceneArt.Text(_font,Cstr(r.Slice(0x20+i*0x28,0x28)),p.TopScreen,16+tx,56+TextLine+line*16,0,tiles:true,width:0x100);
         }
         for (int i=0;i<3;i++,line++)
-            VsSceneArt.Text(_font,Rule(r[0x76],i),p.TopScreen,16+x,56+line*16,0);
+            VsSceneArt.Text(_font,Rule(r[0x76],i),p.TopScreen,16+tx,56+TextLine+line*16,0,tiles:true,width:0x100);
 
         for(int place=0;place<3;place++)
-            DrawRecord(place,_rules.TimeKind(r[0x76]),JArenaMissionResultScene.ReadRecord(_save,SelectedMission,place).Value,x,p.TopScreen);
+            DrawRecord(place,_rules.TimeKind(r[0x76]),JArenaMissionResultScene.ReadRecord(_save,SelectedMission,place).Value,tx,p.TopScreen);
     }
 
-    // FUN_02151F2C, base positions table 0x02169CF0. The first record uses large digits.
+    // FUN_02151F2C, base positions table 0x02169CF0; the digits are children at y 8 or 6 (0x02150ACC). The first record uses large digits.
     private void DrawRecord(int place,int kind,int value,int slide,IScreen screen)
     {
         bool first=place==0;
-        int x=(first?55:174)+slide,y=place==0?165:place==1?154:171;
+        int x=(first?55:174)+slide,y=place==0?165+8:place==1?154+6:171+6;
         int b=0x861000+(first?0:13);
         int spacing=first?12:8,sep=first?8:6;
         void S(int id,int dx)=>VsSceneArt.Draw(_recordDigits,id,x+dx,y,screen);

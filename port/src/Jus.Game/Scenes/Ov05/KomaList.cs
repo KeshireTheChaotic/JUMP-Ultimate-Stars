@@ -237,9 +237,15 @@ public sealed class KomaList
     public void Disable() => _containerDisabled = true;
     /// <summary>FUN_0214FE78: +0xA8 = 0 on both.</summary>
     public void Enable() => _containerDisabled = false;
+    /// <summary>Another root group (KomaHelp, a message window from its slide on) took the focus: the list's skin is gone until
+    /// <see cref="FocusList"/> (compared with the original in melonDS, 2026-12-29).</summary>
+    public bool FocusLost { get; set; }
+    private bool _frameShown;
+
     /// <summary>FUN_0214FE9C: focus the container and the list (func_0x021B6214(…, 1)).</summary>
     public void FocusList()
     {
+        FocusLost = false;
         _kind6Disabled = false;                                        // +0xE4 FUN_02151650: func_0x021B65E0(+0x88)
         FocusTaken?.Invoke();
         _list.State.SetState(_list, 1);
@@ -756,14 +762,14 @@ public sealed class KomaList
     /// <summary>Native list cursor sprite and rows; mode 1 uses inline glyphs and the recovered list viewport.</summary>
     public void Draw(IScreen s,bool focused=true)
     {
-        int y0 = ListY + (Cursor - ScrollRow) * RowHeight;
+        _frameShown = focused && !FocusLost;
         for (int r = 0; r < VisibleRows + 1; r++)
         {
             int i = ScrollRow + r;
             if (i >= _entries.Count) break;
             int y = ListY + i * RowHeight - Scroll;
             if (y + RowHeight <= ListY || y >= ListY + ListHeight) continue;
-            var canvas = new TextCanvas(_font, ListWidth, RowHeight)
+            var canvas = new TextCanvas(_font, ListWidth, RowHeight, tiles: true)
             {
                 PaletteIndex = _mode == 0 ? (Available(_entries[i]) ? 1 : 0) * 5 + 1 : 6,   // FUN_0215152C, else FUN_02150AF0: vfunc 0xA8(6)
             };
@@ -776,10 +782,16 @@ public sealed class KomaList
             }
             else {canvas.Print(RowText(k));canvas.DrawClipped(s,ListX,y,ListX,ListY,ListX+ListWidth,ListY+ListHeight);}
         }
-        if(focused&&_focusArt!=null&&_entries.Count>0&&y0>=ListY&&y0+RowHeight<=ListY+ListHeight)
-        {
-            _focusArt.X=ListX+114;_focusArt.Y=y0+8;_focusArt.DrawClipped(s,ListX,ListY,ListX+ListWidth,ListY+ListHeight);
-        }
+    }
+
+    /// <summary>The focused row's frame, a sprite of its own (0x0215019C) 2 px wider than the rows; over the tab row's map, which the
+    /// first row's frame reaches into.</summary>
+    public void DrawFocus(IScreen s)
+    {
+        int y0 = ListY + (Cursor - ScrollRow) * RowHeight;
+        if (!_frameShown || _focusArt is null || _entries.Count == 0 || y0 < ListY || y0 + RowHeight > ListY + ListHeight) return;
+        (_focusArt.X, _focusArt.Y) = (ListX + 114, y0 + 8);
+        _focusArt.Draw(s);
     }
 
     /// <summary>The bottom buttons and the scroll bar: sprites in front of the panels' frame map

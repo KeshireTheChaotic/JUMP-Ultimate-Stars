@@ -202,7 +202,7 @@ public sealed class VsCallScene : ISceneTask
     }
     private static void Text(AlftFont f,byte[] text,IScreen screen,int x,int y)
     {
-        var canvas=new TextCanvas(f,120,16){Alignment=2};canvas.Print(text);canvas.Draw(screen,x,y);
+        var canvas=new TextCanvas(f,120,16);canvas.Print(text);canvas.Draw(screen,x,y);
     }
 }
 

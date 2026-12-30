@@ -191,7 +191,7 @@ public sealed class JGalaxyClearList
             }
             else
             {
-                var c = new TextCanvas(font, 0xE0, 0x18) { PaletteIndex = 6, CursorX = TextX & 7, CursorY = 2 };
+                var c = new TextCanvas(font, 0xE0, 0x18, tiles: true) { PaletteIndex = 6, CursorX = TextX & 7, CursorY = 2 };
                 c.Print(s);
                 _bgTexts.Add((c, TextX & ~7, y));
                 _canvases.Add(c);

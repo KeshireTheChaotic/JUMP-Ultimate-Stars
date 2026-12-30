@@ -68,7 +68,7 @@ public sealed class CommuWiFiMenuPage : CommuPage
         _cursor.Visible = false;
         AddGlow(0x810000, 0x21, 0xF);
 
-        Info = new CommonInfo(game, 0xC, title: 0);                                    // CommonInfo_Create(0xC, 0, 1, -1)
+        Info = new CommonInfo(game, 0xC, title: 0, background: BaseImage);                                    // CommonInfo_Create(0xC, 0, 1, -1)
         ShowInfo();
         _follow.Request(Focused);
         _wifi?.Window.Attach(new CommuWindow(Window), 0, false);                       // 0x021A3228(window, 0, 0)

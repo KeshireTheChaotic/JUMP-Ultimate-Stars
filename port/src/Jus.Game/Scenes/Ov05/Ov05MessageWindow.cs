@@ -198,6 +198,8 @@ public sealed class Ov05MessageWindow
 
     /// <summary>FUN_021bad2c: +0xA7 once the window has slid out, 0 while a request is pending.</summary>
     public bool Closed => !_requested && _closed;
+    /// <summary>The window's buttons hold the input focus: from the slide on (FUN_021BB6DC) until another group takes it.</summary>
+    public bool TakesFocus => _state is not (State.Idle or State.Setup);
 
     /// <summary>One frame of the window task.</summary>
     public void Update()=>Update(_game.Platform.Input);
@@ -324,7 +326,7 @@ public sealed class Ov05MessageWindow
             int end = Array.IndexOf(text, (byte)0);
             int width = ((end < 0 ? text.Length : end) / 2 * 12 + 7) & ~7;
             if (width == 0) continue;
-            var canvas = new TextCanvas(_font, width, 16) { Background = TileBackground.Black };
+            var canvas = new TextCanvas(_font, width, 16, tiles: true) { Background = TileBackground.Black };
             canvas.Print(text);
             canvas.Draw(_windowLayer, x0 + 8, y0 + (tall ? 0x10 : 8) + i * 16);
         }

@@ -412,7 +412,7 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
 | State | Address | What it does |
 |---|---|---|
 | fade-in | 0x0214DAA4 / 0x0214DAC0 / 0x0214DB94 → 0x0214DADC | waits for the fade; FUN_0214D9C8 (top display blend + stage music, table +6), marker, start demo FUN_02153108, FUN_0215FAA8(0) |
-| start demo | 0x0214DB20 | waits 0x0217296D, then FUN_0214DA44 (enable HUD/markers/players +0xF5) |
+| start demo | 0x0214DB20 | waits 0x0217296D, then FUN_0214DA44 (enable HUD/markers/players +0xF5; +0xF5 only gates attacks, FUN_02159D7C, so walking and jumping work before the start) |
 | pause wait | 0x0214DB60 | waits 0x0217296C, then the main state |
 | main | 0x0214DBCC (Thumb) | frame counter 0x020A0F10; hit-stop counter work +0x168 (FUN_02083810(1), FUN_02162D18, FUN_0216AC78, FUN_02168CCC, per-player FUN_02156F6C) or the normal frame (FUN_02083810(0), map FUN_02162D28, shots FUN_0216ACA0, obj ctrl FUN_02168CE0, players FUN_02156F6C(.., 0)); rule check `work[0]()` (FUN_0214F948); on end: FUN_0214F938, pause off, KO state 0x0214DDBC; comm error FUN_0214DEEC |
 | KO / end | 0x0214DDBC … → FUN_0214DF14 | stop the main task, sleep the world task |
@@ -421,6 +421,12 @@ index), players 1.. from (+0x20+i, +0x24+i) of a second block; each through FUN_
 | fade wait | 0x0214DFB0 | code 0 and rule result (FUN_0214F950) 0 → code 4 |
 | cleanup | 0x0214DFFC | destroys everything in reverse |
 | leave | 0x0214E11C | director +8 = work +0x164; music fade FUN_0207367C(0), FUN_020735E4 |
+
+Compared with the original in melonDS (2026-12-29):
+- The world (battle +0x140) sleeps for good from the KO frame (0x0214DE1C) or FUN_0214DF14 on: characters, camera, items, shots, markers, deck and HUD window stop, and the window never slides out. Port: `BattleFlow.WorldAsleep`.
+- The start and end strips (0x02153570 / 0x021536D8) run along the screen until counter 0x6B, then leave up and down (FUN_02153684).
+- Marker task FUN_021686D8 (0x84000) runs before the characters, so it shows their last positions with the last camera. The local player's marker pulses from the start demo on (FUN_021683B8 at 0x0214DAFE) until the battle begins (FUN_021683E4 at 0x0214DB3C). Rules of FUN_02150F68 show symbol counts instead of ranks.
+- The HUD bars use the texture's palette 1 (part list +0x28, 0x0215537C); their quads are placed by `Engine/FlatPolygon.cs`.
 
 Exit codes (work +0x164): 0 battle over (result ≠ 0); 1 quit (pause case 5, comm error FUN_0214DEEC);
 2 deck select (pause cases 6/7); 3 retry (pause case 8; also FUN_0214EA40 when 0x020AFF4A changes);

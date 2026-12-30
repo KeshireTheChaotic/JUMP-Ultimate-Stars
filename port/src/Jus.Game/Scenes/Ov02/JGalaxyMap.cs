@@ -8,8 +8,9 @@ namespace Jus.Game.Scenes.Ov02;
 /// (JGalaxyPlanet FUN_02151C64 → FUN_02043264(1)), so it is on the top screen.
 ///
 /// JGalaxyMap_Create 0x02150B4C:
-/// - BG3 (8bpp, priority 3) = jgalaxy/map0N.dig/.atm (FUN_02156D08), N = the number of reachable galaxies
-///   (<see cref="JGalaxyRules.ReachableGalaxies"/>).
+/// - BG3 (8bpp, priority 3) = jgalaxy/map0N.dig/.atm (FUN_02156D08), picked from the table 0x0215C108
+///   (<see cref="JGalaxyTables.Maps"/>) by the number of reachable galaxies (<see cref="JGalaxyRules.ReachableGalaxies"/>):
+///   map00 up to two, then map01 and map02.
 /// - Sprites from bank 0x50000 (jgalaxy/map_obj.aar) on display 0x0203B3F4, children of one node, by
 ///   motion id and draw priority (higher = further back):
 ///   title 0x50000 + g (0xE1) slides from (−128, 0) to (0, 0) ("Position" IPMV, 8 frames, flags 3);
@@ -33,16 +34,16 @@ public sealed class JGalaxyMap
     private bool _shown;                          // +0x21
 
     public int Reachable { get; }                 // +0x22
-    public int MapIndex => Reachable;
+    public string MapName { get; }
     public SpriteWidget Title => _title;
     public IReadOnlyList<SpriteWidget> Dots { get; }
 
-    public JGalaxyMap(ResourceManager res, JGalaxyRules rules)
+    public JGalaxyMap(ResourceManager res, JGalaxyRules rules, JGalaxyTables tables)
     {
         _rules = rules;
         Reachable = rules.ReachableGalaxies();
-        string map = $"jgalaxy/map0{Math.Min(Reachable, 2)}";
-        _bg = new TileBackground(DsigImage.Load(res, map + ".dig"), AltmMap.Load(res, map + ".atm"));
+        MapName = tables.Maps[Reachable];
+        _bg = new TileBackground(DsigImage.Load(res, MapName + ".dig"), AltmMap.Load(res, MapName + ".atm"));
         res.Mount("jgalaxy/map_obj.aar");
         var bank = new DstxBank(res.Read(0x50000, (byte)'@'));
         var motions = new AlmtMotionSet(res.Read(0x50000, (byte)'A'));

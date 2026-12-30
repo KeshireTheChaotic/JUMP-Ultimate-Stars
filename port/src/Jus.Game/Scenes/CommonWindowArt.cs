@@ -54,7 +54,7 @@ internal sealed class CommonWindowArt
         for (int i = 0; i < lineCount; i++)
         {
             byte[] line = lineText(i);
-            _lines[i] = new TextCanvas(_font, (line.Length >> 1) * 0xC, 0x10);
+            _lines[i] = new TextCanvas(_font, (line.Length >> 1) * 0xC, 0x10, tiles: true);
             _lines[i].Print(line);
         }
 

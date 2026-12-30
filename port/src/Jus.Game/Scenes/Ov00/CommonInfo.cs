@@ -61,8 +61,10 @@ public sealed class CommonInfo
     public int Character { get; private set; }
 
     /// <summary>CommonInfo_Create(icon, title, 1, character): <paramref name="character"/> = -1 takes the
-    /// save's +0x8DE. Title -1 keeps the archive's original tile maps.</summary>
-    public CommonInfo(JusGame game, int icon, int character = -1, int title = -1, int engine = 1)
+    /// save's +0x8DE. Title -1 keeps the images' own colours. <paramref name="background"/>: the scene's own "info/bg.dig". Images
+    /// are shared by name (0x02035C90, upper and lower case differ), so the title's colours go into the scene's background too;
+    /// ov03's scenes load "Info/bg.dig" instead, a second copy that keeps its colours.</summary>
+    public CommonInfo(JusGame game, int icon, int character = -1, int title = -1, int engine = 1, DsigImage? background = null)
     {
         _game = game;
         _engine=engine;
@@ -71,19 +73,20 @@ public sealed class CommonInfo
         _res = new ResourceManager(game.Platform.Assets);
         _names = _res.Read("bin/infoname.bin");                          // FUN_021BD4D4(infoname), vfunc 0x2C(0)
         _res.Mount("info/info.aar");
-        _bg = new TileBackground(DsigImage.Load(_res, "info/bg.dig"), AltmMap.Load(_res, "info/bg.atm"));
+        _bg = new TileBackground(background ?? DsigImage.Load(_res, "info/bg.dig"), AltmMap.Load(_res, "info/bg.atm"));
         _win = new TileBackground(DsigImage.Load(_res, "info/win.dig"), AltmMap.Load(_res, "info/win.atm"));
         if (title >= 0)
         {
             if (game.Tables?.CommonInfoTitles is { } titles && title < titles.Background.Length / 0x1E && title < titles.Window.Length / 0x1E)
             {
-                CopyTitle(_bg.Map, titles.Background, title, 0xD1);
-                CopyTitle(_win.Map, titles.Window, title, 0xE1);
+                SetTheme(_bg.Image, titles.Background, title, 0xD1);
+                SetTheme(_win.Image, titles.Window, title, 0xE1);
             }
             else game.Platform.Log($"CommonInfo: title {title} unavailable (ov12 0x021D0140/0x021D019A); re-run jus extract");
         }
         _font = new AlftFont(_res.Read("font/jskfont.aft"));
-        for (int i = 0; i < 3; i++) _lines[i] = new TextCanvas(_font, 0xE0, 0x10) { PaletteIndex = 0 };  // vfunc 0xA8(0)
+        // engine 0: texts of the 3D layer (jus_Display_Main3D, FUN_021CAA0C); engine 1: ALTextDS::Create on a BG layer
+        for (int i = 0; i < 3; i++) _lines[i] = new TextCanvas(_font, 0xE0, 0x10, tiles: engine != 0) { PaletteIndex = 0 };  // vfunc 0xA8(0)
         _res.Mount("info/icon.aar");
         _res.Mount("info/mess.aar");
         _iconBank = new DstxBank(_res.Read(0x700000, (byte)'@'));
@@ -95,11 +98,13 @@ public sealed class CommonInfo
         StartSlide();
     }
 
-    // CommonInfo_Create 0x021BCF1C calls FUN_02029C68 to copy 15 halfwords into each map.
-    private static void CopyTitle(AltmMap map, byte[] titles, int title, int start)
+    /// <summary>CommonInfo_Create 0x021BCF1C → FUN_02029C68(palette, colours, first, 15): the colours of an area (0 = communication,
+    /// 1 = J Arena) over those of the image (compared with the original in melonDS, 2026-12-29).</summary>
+    private static void SetTheme(DsigImage image, byte[] titles, int title, int first)
     {
         for (int i = 0; i < 15; i++)
-            map.Entries[start + i] = BinaryPrimitives.ReadUInt16LittleEndian(titles.AsSpan(title * 0x1E + i * 2, 2));
+            image.Palette555[first + i] = BinaryPrimitives.ReadUInt16LittleEndian(titles.AsSpan(title * 0x1E + i * 2, 2));
+        image.Refresh();
     }
 
     /// <summary>The message currently requested (+0x48).</summary>

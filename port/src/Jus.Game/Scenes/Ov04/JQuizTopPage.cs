@@ -56,7 +56,7 @@ public sealed class JQuizTopPage : JQuizPage
         _cursor.Visible = false;
         Glows.Add(new PaletteAnimation(Bank(0x810000).Bank.Texture, 0x11, 2, 5) { P16 = 0x7FFF, P18 = 0, P1A = 0x1E, Dir1B = 1, Flags1C = 1 });
 
-        Info = new CommonInfo(game, 0x12, title: 2);                                  // CommonInfo_Create(0x12, 2, 1, -1)
+        Info = new CommonInfo(game, 0x12, title: 2, background: BaseImage);                                  // CommonInfo_Create(0x12, 2, 1, -1)
         SetFocus(item);
         Game.Fade.Start(FadeKind.FromBlack, 1);
         Run(Fade());                                                                  // 0x021520DC

@@ -44,6 +44,14 @@ public sealed class VsStageSelectScene : ISceneTask
     private bool _locked;                                       // +0xA8 of the root widget +0x48
     public int ScrollRow=>_rows.Top;
     public ScrollBar ListBar => _scrollBar;
+    /// <summary>A button (0x02160E08) from the records 0x02169E28: on the preview's page Y and START (records 1, 2), on the list's B, Y,
+    /// START and SELECT (3..6). Its box is (−0x30, −0x10)–(0, 0); a press shows the pressed motion with all input locked, and the
+    /// handler runs when that motion has ended (0x021B6760, flag 4).</summary>
+    private readonly record struct PageButton(int X, int Y, int Motion, int Pressed, PadButtons Key);
+    private readonly PageButton[] _records;
+    private SpriteActor? _pressed;
+    private int _pressedRecord;
+    private bool _toPreview;                                    // +0xB2 bit 0: the page the fade 0x021617F0 leads to
     public bool PreviewOnBottom=>_scrollPreview;
     public bool SmallMap=>_staticPreview;
     public bool Finished { get; private set; }
@@ -67,8 +75,10 @@ public sealed class VsStageSelectScene : ISceneTask
         res.Mount("Common/title_icon_2d.aar");
         res.Mount("Common/button.aar");
         _info = VsSceneArt.Background(res, "info/bg", _group ? "commu/com_bg.ncl" : "JArena/arena_bg.ncl");
-        _list = VsSceneArt.Background(res, "stageselect/st_sel00", _group ? "stageselect/st_t_sel01.ncl" : null);
-        _frame = VsSceneArt.Background(res, "stageselect/st_sel01", _group ? "stageselect/st_t_sel00.ncl" : null);
+        // 0x0215FC68 gives each picture the other one's palette file: st_sel01 loads st_t_sel00.ncl, which only has colours in palette
+        // 11, and st_sel00 st_t_sel01.ncl with palette 12. Both layers share the BG palette memory, so each picture gets its own again.
+        _list = VsSceneArt.Background(res, "stageselect/st_sel00", _group ? "stageselect/st_t_sel00.ncl" : null);
+        _frame = VsSceneArt.Background(res, "stageselect/st_sel01", _group ? "stageselect/st_t_sel01.ncl" : null);
         _icons = VsSceneArt.Bank(res, 0xA01000);
         _title = VsSceneArt.Bank(res, 0x810000);
         _objects = VsSceneArt.Bank(res, 0x800000);
@@ -76,6 +86,14 @@ public sealed class VsStageSelectScene : ISceneTask
         _cursorPulse=new PaletteAnimation(_objects.Bank.Texture,0x11,3,5){P16=0x8df,P18=0,P1A=30,Flags1C=1};
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
+        _records = new PageButton[7];
+        PadButtons[] keys = [PadButtons.B, PadButtons.Y, PadButtons.Start, PadButtons.B, PadButtons.Y, PadButtons.Start, PadButtons.Select];
+        for (int i = 0; i < 7; i++)
+        {
+            var r = tables.ReadRange(0x02169E28u + (uint)i * 0x18, 0x18);
+            int V(int o) => BinaryPrimitives.ReadInt32LittleEndian(r.AsSpan(o));
+            _records[i] = new(V(0), V(4), V(8), V(0xC), keys[i]);
+        }
         _names = res.Read("bin/stage.bin");
         var save = game.Globals.Save.Image.Data;
         // DAT_020B0C94 = save + 0x9DC; 0x02161DF4, 36 possible entries.
@@ -116,6 +134,55 @@ public sealed class VsStageSelectScene : ISceneTask
 
     /// <summary>The button 0x02161BAC.</summary>
     private void ChooseAny() => Choose((int)(_game.BattleRandom.Next() % (uint)_unlocked.Length));
+
+    private void Press(int record)
+    {
+        _pressedRecord = record;
+        _pressed = new SpriteActor(_buttons.Bank, _buttons.Motions, PressedMotion(record));
+    }
+
+    /// <summary>0x021619F0 gives both Y buttons the motions 0x510004 / 5 on the small map and 0x510002 / 3 otherwise.</summary>
+    private int IdleMotion(int record) => record is 1 or 4 && _staticPreview ? 0x510004 : _records[record].Motion;
+    private int PressedMotion(int record) => record is 1 or 4 && _staticPreview ? 0x510005 : _records[record].Pressed;
+
+    private void ButtonHandler(int record)
+    {
+        switch (record)
+        {
+            case 1 or 4: ToggleSmallMap(); break;
+            case 2: SwitchPage(false); break;                   // 0x02161C08
+            case 3: Leave(1); break;                            // 0x021619B4
+            case 5: SwitchPage(true); break;                    // 0x02161AE4
+            case 6: if (_unlocked.Length > 0 && !TimeIsUp) ChooseAny(); break;
+        }
+    }
+
+    /// <summary>The Wi-Fi bar's (+0x85 = 1) countdown no longer runs (+0x70 = 0): START and SELECT do nothing.</summary>
+    private bool TimeIsUp => _wifi && !_bar!.Counting;
+
+    /// <summary>START: the screens go black (0x02161AE4 / 0x02161C08), 0x021617F0 swaps them and brings them back.</summary>
+    private void SwitchPage(bool toPreview)
+    {
+        if (TimeIsUp) return;
+        _toPreview = toPreview;
+        _phase = 3;
+        _game.Fade.Start(FadeKind.ToBlack, 0);
+        _game.Platform.Sound.PlayEffect(0x78, 0);
+    }
+
+    /// <summary>0x021617F0.</summary>
+    private void SwapScreens()
+    {
+        _scrollPreview = _toPreview;
+        if (_toPreview) _preview?.EnterScroll();
+        else
+        {
+            _titleFrame = 0;                                    // 0x021C3564 starts the title's motion again
+            _preview?.LeaveScroll();
+        }
+        _phase = 0;                                             // 0x02161968: input again after the fade
+        _game.Fade.Start(FadeKind.FromBlack, 1);
+    }
 
     /// <summary>0x02161E18.</summary>
     private void SendStage(int stage)
@@ -176,28 +243,19 @@ public sealed class VsStageSelectScene : ISceneTask
                 return;
             }
         }
-        var bar = _scrollBar.Touch(input, _phase != 1 || _locked || _scrollPreview);
-        if (_phase != 1 || _locked) { }
-        else if (_scrollPreview)
+        else if (_phase == 3 && _game.Fade.Step()) SwapScreens();
+        var bar = _scrollBar.Touch(input, _phase != 1 || _locked || _scrollPreview || _pressed is not null);
+        if (_pressed is not null)
         {
-            if ((input.Trigger & (PadButtons.Start | PadButtons.B)) != 0)
-            {
-                _scrollPreview = false;
-                _preview?.LeaveScroll();
-            }
-            else if((input.Trigger&PadButtons.Y)!=0)ToggleSmallMap();
+            _pressed.Update();
+            if (_pressed.Ended) { _pressed = null; ButtonHandler(_pressedRecord); }
         }
-        else
+        else if (_phase != 1 || _locked) { }
+        else if (ButtonHit(input) is >= 0 and var hit) Press(hit);
+        else if (!_scrollPreview)
         {
             _rows.Keys((uint)input.Trigger | _repeat.Repeat);
-            if ((input.Trigger & PadButtons.B) != 0) Leave(1);
-            else if ((input.Trigger & PadButtons.A) != 0) Leave(0);
-            else if((input.Trigger&PadButtons.Select)!=0&&_unlocked.Length>0) ChooseAny();
-            else if((input.Trigger&PadButtons.Y)!=0)ToggleSmallMap();
-            else if ((input.Trigger & PadButtons.Start) != 0 && _preview is not null)
-            {
-                _scrollPreview = true; _preview.EnterScroll();
-            }
+            if ((input.Trigger & PadButtons.A) != 0) Leave(0);
             else if (bar.Hit) _rows.Scrolled(bar.Command, bar.Value);
             else if (input.TouchEdge() && input.TouchY >= ListY && input.TouchY < ListY + VisibleRows * RowHeight)
             {
@@ -208,20 +266,39 @@ public sealed class VsStageSelectScene : ISceneTask
                     else Choose(row);
                 }
             }
-            else if(input.TouchEdge()&&input.TouchY>=172)
-            {
-                if(input.TouchX>=232)Leave(1);
-                else if(_group){}                               // FUN_02023820(button, 0)
-                else if(input.TouchX>=182)ToggleSmallMap();
-                else if(input.TouchX>=132&&_unlocked.Length>0)ChooseAny();
-                else if(input.TouchX>=82&&_preview is not null){_scrollPreview=true;_preview.EnterScroll();}
-            }
         }
         if (_newPreview) SetPreview();
         _scrollBar.Place(_rows.Top, _rows.Count, VisibleRows);
         _preview?.Update(input);
         _previewStage.Update();
         Draw();
+    }
+
+    /// <summary>The button of the page shown that is pressed by key or touch, or −1. On Wi-Fi B is locked and hidden; in a group the
+    /// list's other buttons have no box (FUN_02023820(button, 0)).</summary>
+    private int ButtonHit(InputState input)
+    {
+        var (first, last) = _scrollPreview ? (1, 2) : (3, 6);
+        for (int i = first; i <= last; i++)
+        {
+            var b = _records[i];
+            if (i == 3 && _wifi) continue;
+            if ((input.Trigger & b.Key) != 0) return i;
+            if ((i <= 3 || !_group) && input.TouchEdge() && input.TouchX >= b.X - 0x30 && input.TouchX <= b.X && input.TouchY >= b.Y - 0x10)
+                return i;
+        }
+        return -1;
+    }
+
+    private void DrawButton(int record, IScreen screen)
+    {
+        var b = _records[record];
+        if (_pressed is not null && _pressedRecord == record)
+        {
+            (_pressed.X, _pressed.Y) = (b.X, b.Y);
+            _pressed.Draw(screen);
+        }
+        else VsSceneArt.Draw(_buttons, IdleMotion(record), b.X, b.Y, screen);
     }
 
     private void ToggleSmallMap()
@@ -259,27 +336,23 @@ public sealed class VsStageSelectScene : ISceneTask
             VsSceneArt.Text(_font, Name(SelectedStage), previewScreen, 24+x, 10, _group ? 10 : 4);
         }
         _info.ScrollX=-(_frames>>2);_info.ScrollY=_frames>>2;_info.Draw(listScreen);
-        if(_scrollPreview)
-        {
-            VsSceneArt.Draw(_buttons,_staticPreview?0x510004:0x510002,206,192,previewScreen);
-            VsSceneArt.Draw(_buttons,0x510008,106,192,previewScreen);
-            return;
-        }
+        if(_scrollPreview) { DrawButton(1, previewScreen); DrawButton(2, previewScreen); }
         int gx=_slide;
-        _list.DrawAt(listScreen,gx,0);_frame.DrawAt(listScreen,gx,0);
+        _list.DrawAt(listScreen,gx,0,0x1C,0xAC,0,0xFF);           // BG2 only inside window 0 (0x02161470)
+        _frame.DrawAt(listScreen,gx,0);
         _stageHeader.Draw(listScreen);
         for(int r=0;r<VisibleRows&&_rows.Top+r<_unlocked.Length;r++)
         {
             int i=_rows.Top+r,id=_unlocked[i],y=ListY+r*RowHeight;
             if(i==_rows.Row)VsSceneArt.Draw(_objects,0x800002,132+gx,y+16,listScreen);
-            int x=10+gx;
+            int x=10+gx,ty=y+10;                                // the texts' margin (10, 10); the glyphs' boxes at 0x021CB4D4's calls
             if((_game.Globals.Save.Image.Data[0x9E4+id/8]&(1<<(id%8)))!=0)
-                VsSceneArt.Draw(_objects,0x800009,5+gx,y+10,listScreen);
+                VsSceneArt.Draw(_objects,0x800009,x+5,ty+6,listScreen);
             int a=(sbyte)_names[id*8+5],b=(sbyte)_names[id*8+6];
-            if(a is >=0 and <3)VsSceneArt.Draw(_objects,0x80000A+a,214+gx,y+10,listScreen);
-            if(b is >=0 and <3)VsSceneArt.Draw(_objects,0x80000D+b,190+gx,y+10,listScreen);
-            VsSceneArt.Draw(_icons,Icon(id),x+10,y+12,listScreen);
-            VsSceneArt.Text(_font,Name(id),listScreen,x+24,y+4,0);
+            if(a is >=0 and <3)VsSceneArt.Draw(_objects,0x80000A+a,x+0xD6,ty+5,listScreen);
+            if(b is >=0 and <3)VsSceneArt.Draw(_objects,0x80000D+b,x+0xBE,ty+6,listScreen);
+            VsSceneArt.Draw(_icons,Icon(id),x+5,ty+6,listScreen);
+            VsSceneArt.Text(_font,Name(id),listScreen,x+19,ty,0);
         }
         if (_scrollBar.Visible)
         {
@@ -289,12 +362,10 @@ public sealed class VsStageSelectScene : ISceneTask
             VsSceneArt.Draw(_objects, 0x800005, bx, _scrollBar.ThumbY, listScreen);
         }
         _bar?.Draw(listScreen);
-        if(gx==0&&!_wifi)VsSceneArt.Draw(_buttons,0x510000,256,192,listScreen);
-        if(gx==0&&!_group)
+        if (gx == 0 && !_scrollPreview)                         // the list's button group +0x54
         {
-            VsSceneArt.Draw(_buttons,_staticPreview?0x510004:0x510002,206,192,listScreen);
-            VsSceneArt.Draw(_buttons,0x510006,106,192,listScreen);
-            VsSceneArt.Draw(_buttons,0x51000A,156,192,listScreen);
+            if (!_wifi) DrawButton(3, listScreen);
+            if (!_group) for (int i = 4; i <= 6; i++) DrawButton(i, listScreen);
         }
         if (_window is { Open: true }) _window.Draw(listScreen);
     }
@@ -382,7 +453,7 @@ public sealed class VsRuleSelectScene : ISceneTask
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
         _nameFont = AlftFont.Load(p.Assets, "font/DSFont.aft");
-        _help = Group ? new CommonInfo(game, 0x11, title: 0) : new CommonInfo(game, 6, title: 1);
+        _help = Group ? new CommonInfo(game, 0x11, title: 0, background: _info.Image) : new CommonInfo(game, 6, title: 1, background: _info.Image);
         _window=new(game,CommWinMessages.Load(p.Assets),_font);
         _focusPulse=new(_bank.Bank.Texture,0x32,4,5){P16=0x8df,P18=0,P1A=30,Flags1C=1};
         var rows = tables.ReadRange(0x02169EE8, 20 * 0x14);
@@ -822,9 +893,10 @@ internal static class VsSceneArt
         int end = Array.IndexOf(b,(byte)0,start);
         return b[start..(end<0?b.Length:end)];
     }
-    public static void Text(AlftFont font,byte[] bytes,IScreen screen,int x,int y,int palette)
+    /// <param name="tiles">A text on a background layer (<see cref="TextCanvas"/>).</param>
+    public static void Text(AlftFont font,byte[] bytes,IScreen screen,int x,int y,int palette,bool tiles=false,int width=224)
     {
-        var canvas = new TextCanvas(font,224,16) { PaletteIndex=palette };
+        var canvas = new TextCanvas(font,width,16,tiles:tiles) { PaletteIndex=palette };
         canvas.Print(bytes); canvas.Draw(screen,x,y);
     }
     /// <summary>The same for a UTF-16 text (vfunc 0x6C), as the player names are stored.</summary>
