@@ -158,12 +158,12 @@ class OriginalCharacterBinaryEvidence(unittest.TestCase):
             render_archive_member_details(editor,lambda v,w=8:f"0x{v:0{w}X}")
             return pane.rows
         effect_rows=details("chr/effect/bb_b_01.bin")
-        self.assertTrue(any(typ=="section" and "impact effects" in args[0] for typ,args,kw in effect_rows))
-        self.assertTrue(any(typ=="value" and "0x000841B2" in str(args) for typ,args,kw in effect_rows))
+        self.assertTrue(any(typ=="section" and args[0]=="Hit effects" for typ,args,kw in effect_rows))
+        self.assertTrue(any(typ=="value" and f"#{0x000841B2 & 0xFF}" in str(args) for typ,args,kw in effect_rows))
         col_rows=details("chr/col/bb_b_01.bin")
         self.assertTrue(any(typ=="evidence" and "02080F14" in str(args) for typ,args,kw in col_rows))
-        self.assertTrue(any(typ=="value" and "0x000841B2" in str(args) for typ,args,kw in col_rows))
-        self.assertFalse(any(typ=="value" and "UNRESOLVED effect row" in str(args) for typ,args,kw in col_rows))
+        self.assertTrue(any(typ=="value" and args[0]=="Hit 1" for typ,args,kw in col_rows))
+        self.assertFalse(any(typ=="value" and "0x" in str(args) for typ,args,kw in col_rows+effect_rows))
         self.assertIn("sound slot",chrdiagnostics.effect_record_detail(
                       self.groups["effect"]["bb_b_01"].effect_record(0)).lower())
 

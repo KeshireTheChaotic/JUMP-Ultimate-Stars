@@ -33,7 +33,7 @@ from jus_package import motion, timelineprojection  # noqa: E402
 from jus_package.project import split  # noqa: E402
 
 from app import theme as T  # noqa: E402
-from app.dialogs import SHORTCUTS, TextDialog  # noqa: E402
+from app.dialogs import SHORTCUTS, TextWindow  # noqa: E402
 
 DEFAULT_DATA = os.environ.get('JUS_DATA', os.environ.get('JUS_DATA_ROOT', r'D:\Library\Development\JUS\data'))
 SPEEDS = ('0.25×', '0.5×', '1×', '2×')
@@ -55,7 +55,7 @@ def _short_cue(c) -> str:
 def shape_label(code: int) -> str:
     w, h = dstxmod.SHAPES[code]
     kind = 'square' if w == h else ('wide' if w > h else 'tall')
-    return f'{code:2d}: {w}×{h} {kind}'
+    return f'{code}: {w}×{h} {kind}'
 
 
 class EditorApp(tk.Tk):
@@ -154,7 +154,7 @@ class EditorApp(tk.Tk):
         return _helper(self, dx, dy, e, big)
 
     def show_shortcuts(self):
-        TextDialog(self, 'Keyboard shortcuts', SHORTCUTS, lambda t: True)
+        TextWindow(self, 'Keyboard shortcuts', SHORTCUTS)
 
     def _open_doc(self, name):
         from app.lifecycle.ui_helpers import _open_doc as _helper
@@ -402,16 +402,6 @@ class EditorApp(tk.Tk):
         return _operation(self, c, short)
 
 
-    def notes_to_text(self, raw: bytes):
-        from app.timeline.interactions import notes_to_text as _operation
-        return _operation(self, raw)
-
-
-    @staticmethod
-    def text_to_notes(text: str, old_raw: bytes) -> bytes:
-        from app.timeline.note_text import text_to_notes as _helper
-        return _helper(text, old_raw)
-
     # --------------------------------------------------------------- tracks
     def _track(self, sel=None):
         from app.timeline.interactions import _track as _operation
@@ -453,9 +443,9 @@ class EditorApp(tk.Tk):
         return _operation(self)
 
 
-    def set_key(self, tick_text, value_text):
+    def set_key(self, tick_text, value):
         from app.timeline.interactions import set_key as _operation
-        return _operation(self, tick_text, value_text)
+        return _operation(self, tick_text, value)
 
 
     # ----------------------------------------------------- NoteTrack events
@@ -827,11 +817,6 @@ class EditorApp(tk.Tk):
         return render_move_inspector(self, hx, focus_value)
 
 
-    @staticmethod
-    def _value_hint(field):
-        from app.inspectors.value_hint import _value_hint as _helper
-        return _helper(field)
-
     def _inspect_notes(self, ins, tr):
         from app.inspectors.events import _inspect_notes as _render
         return _render(self, ins, tr)
@@ -1009,9 +994,9 @@ class EditorApp(tk.Tk):
         return _controller(self)
 
 
-    def _palette_done(self, text):
+    def _palette_done(self, banks):
         from app.lifecycle.apply_ops import _palette_done as _controller
-        return _controller(self, text)
+        return _controller(self, banks)
 
 
     # ============================================================== archive

@@ -1,18 +1,19 @@
 """Exact source-frame DSTX/DSIG sprite renderer."""
 from __future__ import annotations
 from app import theme as T
+from app.problems import reason
 from jus_formats import sprite
 
 def draw_sprite(editor,vp):
     d, g = editor.sprite_d, editor.sprite_g
     if d is None or editor.frame_i is None:
-        vp.hud.configure(text='No sprite loaded')
+        vp.hud.configure(text='No sprite selected')
         return
     fr = d.frames[editor.frame_i]
     ext = sprite.frame_extent(d)
     vp.rect(*ext, outline='#3B4652', dash=(2, 4))
     if g is None:
-        vp.hud.configure(text='No image (DSIG) found for this sprite')
+        vp.hud.configure(text='The picture of this sprite is missing')
         return
     if editor.show_sprite_onion.get() and editor.frame_i > 0:
         try:
@@ -30,7 +31,7 @@ def draw_sprite(editor,vp):
             img, pil = res
             vp.add_image(pil, img.left, img.top)
     except Exception as exc:  # noqa: BLE001
-        vp.canvas.create_text(10, 10, text=str(exc), fill=T.BAD, anchor='nw')
+        vp.canvas.create_text(10, 10, text=reason(exc, 'This frame cannot be shown.'), fill=T.BAD, anchor='nw')
     if editor.show_pieces.get():
         for k, p in enumerate(fr.pieces):
             try:
@@ -42,6 +43,6 @@ def draw_sprite(editor,vp):
                     width=2 if sel else 1, dash=() if sel else (3, 2))
             vp.text(p.x + 1, p.y, str(k), anchor='nw', fill=T.ACCENT if sel else '#7FA8CC', font=T.MONO_SMALL)
     n = len(fr.pieces)
-    vp.hud.configure(text=f'frame {editor.frame_i}/{len(d.frames) - 1}   {n} pieces   '
-                          f'click a piece to select · drag to move · arrows nudge')
+    vp.hud.configure(text=f'Frame {editor.frame_i} of {len(d.frames) - 1}   {n} pieces   '
+                          'Click a piece to select it, drag it or use the arrow keys to move it')
 

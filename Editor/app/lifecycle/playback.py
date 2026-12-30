@@ -1,12 +1,13 @@
 """Original-source R08 phase7 playback implementation, no fabricated state."""
 from __future__ import annotations
+from app.problems import reason
 
 def _poll_audio(editor):
     try:
         if editor._audio:
             editor._audio.poll()
     except OSError as exc:
-        editor.status.set(str(exc))
+        editor.status.set(reason(exc, 'The sound output stopped.'))
     editor._audio_poll_job = editor.after(100, editor._poll_audio)
 
 
@@ -26,10 +27,10 @@ def _begin_play(editor):
     if not editor.playing:
         return
     if editor.sound_enabled.get() and editor._audio and not editor._audio.ready():
-        editor.status.set('Decoding sound cues… playback will start when ready.')
+        editor.status.set('Loading sounds. Playback starts when they are ready.')
         editor._play_job = editor.after(50, editor._begin_play)
         return
-    editor.status.set('Playing authored timeline; sound cues use their original pitch and tempo.')
+    editor.status.set('Playing.')
     editor._play_sound_tick(editor.tick)
     editor._schedule_frame()
 
@@ -47,7 +48,7 @@ def _audition_tick(editor):
         if request != editor._audio_request or not editor._audio:
             return
         if not editor._audio.ready():
-            editor.status.set('Decoding sound cues…')
+            editor.status.set('Loading sounds…')
             editor._play_job = editor.after(50, ready)
             return
         editor._play_job = None
@@ -61,7 +62,7 @@ def toggle_play(editor):
         editor._stop_play()
     elif editor.move:
         editor.playing = True
-        editor.play_btn.configure(text='❚❚')
+        editor.play_btn.configure(text='❚❚ Pause')
         editor._begin_play()
 
 
@@ -74,7 +75,7 @@ def _stop_play(editor):
         editor.after_cancel(editor._play_job)
         editor._play_job = None
     if hasattr(editor, 'play_btn'):
-        editor.play_btn.configure(text='▶')
+        editor.play_btn.configure(text='▶ Play')
 
 
 def _animate(editor):

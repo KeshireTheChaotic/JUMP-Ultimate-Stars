@@ -1,6 +1,8 @@
-"""Audition resolved NoteTrack cues without changing authored event data."""
+"""Play and choose the sounds of timed events without changing them."""
 import tkinter as tk
 from tkinter import ttk
+from app.problems import reason
+from app.inspectors.events import cue_text
 
 
 AUDIO_OPS = (0x0400, 0x0401, 0x0402)
@@ -19,9 +21,9 @@ class CuePreview:
 
     def resolve(self, opcode, seq):
         if self.resolver is None:
-            raise ValueError('Sound metadata is unavailable in this data root.')
+            raise ValueError('The game folder has no sound list, so sounds are unavailable.')
         if opcode not in AUDIO_OPS or not 0 <= seq <= 32767:
-            raise ValueError('Choose a sound sequence index from 0 to 32767.')
+            raise ValueError('Choose a sound number from 0 to 32767.')
         form = int(self.form.split('-')[0]) if self.form.endswith('-cell') else None
         return self.resolver.resolve(opcode, seq, getattr(self.editor, 'container', None),
                     form=form, card_index=getattr(self.editor, '_sound_koma_card', None) if form else None)
@@ -30,13 +32,13 @@ class CuePreview:
         cue = self.resolve(opcode, 0)
         symbols = self.resolver.symbols
         if cue.ssar is None:
-            self.status.set(cue.label)
+            self.status.set(cue_text(cue))
             return []
         if symbols is None or not 0 <= cue.ssar < len(symbols.seqarcs):
-            self.status.set('No named cue list for this bank; enter an index to preview.')
+            self.status.set('These sounds have no names. Enter a number to play one.')
             return []
         self.status.set(cue.ssar_name)
-        return [(i, name or f'Sequence {i}') for i, name in enumerate(symbols.seqarcs[cue.ssar].sequences)
+        return [(i, name or f'Sound {i}') for i, name in enumerate(symbols.seqarcs[cue.ssar].sequences)
                 if i <= 32767]
 
     def stop(self):
@@ -48,7 +50,7 @@ class CuePreview:
             try:
                 self.audio.stop()
             except OSError as exc:
-                self.status.set(str(exc))
+                self.status.set(reason(exc, 'This sound cannot be played here.'))
 
     def play(self, opcode, seq):
         self.stop()
@@ -57,15 +59,15 @@ class CuePreview:
         try:
             cue = self.resolve(opcode, seq)
             if cue.ssar is None:
-                self.status.set(cue.label)
+                self.status.set(cue_text(cue))
                 return
             if self.audio is None:
-                self.status.set('Audio playback is unavailable in this data root.')
+                self.status.set('Sound playback is unavailable for this game folder.')
                 return
             self.editor._stop_play()
             self.used = True
             self.audio.prepare([cue])
-            self.status.set(f'Decoding {cue.label}…')
+            self.status.set(f'Loading {cue_text(cue)}…')
             generation = self.generation
             def ready():
                 if self.closed or generation != self.generation:
@@ -75,10 +77,10 @@ class CuePreview:
                     self.job = self.owner.after(50, ready)
                     return
                 errors = self.audio.play_tick([cue], cue.tick)
-                self.status.set('; '.join(errors) if errors else f'Playing {cue.label} · {self.audio.status(cue)}')
+                self.status.set('; '.join(errors) if errors else f'Playing {cue_text(cue)}')
             ready()
         except (ValueError, OSError, IndexError) as exc:
-            self.status.set(str(exc))
+            self.status.set(reason(exc, 'This sound cannot be played here.'))
 
     def close(self):
         self.stop()
@@ -93,14 +95,14 @@ class AudioCuePicker(tk.Toplevel):
         self.preview, self.opcode, self.on_pick = preview, opcode, on_pick
         self.last_selected = ()
         self.previous_grab = self.grab_current()
-        self.title('Choose and preview audio cue')
+        self.title('Choose a sound')
         self.geometry('670x540')
         self.minsize(520, 380)
         self.query = tk.StringVar(master=self)
         self.auto = tk.BooleanVar(master=self, value=False)
         top = ttk.Frame(self, padding=8)
         top.pack(fill='x')
-        ttk.Label(top, text='Search name or index').pack(side='left')
+        ttk.Label(top, text='Search').pack(side='left')
         ttk.Entry(top, textvariable=self.query).pack(side='left', fill='x', expand=True, padx=8)
         forms = preview.resolver.forms(getattr(preview.editor, 'container', None)) if preview.resolver else []
         self.form = tk.StringVar(master=self, value=preview.form)
@@ -111,17 +113,17 @@ class AudioCuePicker(tk.Toplevel):
             combo.bind('<<ComboboxSelected>>', self.change_form)
         footer = ttk.Frame(self, padding=8)
         footer.pack(side='bottom', fill='x')
-        ttk.Button(footer, text='▶ Preview', command=self.play).pack(side='left')
+        ttk.Button(footer, text='▶ Play', command=self.play).pack(side='left')
         ttk.Button(footer, text='■ Stop', command=self.stop).pack(side='left', padx=4)
-        ttk.Checkbutton(footer, text='Preview on selection', variable=self.auto).pack(side='left')
-        ttk.Button(footer, text='Use cue', command=self.choose).pack(side='right')
+        ttk.Checkbutton(footer, text='Play when selected', variable=self.auto).pack(side='left')
+        ttk.Button(footer, text='Use this sound', command=self.choose).pack(side='right')
         ttk.Button(footer, text='Cancel', command=self.destroy).pack(side='right', padx=4)
         ttk.Label(self, textvariable=preview.status, wraplength=620).pack(side='bottom', fill='x', padx=8, pady=6)
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True, padx=8)
         self.tree = ttk.Treeview(body, columns=('index','name'), show='headings', selectmode='browse')
-        self.tree.heading('index', text='Index'); self.tree.column('index', width=65, stretch=False)
-        self.tree.heading('name', text='Sound cue'); self.tree.column('name', width=470)
+        self.tree.heading('index', text='No.'); self.tree.column('index', width=65, stretch=False)
+        self.tree.heading('name', text='Sound'); self.tree.column('name', width=470)
         scroll = ttk.Scrollbar(body, orient='vertical', command=self.tree.yview)
         scroll.pack(side='right', fill='y')
         self.tree.configure(yscrollcommand=scroll.set)
@@ -144,7 +146,7 @@ class AudioCuePicker(tk.Toplevel):
             self.rows = self.preview.choices(self.opcode)
         except ValueError as exc:
             self.rows = []
-            self.preview.status.set(str(exc))
+            self.preview.status.set(reason(exc, 'These sounds cannot be listed.'))
         self.filter()
 
     def filter(self):
@@ -172,7 +174,7 @@ class AudioCuePicker(tk.Toplevel):
 
     def stop(self):
         self.preview.stop()
-        self.preview.status.set('Preview stopped.')
+        self.preview.status.set('Stopped.')
 
     def choose(self):
         selected = self.tree.selection()

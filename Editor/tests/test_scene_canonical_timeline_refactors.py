@@ -176,7 +176,7 @@ class TimelineProjectionTest(unittest.TestCase):
                                                        (1,0,good.keys[1].commands[0])])
         self.assertEqual(view['arcs'],[(7,0,'branch'),(7,5,'branch')])
         self.assertEqual(view['flags'],{7:['A','B'],2:['U']})
-        self.assertEqual(view['badge'],'3 ev')
+        self.assertEqual(view['badge'],'3')
         with patch.object(timelineprojection.notetrack,'parse',side_effect=ValueError):
             empty=timelineprojection.note_track_view(track,{},{} ,'default')
         self.assertEqual(empty['keys'],[])

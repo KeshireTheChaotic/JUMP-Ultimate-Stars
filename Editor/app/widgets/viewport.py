@@ -162,6 +162,7 @@ class Viewport(tk.Frame):
         c.create_line(ox, 0, ox, h, fill='#55606B')
         if self.on_draw:
             self.on_draw(self)
+        (self.hud.lift if self.hud.cget('text') else self.hud.lower)()       # no empty box
         c.create_oval(ox - 3, oy - 3, ox + 3, oy + 3, outline=T.ACCENT)
         self.zoom_label.configure(text=f'{self.zoom:g}×')
 

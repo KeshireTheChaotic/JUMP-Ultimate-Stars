@@ -156,6 +156,7 @@ class TutorialLevelIntegration(unittest.TestCase):
         self.assertEqual(ws.tutorials.current,"battle/tutorial3.bin")
         ws.tutorials.choose("deckmake/tutorial.bin")
         self.assertIn("Deckmaking",ws.tutorials.context_var.get())
+        self.assertEqual(ws.tutorials.source_var.get(),"Deck tutorial")
 
     def test_command_text_editor_apply_only_to_in_memory_source_and_undo_snapshot(self):
         a=self.app
@@ -171,9 +172,8 @@ class TutorialLevelIntegration(unittest.TestCase):
         panel.table.selection_set("2")
         panel.select_instruction()
         self.assertEqual(panel.scripts[path].commands[2].opcode,10)
-        panel.op_var.set("10")
-        panel.arg1_var.set("0x13")
-        panel.arg2_var.set("0")
+        self.assertEqual(panel.step_var.get(),"Wait")
+        panel.set_value("Frames","19")
         panel.update_command()
         self.assertTrue(panel.dirty)
         self.assertTrue(ws.dirty)
@@ -197,9 +197,11 @@ class TutorialLevelIntegration(unittest.TestCase):
     def test_selected_battle_definition_shows_conditional_script_slot(self):
         ws=self.app.suite["level"]
         ws.select_mission(140)
-        self.assertEqual(ws.missions.tutorial_slot_var.get(),"4")
-        self.assertIn("battle/tutorial4.bin",ws.missions.tutorial_link_label.cget("text"))
-        self.assertEqual(str(ws.missions.tutorial_slot_entry.cget("state")),"normal")
+        self.assertEqual(ws.missions.tutorial_slot_var.get(),"Tutorial 5")
+        self.assertEqual(str(ws.missions.tutorial_slot_entry.cget("state")),"readonly")
+        ws.select_mission(12)
+        self.assertEqual(ws.missions.tutorial_slot_var.get(),"")
+        self.assertEqual(str(ws.missions.tutorial_slot_entry.cget("state")),"disabled")
 
 
 if __name__=="__main__":

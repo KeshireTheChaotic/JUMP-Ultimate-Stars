@@ -37,7 +37,7 @@ def main():
             w = app.suite['screen']
             w.load('deckmake/deckmake.aar')
             row = w.res_tree.item('0', 'values')
-            assert '2 tile panels' in row[3], row
+            assert row[1] == 'Tile panels (2)', row
             w.res_tree.selection_set('0')
             w._select_resource()
             assert w.selected_resource == 0
@@ -69,8 +69,12 @@ def main():
             w.layout_panel_index.set('1')
             w._layout_panel_changed()
             before = w.selected_layout.raw
-            with patch('app.workspaces.screen.simpledialog.askstring', return_value='2, 1, 0x1009'):
+            # a click on the shown panel (6 x 2 tiles, drawn centred on the top screen) picks the tile
+            w._scene_press(128 - 24 + 2 * 8 + 3, 96 - 8 + 8 + 3)
+            assert w.layout_cell == (2, 1), w.layout_cell
+            with patch('app.workspaces.screen.ask_numbers', return_value=[9, 1, 0]) as asked:
                 w._edit_layout_cell()
+            assert [field[1] for field in asked.call_args[0][2]] == [8, 1, 0]
             assert w.dirty and w.selected_layout.raw != before
             assert w.selected_layout.panel_maps[1].row(1)[2] == 0x1009
             app.undo()

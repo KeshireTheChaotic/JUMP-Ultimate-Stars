@@ -1,4 +1,4 @@
-"""Additional atlas frame actions layered over the preserved R08 inspector."""
+"""Actions for sprites whose frames share one sprite sheet."""
 from __future__ import annotations
 
 from jus_formats import sprite
@@ -11,8 +11,7 @@ def render_sprite_inspector(editor, hex_id, shape_label) -> None:
     if g is None or not sprite.SpriteSource(g).is_atlas:
         return
     ins = editor.details
-    ins.section('Atlas frame replacement')
-    ins.buttons(('Replace selected frame from PNG…',
-                 lambda: editor.import_frame(False)))
-    ins.text('Updates this DSTX frame in the existing atlas. Larger art '
-             'uses unused texture cells; shared cells require confirmation.')
+    ins.section('Sprite sheet', note='The frames of this sprite share one picture.')
+    ins.buttons(('Export…', editor.export_atlas), ('Import…', editor.import_atlas),
+                ('Replace this frame…', lambda: editor.import_frame(False)))
+    ins.text('A larger picture uses free space of the sheet. You are asked before other frames change.')

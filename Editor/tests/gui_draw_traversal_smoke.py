@@ -24,6 +24,9 @@ class RecordedInspector:
     def text(self, value, **kwargs):
         self.messages.append(str(value))
 
+    def evidence(self, label, grade, note=None):
+        self.messages.append(str(note))
+
     def buttons(self, *args, **kwargs):
         pass
 
@@ -48,11 +51,10 @@ def main():
         ins = RecordedInspector()
         for row in rows:
             app._inspect_spawn(ins, row)
-        matches = [v for n,v in ins.values if n == 'Renderer link priority']
-        assert matches, 'renderer-priority diagnostic not exposed in Inspector'
-        assert any('high-first draw callbacks' in t for t in ins.messages)
+        matches = [v for n,v in ins.values if n == 'Draw order']
+        assert matches and all('higher is further back' in v for v in matches), ins.values
         assert not errors, '\n'.join(errors)
-        print('OK: DrawPrio stored-priority diagnostic in real Animation Inspector')
+        print('OK: the Inspector shows the draw order of effects')
     finally:
         app.destroy()
 

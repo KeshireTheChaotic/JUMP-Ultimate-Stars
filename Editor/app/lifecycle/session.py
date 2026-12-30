@@ -84,5 +84,5 @@ def initialize_editor_state(editor):
     editor.flip_fps = tk.StringVar(value='12')
     editor.flip_playing = False
     editor._piece_drag = None
-    editor.status = tk.StringVar(value='Open a data root to begin.')
+    editor.status = tk.StringVar(value='Choose File › Open game folder… to begin.')
     editor.workspace = 'animation'

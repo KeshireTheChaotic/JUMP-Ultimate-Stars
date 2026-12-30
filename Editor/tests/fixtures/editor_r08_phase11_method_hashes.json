@@ -33,22 +33,6 @@
       "transformed_body_sha256": "cec4477965ebeb2de5b8c6609ddba1699fd8a71633d69f8b6a3d819f1bf4a062",
       "original_decorator": "staticmethod",
       "original_lines": 5
-    },
-    "text_to_notes": {
-      "module": "app/timeline/note_text.py",
-      "callable": "text_to_notes",
-      "original_source_sha256": "9edd6536c8d4b9899b83a7032286d56ccd93b4a42a9fca4007e47c0edcbba6fb",
-      "transformed_body_sha256": "8098cb2b82f29410f4bd8f15de8e993c9ef3afd373e38069502402f33ce06be5",
-      "original_decorator": "staticmethod",
-      "original_lines": 23
-    },
-    "_value_hint": {
-      "module": "app/inspectors/value_hint.py",
-      "callable": "_value_hint",
-      "original_source_sha256": "8982230a18fee463c3b7e02af892a5463254510bcc6d3b8a725eeed01dffa567",
-      "transformed_body_sha256": "5abd8c8c919af3c683bc7bffd60d44d1a8f0c309ae55fa874547bec02fe2a69f",
-      "original_decorator": "staticmethod",
-      "original_lines": 9
     }
   }
 }

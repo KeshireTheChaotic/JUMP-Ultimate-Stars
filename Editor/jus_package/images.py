@@ -83,8 +83,8 @@ def load_png(path: Path, palettes: list[list[int]], left: int, top: int,
         banks = len(palettes)
         bad = sum(1 for v in values if v & 15 and v >> 4 >= banks)
         if bad and warnings is not None:
-            warnings.append(f'{path.name}: {bad} pixels use palette entries beyond bank {banks - 1}; '
-                            'they were mapped to the nearest colour')
+            warnings.append(f'{path.name}: {bad} pixels have colours outside the palettes of this picture. '
+                            'The nearest colours were used.')
         if bad:
             rgba = im.convert('RGBA')
             values = _quantise(rgba, palettes, values)
@@ -110,7 +110,7 @@ def load_png(path: Path, palettes: list[list[int]], left: int, top: int,
                 if all((v & 15) == 0 or v >> 4 < len(palettes) for v in values):
                     return IndexedImage(w, h, left, top, array('H', values))
         elif warnings is not None:
-            warnings.append(f'{path.name}: high-bank PNG was edited; colours will be matched to the nearest palette entry')
+            warnings.append(f'{path.name}: The nearest colours of the palettes were used.')
     return IndexedImage(w, h, left, top, _quantise(rgba, palettes))
 
 

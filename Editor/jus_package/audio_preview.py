@@ -146,9 +146,9 @@ class AudioPreview:
             return cue.label
         future = self.cache.get((cue.ssar, cue.seq))
         if future is None or not future.done():
-            return 'Decoding…'
+            return 'Loading…'
         _, warning, error = future.result()
-        return f'Unavailable: {error}' if error else warning or 'Ready'
+        return 'This sound cannot be played here.' if error else 'Ready'
 
     def play_tick(self, cues, tick):
         errors = []
@@ -157,18 +157,19 @@ class AudioPreview:
                 continue
             future = self.cache.get((cue.ssar, cue.seq))
             if future is None or not future.done():
-                errors.append('Audio is still decoding')
+                errors.append('The sound is still loading.')
                 continue
             wav, _, error = future.result()
             if error:
-                errors.append(f'{cue.label}: {error}')
+                errors.append(f'{cue.label}: This sound cannot be played here.')
                 continue
             try:
                 if self.output is None:
                     self.output = self.output_factory()
                 self.output.play(wav)
             except (OSError, ValueError, wave.Error) as exc:
-                errors.append(str(exc))
+                errors.append('Too many sounds are playing.' if 'voice limit' in str(exc) else
+                              'The sound output of this computer is not available.')
         return errors
 
     def poll(self):

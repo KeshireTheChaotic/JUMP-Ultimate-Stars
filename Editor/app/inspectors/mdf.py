@@ -1,164 +1,147 @@
-"""Read-only MDF command inspection and native-linked tilemap preview."""
+"""Viewer for the pictures and animations of the demo scenes (demo/demo.aar)."""
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox, ttk
+
 from PIL import Image, ImageTk
-from jus_formats import mdf, mdfinspect, mdfclock, altm, dsig
+
+from app import names, theme as T
+from jus_formats import altm, dsig, mdf, mdfclock, mdfinspect
+from jus_package.mdfvisual import AnimationPreview
 from jus_package.tilemap import render
 
 ARCHIVE = 'demo/demo.aar'
+WORDS = {'opening': 'Opening story', 'quiz': 'J-Quiz', 'world': 'World', 'galaxy': 'Galaxy', 'space': 'Space',
+         'blackhole': 'Black hole'}
+
+
+def title(root, name: str) -> str:
+    """'demo/bb.mdf' -> 'Bobobo-bo Bo-bobo', 'demo/world_01.mdf' -> 'World 1'."""
+    stem = names.stem(name)
+    word, _, number = stem.partition('_')
+    if word in WORDS:
+        return WORDS[word] + (f' {int(number)}' if number.isdigit() else '')
+    return names.series(root, stem) or stem
+
+
+class DemoViewer(tk.Toplevel):
+    def __init__(self, editor, root, scripts):
+        super().__init__(editor)
+        self.root_data = root
+        self.title('Demo scenes')
+        self.configure(bg=T.PANEL)
+        self.geometry('1100x640')
+        self.scripts = {title(root, name): name for name in scripts}
+        self.animation_preview = AnimationPreview(self.read)
+        self.rows = {}
+        self.current = None
+        self.tick = tk.IntVar(master=self, value=0)
+        self.choice = tk.StringVar(master=self, value=next(iter(self.scripts)))
+        head = ttk.Frame(self)
+        head.pack(fill='x', padx=12, pady=(12, 6))
+        ttk.Label(head, text='Scene').pack(side='left', padx=(0, 8))
+        box = ttk.Combobox(head, textvariable=self.choice, values=list(self.scripts), state='readonly', width=34)
+        box.pack(side='left')
+        box.bind('<<ComboboxSelected>>', self.load)
+        ttk.Label(head, text='View only', style='Muted.TLabel').pack(side='right')
+        panes = ttk.Panedwindow(self, orient='horizontal')
+        panes.pack(fill='both', expand=True, padx=12, pady=(0, 12))
+        frame, self.table = T.tree(panes, ('time', 'name', 'kind'), (110, 230, 110),
+                                   headings=('Appears at', 'Name', 'Kind'))
+        panes.add(frame, weight=1)
+        self.table.bind('<<TreeviewSelect>>', self.select)
+        right = ttk.Frame(panes)
+        panes.add(right, weight=2)
+        self.preview = ttk.Label(right, anchor='center')
+        self.preview.pack(fill='both', expand=True)
+        self.caption = ttk.Label(right, style='Muted.TLabel')
+        self.caption.pack(padx=8, pady=(4, 0))
+        self.scale = ttk.Scale(right, from_=0, to=1, variable=self.tick, command=self.draw)
+        self.scale.pack(fill='x', padx=8, pady=8)
+        self.load()
+
+    def read(self, name):
+        return self.root_data.read(ARCHIVE + '|' + name)
+
+    def load(self, _event=None):
+        self.table.delete(*self.table.get_children())
+        self.rows = {}
+        self.show(None, 'Choose a picture or an animation.')
+        try:
+            script = mdf.parse(self.read(self.scripts[self.choice.get()]))
+            animations = {(a.track, a.index): a for a in mdfinspect.animation_events(script, self.read)}
+            times = {(t.track, t.index): t.frame for t in mdfclock.schedule(script)}
+            events = [e for e in mdfinspect.events(script) if e.resource]
+        except (ValueError, KeyError, IndexError, OSError):
+            self.show(None, 'This scene cannot be read.')
+            return
+        for event in events:
+            key = event.track, event.index
+            animation = animations.get(key)
+            if animation is None and not event.texture:
+                continue
+            frame = times.get(key)
+            row = self.table.insert('', 'end', values=(
+                f'Frame {frame}' if frame is not None else 'After an animation', names.stem(event.resource),
+                'Animation' if animation else 'Picture'))
+            self.rows[row] = event, animation
+
+    def select(self, _event=None):
+        chosen = self.table.selection()
+        if not chosen:
+            return
+        event, animation = self.rows[chosen[0]]
+        if animation is not None:
+            self.current = animation
+            self.scale.configure(to=max(1, animation.duration))
+            self.scale.state(['!disabled'])
+            self.tick.set(0)
+            self.draw(0)
+            return
+        try:
+            picture, _notes = render(altm.parse(self.read(event.resource)), dsig.parse(self.read(event.texture)))
+        except (ValueError, KeyError, IndexError, OSError):
+            self.show(None, 'This picture cannot be shown.')
+            return
+        self.show(picture, f'{picture.width} × {picture.height} pixels')
+
+    def draw(self, value=None):
+        if self.current is None:
+            return
+        frame = max(0, min(self.current.duration, int(float(value or 0))))
+        try:
+            picture = self.animation_preview.frame(self.current, frame)[0]
+        except (ValueError, KeyError, IndexError, OSError):
+            self.caption.configure(text='This frame cannot be shown.')
+            return
+        self.show(picture, f'Frame {frame} of {self.current.duration}', keep=True)
+
+    def show(self, picture, text, keep=False):
+        """Draw a picture; ``keep`` leaves the time slider on for an animation."""
+        if not keep:
+            self.current = None
+            self.scale.state(['disabled'])
+        photo = None
+        if picture is not None:
+            picture = picture.copy()
+            picture.thumbnail((620, 460), Image.Resampling.NEAREST)
+            photo = ImageTk.PhotoImage(picture, master=self)
+        self.preview.configure(image=photo or '')
+        self.preview.image = photo
+        self.caption.configure(text=text)
+
 
 def open_inspector(editor):
     root = editor.root_data
     if root is None:
-        messagebox.showinfo('Demo inspector', 'Open a data root first.', parent=editor)
-        return
+        messagebox.showinfo('Demo scenes', 'Open a game data folder first.', parent=editor)
+        return None
     try:
-        archive = root.archive(ARCHIVE)
-        names = sorted(e.name for e in archive.entries if e.ext == '.mdf')
-    except Exception as exc:
-        messagebox.showerror('Demo inspector', str(exc), parent=editor)
-        return
-    if not names:
-        messagebox.showinfo('Demo inspector', 'No MDF members found.', parent=editor)
-        return
-    window = tk.Toplevel(editor)
-    window.title('MDF demonstration inspector — read-only')
-    window.geometry('1160x740')
-    header = ttk.Frame(window)
-    header.pack(fill='x', padx=8, pady=6)
-    selection = tk.StringVar(value=names[0])
-    picker = ttk.Combobox(header, textvariable=selection, values=names, state='readonly', width=40)
-    picker.pack(side='left')
-    status = tk.StringVar()
-    ttk.Label(header, textvariable=status).pack(side='left', padx=10)
-    def show_timeline():
-        from .mdf_timeline import open_timeline
-        try:
-            script=mdf.parse(root.read(ARCHIVE+'|'+selection.get()))
-            open_timeline(window,script,lambda name:root.read(ARCHIVE+'|'+name))
-        except Exception as exc:
-            messagebox.showerror('MDF timeline',str(exc),parent=window)
-    ttk.Button(header,text='Dual-track timeline',command=show_timeline).pack(side='right')
-
-    ttk.Label(window, text='Dispatch ticks are relative to first interpreter update. Bn+offset marks an unresolved callback barrier.').pack(anchor='w', padx=8)
-    panes = ttk.Panedwindow(window, orient='horizontal')
-    panes.pack(fill='both', expand=True, padx=8, pady=8)
-    left = ttk.Frame(panes)
-    right = ttk.Frame(panes)
-    panes.add(left, weight=3)
-    panes.add(right, weight=2)
-    columns = ('track', 'index', 'tick', 'opcode', 'meaning')
-    table = ttk.Treeview(left, columns=columns, show='headings', selectmode='browse')
-    for key, title, width in zip(columns, ('Track','Command','Dispatch tick','Opcode','Meaning'), (50,75,90,60,210)):
-        table.heading(key, text=title)
-        table.column(key, width=width, stretch=key=='meaning')
-    scroll = ttk.Scrollbar(left, orient='vertical', command=table.yview)
-    table.configure(yscrollcommand=scroll.set)
-    table.pack(side='left', fill='both', expand=True)
-    scroll.pack(side='right', fill='y')
-    details = tk.Text(right, height=16, wrap='word', state='disabled')
-    details.pack(fill='x')
-    preview = ttk.Label(right, text='Select a tilemap load command for resource preview.', anchor='center')
-    preview.pack(fill='both', expand=True)
-    preview.image = None
-    from jus_package.mdfvisual import AnimationPreview
-    reader=lambda name:root.read(ARCHIVE+'|'+name)
-    animation_preview=AnimationPreview(reader)
-    animations={}
-    anim_tick=tk.IntVar(value=0)
-    anim_label=tk.StringVar(value='')
-    anim_controls=ttk.Frame(right)
-    anim_controls.pack(fill='x',padx=4,pady=4)
-    ttk.Label(anim_controls,textvariable=anim_label).pack(side='top')
-    active_animation=None
-
-    def draw_animation(value=None):
-        if active_animation is None:return
-        t=max(0,min(active_animation.duration,int(float(value)) if value is not None else anim_tick.get()))
-        try:
-            im,x,y,frame=animation_preview.frame(active_animation,t)
-            im.thumbnail((460,350),Image.Resampling.NEAREST)
-            preview.image=ImageTk.PhotoImage(im,master=window)
-            preview.configure(image=preview.image,text='')
-            anim_label.set(f'Authored tick {t}/{active_animation.duration} | BoundsIndex {frame} | source origin {x}, {y}')
-        except Exception as exc:
-            preview.configure(image='',text=f'Animation preview unavailable: {exc}')
-
-    anim_scale=ttk.Scale(anim_controls,from_=0,to=1,variable=anim_tick,command=draw_animation,state='disabled')
-    anim_scale.pack(fill='x')
-    events = {}
-    clocks = {}
-    def show_text(s):
-        details.configure(state='normal')
-        details.delete('1.0','end')
-        details.insert('1.0',s)
-        details.configure(state='disabled')
-    def load(_=None):
-        nonlocal active_animation
-        active_animation=None
-        animations.clear()
-        anim_label.set('')
-        anim_scale.configure(state='disabled')
-        table.delete(*table.get_children())
-        events.clear()
-        clocks.clear()
-        preview.configure(image='', text='Select a tilemap load command.')
-        preview.image = None
-        try:
-            script=mdf.parse(root.read(ARCHIVE+'|'+selection.get()))
-            animations.update({f'{a.track}:{a.index}':a for a in mdfinspect.animation_events(script,reader)})
-            clocks.update({f'{t.track}:{t.index}':t for t in mdfclock.schedule(script)})
-            for ev in mdfinspect.events(script):
-                key=f'{ev.track}:{ev.index}'
-                events[key]=ev
-                table.insert('', 'end', iid=key, values=(ev.track,ev.index,clocks[key].label,
-                    f'{ev.command.opcode:02X}',mdf.OPCODE_NAMES.get(ev.command.opcode,'unknown')))
-            missing=mdfinspect.validate_links(script,(e.name for e in archive.entries))
-            status.set(f'{len(script.tracks)} tracks | {len(events)} commands | {len(missing)} missing links')
-            show_text(f'{selection.get()}\n{len(script.texture_names)} textures; {len(script.references)} trailer references\nSelect an instruction.')
-        except Exception as exc:
-            status.set('Decode failed')
-            show_text(str(exc))
-    def select(_=None):
-        nonlocal active_animation
-        keys=table.selection()
-        if not keys or keys[0] not in events:return
-        ev=events[keys[0]]
-        c=ev.command
-        clock=clocks[keys[0]]
-        lines=[f'Track {ev.track}, instruction {ev.index}', f'Opcode 0x{c.opcode:02X}: {mdf.OPCODE_NAMES.get(c.opcode,"unknown")}',
-               f'Dispatch tick: {clock.label}', f'Next dispatch gap: {clock.timing.delay} ({clock.timing.reason})',f'Wait cursor: {ev.wait_cursor}',f'Blocking: {ev.blocking}',f'Resource: {ev.resource}',f'Texture: {ev.texture}',
-               '', 'Operands:']
-        lines.extend(f'{k}: {v.hex(" ") if isinstance(v,bytes) else v}' for k,v in c.operands().items())
-        lines.extend(['','Raw: '+c.build().hex(' ')])
-        active_animation=None
-        anim_scale.configure(state='disabled')
-        anim_label.set('')
-        preview.configure(image='',text='No source image for this command.')
-        preview.image=None
-        if ev.resource and ev.texture:
-            try:
-                im,warnings=render(altm.parse(root.read(ARCHIVE+'|'+ev.resource)),dsig.parse(root.read(ARCHIVE+'|'+ev.texture)))
-                im.thumbnail((460,350),Image.Resampling.NEAREST)
-                preview.image=ImageTk.PhotoImage(im,master=window)
-                preview.configure(image=preview.image,text='')
-                if warnings:lines.extend(['','Renderer warnings:']+warnings)
-            except Exception as exc:
-                preview.configure(text=f'Preview unavailable: {exc}')
-        if keys[0] in animations:
-            active_animation=animations[keys[0]]
-            anim_tick.set(0)
-            anim_scale.configure(to=max(1,active_animation.duration),state='normal')
-            lines.extend(['','Authored animation:',
-                          f'{active_animation.resource} / {active_animation.animation}',
-                          f'Move {active_animation.move_id:#08x} | {active_animation.duration} frames at {active_animation.fps} FPS',
-                          'Slider samples authored ALMT ticks, not native dispatch time.'])
-            draw_animation(0)
-        show_text('\n'.join(lines))
-    picker.bind('<<ComboboxSelected>>',load)
-    table.bind('<<TreeviewSelect>>',select)
-    load()
-    return window
-
+        scripts = sorted(e.name for e in root.archive(ARCHIVE).entries if e.ext == '.mdf')
+    except (ValueError, KeyError, OSError):
+        scripts = []
+    if not scripts:
+        messagebox.showinfo('Demo scenes', 'This game data has no demo scenes.', parent=editor)
+        return None
+    return DemoViewer(editor, root, scripts)

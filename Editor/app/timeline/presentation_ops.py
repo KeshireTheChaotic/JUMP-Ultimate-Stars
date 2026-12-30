@@ -3,8 +3,12 @@ Source/engine unknowns remain unknown; do not infer native runtime physics.
 """
 from __future__ import annotations
 
-from jus_formats import almt,eventops
+from app import event_copy, hit_copy, names
+from jus_formats import almt
 from jus_package import motion,sounds
+
+#: Properties that are only on or off.
+TOGGLES = ('ParentLink', 'Disp', 'HFlip', 'VFlip', 'ZWriteEnable', 'ZTestEnable')
 
 
 def _refresh_notetrack_effects(editor):
@@ -28,63 +32,62 @@ def _motion_changed(editor):
 
 def _physics_tooltip(editor, tick):
     mo = editor._motion
-    lines = [f'tick {tick}']
+    lines = [f'Frame {tick}']
     for t, node, c in mo.commands:
         if t == tick:
-            lines.append(f'{node}: 0x{c.opcode:04X} {motion.LABELS.get(c.opcode, "")} {c.values()}  '
-                         f'(ov06 0x{motion.FUNCTIONS.get(c.opcode, 0):08X})')
+            lines.append(event_copy.describe(c))
     f = mo.at(tick)
     if f:
-        lines.append(f'offset ({f.px[0]:.1f}, {f.px[1]:.1f}) px · v ({f.vx / 256:.2f}, {f.vy / 256:.2f}) px/frame')
+        lines.append(f'Moved {f.px[0]:.1f}, {f.px[1]:.1f} pixels')
+        lines.append(f'Speed {f.vx / 256:.2f}, {f.vy / 256:.2f} pixels per frame')
     return '\n'.join(lines)
 
 
 def _sound_tooltip(editor, tick):
-    lines = [f'tick {tick}']
+    from app.inspectors.events import cue_text
+    lines = [f'Frame {tick}']
     for c, played in sounds.dedupe_same_frame(editor._cues):
         if c.tick == tick:
-            lines.append(f'0x{c.opcode:04X} seq {c.seq}: {c.label}' + ('' if played or c.ssar is None
-                                                                       else '  (same-frame duplicate: ignored)'))
+            lines.append(cue_text(c) + ('' if played or c.ssar is None else ' (played only once)'))
     return '\n'.join(lines)
 
 
 def _event_tooltip(editor, tick, payload):
     if not payload:
         return ''
-    row_events = []
     _, _, cmd = payload
-    lines = [f'tick {tick}  {eventops.category(cmd.opcode)}', editor.command_text(cmd)]
-    info = cmd.info
-    if info:
-        lines.append(info.meaning[:90])
-    fn = motion.FUNCTIONS.get(cmd.opcode) or sounds.FUNCTIONS.get(cmd.opcode)
-    if fn:
-        lines.append(f'handler: ov06 0x{fn:08X}' + (' → main FUN_0207342C' if cmd.opcode >> 8 == 4 else
-                                                    ' · physics step main FUN_02082E10'))
-    return '\n'.join(lines + row_events)
+    return f'Frame {tick}\n{editor.command_text(cmd)}'
 
 
 def _fmt(editor, field, v, *, hx):
     if isinstance(v, list):
-        return '(' + ', '.join(str(x) for x in v) + ')'
+        return ', '.join(_fmt_short(editor, field, [x], hx=hx) for x in v)
     if v is None:
-        return '—'
-    if field in almt.FIXED_20_12:
-        return f'{hx(v)} ({v / 4096:g})'
+        return 'Nothing'
     if field == 'Marker':
-        return eventops.marker_label(v)
-    if field in ('TextureID', 'GenerateID'):
-        return hx(v)
+        return event_copy.marker(v)
+    if field == 'TextureID':
+        return names.image(editor, v)
+    if field == 'GenerateID':
+        return names.animation(editor, v)
     if field == 'EffectFlags':
-        return hx(v, 4)
-    return str(v)
+        from app.inspectors.events import effect_options
+        return effect_options(v)
+    if field.startswith('CollisionType'):
+        return hit_copy.hit_name(v)
+    if field in TOGGLES or field.startswith('CollisionEnable'):
+        return 'On' if v else 'Off'
+    if field == 'BoundsIndex' and v == 0xFFFF:
+        return 'Nothing shown'
+    return _fmt_short(editor, field, v, hx=hx)
 
 
 def _fmt_short(editor, field, v, *, hx):
     if isinstance(v, list):
-        return ','.join(str(x) for x in v)
-    if field in ('TextureID', 'GenerateID'):
-        return hx(v, 6)
+        return ', '.join(_fmt_short(editor, field, x, hx=hx) for x in v)
     if field in almt.FIXED_20_12:
-        return f'{v / 4096:g}'
+        return f'{(v - 0x100000000 if v & 0x80000000 else v) / 4096:g}'
+    if field in ('TextureID', 'GenerateID', 'EffectFlags', 'Marker') or field in TOGGLES or \
+            field.startswith(('CollisionType', 'CollisionEnable')) or field == 'BoundsIndex' and v == 0xFFFF:
+        return _fmt(editor, field, v, hx=hx)
     return str(v)

@@ -20,11 +20,11 @@ class LayerList(ttk.Frame):
         self.tree.heading('#0', text='Layer')
         self.tree.heading('eye', text='👁')
         self.tree.heading('kind', text='Kind')
-        self.tree.heading('status', text='Status')
-        self.tree.column('#0', width=int(150 * k), stretch=True)
+        self.tree.heading('status', text='Details')
+        self.tree.column('#0', width=int(130 * k), minwidth=int(90 * k), stretch=True)
         self.tree.column('eye', width=int(28 * k), anchor='center', stretch=False)
-        self.tree.column('kind', width=int(70 * k), stretch=False)
-        self.tree.column('status', width=int(110 * k), stretch=False)
+        self.tree.column('kind', width=int(64 * k), minwidth=int(40 * k), stretch=True)
+        self.tree.column('status', width=int(104 * k), minwidth=int(60 * k), stretch=True)
         self.tree.tag_configure('off', foreground=T.MUTED)
         self.tree.tag_configure('readonly', foreground=T.READONLY)
         self.tree.tag_configure('unavailable', foreground='#6A727B')
@@ -59,7 +59,8 @@ class LayerList(ttk.Frame):
                 tags.append('off')
             eye = '' if l.get('kind') == 'group' else ('●' if l.get('visible') and l.get('available', True) else '○')
             self.tree.insert(str(l['parent']) if l.get('parent') is not None else '', 'end', iid,
-                             text=l['name'], values=(eye, l.get('kind', ''), l.get('status', '')),
+                             text=l['name'], values=(eye, '' if l.get('kind') == 'group' else l.get('kind', ''),
+                                                 l.get('status', '')),
                              tags=tags, open=True)
         if sel and self.tree.exists(sel):
             self.tree.selection_set(sel)

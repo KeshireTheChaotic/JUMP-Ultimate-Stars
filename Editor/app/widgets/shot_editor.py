@@ -1,36 +1,36 @@
-"""Native controls for the 32-byte shot source records, preserving all bytes."""
+"""Settings of a character's projectiles; settings without a known meaning are kept."""
 import struct
 import tkinter as tk
 from tkinter import ttk, messagebox
+from app import hit_copy, names, shot_copy, theme as T
 from jus_formats import chrbin
 from jus_package import sourceassets
 from app.widgets.inspector import Inspector
 from app.widgets.resource_picker import ResourcePicker, preview_widget
+from app.problems import reason
 
 
 FIELDS = (
-    ('Behavior type (advanced)', 0, 'B'), ('Behavior option (advanced)', 1, 'B'),
-    ('Maximum projectiles', 2, 'H'), ('Movement setting (advanced)', 4, 'H'),
-    ('Lifetime (0 = 30 frames)', 6, 'h'),
-    ('Effect options (advanced)', 8, 'I'), ('Starting animation', 12, 'I'),
-    ('Repeated animation', 16, 'I'), ('Ending animation', 20, 'I'),
-    ('Additional animation (advanced)', 24, 'I'),
-    ('Other setting 1 (advanced)', 28, 'B'),
-    ('Other setting 2 (advanced)', 29, 'B'),
-    ('Other setting 3 (advanced)', 30, 'B'),
-    ('Other setting 4 (advanced)', 31, 'B'))
+    ('Behaviour', 0, 'B'), ('Direction', 1, 'B'),
+    ('How many at once', 2, 'H'), ('Speed', 4, 'H'),
+    ('Lasts (frames)', 6, 'h'),
+    ('Options', 8, 'I'), ('Animation', 12, 'I'),
+    ('Second animation', 16, 'I'), ('Ending animation', 20, 'I'),
+    ('Extra animation', 24, 'I'),
+    ('Shift or sound', 29, 'B'),
+    ('Wait or next projectile', 30, 'H'))
 
 
 def update_record(raw, values):
     if len(raw) != 32:
-        raise ValueError('Expected a 32-byte shot record')
+        raise ValueError('This projectile could not be read.')
     result = bytearray(raw)
     for name, offset, fmt in FIELDS:
         if offset in values:
             try:
                 struct.pack_into('<' + fmt, result, offset, values[offset])
             except struct.error as exc:
-                raise ValueError(f'{name}: value outside its stored range') from exc
+                raise ValueError(f'{name}: this number is too large or too small.') from exc
     return bytes(result)
 
 
@@ -38,68 +38,142 @@ class ShotEditor(tk.Toplevel):
     def __init__(self, editor, path, record=0):
         super().__init__(editor)
         self.editor, self.path = editor, path
-        self.title('Edit projectile effects')
-        self.geometry('570x760')
+        self.title('Projectiles')
+        self.configure(bg=T.PANEL)
+        self.geometry('520x760')
         self.original = editor.root_data.read(path)
         self.table = chrbin.parse(self.original, path)
         if self.table.stride != 32 or not self.table.count:
             self.destroy()
-            raise ValueError('No editable projectile effects were found in this file')
+            raise ValueError('This character has no projectiles.')
         self.undo_stack = []
-        self.record = tk.IntVar(master=self, value=record)
+        self.loaded_index = max(0, min(self.table.count - 1, record))
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill='x')
         ttk.Label(bar, text='Projectile').pack(side='left')
-        selector = ttk.Combobox(bar, textvariable=self.record, values=list(range(self.table.count)), state='readonly', width=8)
-        selector.pack(side='left', padx=8)
-        selector.bind('<<ComboboxSelected>>', self.select_record)
+        self.record = ttk.Combobox(bar, state='readonly', width=52, height=20)
+        self.record.pack(side='left', padx=8, fill='x', expand=True)
+        self.record.bind('<<ComboboxSelected>>', self.select_record)
+        foot = ttk.Frame(self, padding=8)
+        foot.pack(side='bottom', fill='x')
+        ttk.Button(foot, text='OK', style='Accent.TButton', command=self.stage).pack(side='right')
+        ttk.Button(foot, text='Cancel', command=self.destroy).pack(side='right', padx=6)
+        ttk.Button(foot, text='Undo', command=self.undo).pack(side='left')
         self.ins = Inspector(self)
         self.ins.pack(fill='both', expand=True)
-        foot = ttk.Frame(self, padding=8)
-        foot.pack(fill='x')
-        ttk.Button(foot, text='Apply changes', command=self.apply_record).pack(side='left')
-        ttk.Button(foot, text='Undo record edit', command=self.undo).pack(side='left', padx=5)
-        ttk.Button(foot, text='Stage and close', command=self.stage).pack(side='left')
-        ttk.Button(foot, text='Cancel', command=self.destroy).pack(side='right')
         self.transient(editor)
         self.grab_set()
         self.load()
 
     def load(self):
-        self.loaded_index = self.record.get()
-        self.ins.clear()
-        self.ins.section(f'Shot {self.record.get()}', note='References and parameters depend on the selected handler.')
-        raw = self.table.record(self.record.get())
+        i = self.loaded_index
+        self.record['values'] = [f'{n + 1}: {shot_copy.summary(self.table.shot_record(n))}'
+                                 for n in range(self.table.count)]
+        self.record.current(i)
+        ins, rec = self.ins, self.table.shot_record(i)
+        ins.clear()
+        raw, handler = self.table.record(i), rec.handler_id
         self.vars = {}
-        for name, offset, fmt in FIELDS:
-            value = struct.unpack_from('<' + fmt, raw, offset)[0]
-            var = tk.StringVar(master=self, value=str(value))
-            self.vars[offset] = var
-            self.ins.spin(name, var, -32768 if fmt == 'h' else 0,
-                          {'B':255, 'H':65535, 'h':32767, 'I':0xFFFFFFFF}[fmt])
-            if offset in (12, 16, 20, 24):
-                self.ins.widget(lambda parent, v=value: preview_widget(parent, self.editor, 'GenerateID', v))
-                self.ins.buttons(('Choose animation…', lambda var=var: ResourcePicker(
-                    self, self.editor, 'GenerateID', lambda rid: var.set(str(rid)))))
-        self.ins.text('Apply record keeps a local undo step. Stage and close updates unsaved game data; Save writes archives.')
+        ins.section('Movement')
+        choices, current = hit_copy.with_current(shot_copy.behaviours(), handler, shot_copy.behaviour(handler))
+        kind = tk.StringVar(master=self, value=current)
+        self.vars[0] = tk.StringVar(master=self, value=str(handler))
+        ins.combo('Behaviour', kind, list(choices), 'Decides how the projectile moves and which settings it has.',
+                  on_change=lambda: (self.vars[0].set(str(choices[kind.get()])), self.refresh()), width=38)
+        if shot_copy.has_direction(handler):
+            self.number(raw, 1, 'Direction', 0, 255, 'From 0 to 255: 0 forward, 64 down, 128 back, 192 up.')
+        if shot_copy.has_speed(handler):
+            self.number(raw, 4, 'Speed', 0, 65535)
+        if handler not in (1, 5):
+            self.number(raw, 6, 'Lasts (frames)', -32768, 32767, '0 means 30 frames. It can end earlier.')
+        self.number(raw, 2, 'How many at once', 0, 65535, '0 means no limit.')
+        if handler == 0x0B:
+            self.number(raw, 30, 'Waits first (frames)', 0, 65535)
+        elif handler == 0x16:
+            self.number(raw, 30, 'Creates on contact', 0, self.table.count - 1,
+                        'Position in the list above, counted from 0.')
+        self.option_controls(raw, handler)
+        ins.section('Pictures')
+        for offset, caption in shot_copy.animations(handler):
+            value = struct.unpack_from('<I', raw, offset)[0]
+            self.vars[offset] = tk.StringVar(master=self, value=str(value))
+            ins.value(caption, names.animation(self.editor, value))
+            if value:
+                ins.widget(lambda parent, v=value: preview_widget(parent, self.editor, 'GenerateID', v))
+            ins.buttons(('Choose…', lambda offset=offset: self.pick(offset)))
+
+    def number(self, raw, offset, caption, low, high, tip=None):
+        fmt = next(f for _n, o, f in FIELDS if o == offset)
+        var = tk.StringVar(master=self, value=str(struct.unpack_from('<' + fmt, raw, offset)[0]))
+        self.vars[offset] = var
+        self.ins.spin(caption, var, low, high, tip)
+
+    def option_controls(self, raw, handler):
+        flags = struct.unpack_from('<I', raw, 8)[0]
+        store = self.vars[8] = tk.StringVar(master=self, value=str(flags))
+        self.ins.section('Options')
+        boxes = []
+
+        def changed():
+            value = flags
+            for bit, var in boxes:
+                value = value | bit if var.get() else value & ~bit
+            store.set(str(value))
+            self.refresh()
+        for bit, text in shot_copy.options(handler):
+            var = tk.BooleanVar(master=self, value=bool(flags & bit))
+            boxes.append((bit, var))
+            self.ins.check(text, var, on_change=changed)
+        if flags & shot_copy.SOUND:
+            self.number(raw, 29, 'Sound number', 0, 255,
+                        'Below 200: battle sounds. From 200: sounds of the character.')
+        elif flags & (shot_copy.SHIFT_X | shot_copy.SHIFT_Y):
+            signed = struct.unpack_from('<b', raw, 29)[0]
+            shown = tk.StringVar(master=self, value=str(signed))
+            self.vars[29] = tk.StringVar(master=self, value=str(raw[29]))
+
+            def write(*_args):
+                try:
+                    self.vars[29].set(str(int(shown.get()) & 0xFF if -128 <= int(shown.get()) <= 127 else 256))
+                except ValueError:
+                    self.vars[29].set('')
+            shown.trace_add('write', write)
+            self.ins.spin('Shift', shown, -128, 127)
+
+    def pick(self, offset):
+        def chosen(rid):
+            self.vars[offset].set(str(rid))
+            self.refresh()
+        ResourcePicker(self, self.editor, 'GenerateID', chosen)
+
+    def refresh(self):
+        """Keep the change and draw the settings that belong to it."""
+        if self.apply_record():
+            self.load()
 
     def apply_record(self):
         try:
             i = self.loaded_index
-            raw = update_record(self.table.record(i), {offset:int(v.get(), 0) for offset,v in self.vars.items()})
+            try:
+                values = {offset: int(v.get()) for offset, v in self.vars.items()}
+            except ValueError:
+                raise ValueError('Enter whole numbers.') from None
+            raw = update_record(self.table.record(i), values)
             if raw != self.table.record(i):
                 self.undo_stack.append(self.table)
                 self.table = self.table.replace_record(i, raw)
             return True
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Shot record', str(exc), parent=self)
+            messagebox.showerror('Projectiles', reason(exc, 'These values cannot be stored.'), parent=self)
             return False
 
     def select_record(self, _event=None):
+        wanted = self.record.current()
         if self.apply_record():
+            self.loaded_index = wanted
             self.load()
         else:
-            self.record.set(self.loaded_index)
+            self.record.current(self.loaded_index)
 
     def undo(self):
         if self.undo_stack:
@@ -111,11 +185,13 @@ class ShotEditor(tk.Toplevel):
             return
         try:
             if self.editor.root_data.read(self.path) != self.original:
-                raise ValueError('Source changed while this dialog was open. Reopen it before editing.')
+                raise ValueError('The projectiles were changed elsewhere. Close this window and open it again.')
             if self.table.build() != self.original:
                 sourceassets.stage_asset(self.editor.root_data, self.path, self.table.build())
                 self.editor.update_dirty()
                 self.editor.refresh_animation()
+                if hasattr(self.editor, 'status'):
+                    self.editor.status.set('Projectiles changed. Save to write them.')
             self.destroy()
         except (ValueError, OSError, KeyError) as exc:
-            messagebox.showerror('Shot record', str(exc), parent=self)
+            messagebox.showerror('Projectiles', reason(exc, 'These values cannot be stored.'), parent=self)

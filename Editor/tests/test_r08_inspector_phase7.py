@@ -49,9 +49,9 @@ class OriginalEventInspectorTests(unittest.TestCase):
                               tick=10,occurrence=1)
         actor=SimpleNamespace(_effect_moves={})
         EditorApp._inspect_spawn(actor,ins,{'spawn':spawn})
-        self.assertTrue(ins.has('section','Spawned effect'))
-        self.assertTrue(ins.has('value','not found in character'))
-        self.assertFalse(ins.has('section','At playhead'))
+        self.assertTrue(ins.has('section','Created effect'))
+        self.assertTrue(ins.has('value','Not found in the game data'))
+        self.assertFalse(ins.has('section','At frame'))
 
     def test_physics_evidence_remains_explicitly_assumed_unknown(self):
         ins=Spy()
@@ -61,11 +61,11 @@ class OriginalEventInspectorTests(unittest.TestCase):
             root_motion=object(),show_motion=object(),
             _motion_changed=Mock(),redraw_view=Mock())
         EditorApp._inspect_physics(actor,ins)
-        self.assertTrue(ins.has('section','Physics'))
+        self.assertTrue(ins.has('section','Movement'))
         self.assertTrue(ins.has('evidence','Floor/walls'))
         self.assertTrue(ins.has('evidence','Unknown'))
         self.assertTrue(ins.has('check','Assume floor'))
-        self.assertTrue(ins.has('check','Root motion'))
+        self.assertTrue(ins.has('check','Move the character'))
 
     def test_silent_sound_inspector_preserves_source_trace_labels(self):
         ins=Spy()
@@ -74,12 +74,12 @@ class OriginalEventInspectorTests(unittest.TestCase):
             sound_enabled=object(),_sound_changed=Mock(),
             _sound_koma_card=None,container=None)
         EditorApp._inspect_sound(actor,ins)
-        self.assertTrue(ins.has('section','Sound cues'))
+        self.assertTrue(ins.has('section','Sounds'))
         self.assertTrue(ins.has('evidence','Same-frame repeats'))
         self.assertTrue(ins.has('evidence','Deck choice'))
         self.assertTrue(ins.has('evidence','Unknown'))
-        self.assertTrue(ins.has('check','Sound enabled'))
-        self.assertFalse(ins.has('buttons','Play cues'))
+        self.assertTrue(ins.has('check','Sound on'))
+        self.assertFalse(ins.has('buttons','Play this frame'))
 
     def test_notetrack_inspector_reads_original_binary_event_at_tick(self):
         cmd=notetrack.Command.from_values(0x0400,[8])
@@ -90,11 +90,10 @@ class OriginalEventInspectorTests(unittest.TestCase):
                               edit_track=Mock(),delete_selected_key=Mock())
         ins=Spy()
         EditorApp._inspect_notes(actor,ins,track)
-        self.assertTrue(ins.has('section','Events @ 9'))
-        self.assertTrue(ins.has('value','1 in 1 keys'))
-        self.assertTrue(ins.has('value','play_se'))
+        self.assertTrue(ins.has('value','1 at frame 9'))
+        self.assertTrue(ins.has('value','1 in this animation'))
         self.assertTrue(ins.has('buttons','Add event'))
-        self.assertTrue(ins.has('buttons','Edit as text'))
+        self.assertTrue(ins.has('buttons','All events'))
 
 
 if __name__=='__main__': unittest.main()

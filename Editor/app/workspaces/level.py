@@ -1,35 +1,31 @@
-"""J-Galaxy Level Workspace: space / cluster / world / mission navigation.
+"""Level workspace: worlds and missions on the left, the stage in the middle.
 
-Original menu child-ID lists drive the left tree; the right notebook edits
-mission objectives, battle settings and rewards. The bottom dock provides
-stage tile maps, editable .mob/.bin spawners, triggers, collision and moving
-platforms, plus runtime diagnostics. Structural edits are experimental and
-require testing against the original game in an emulator.
+The child lists of the original J-Galaxy menu drive the left tree. The Inspector
+edits the mission (battle settings, goals, rewards) and shows the stage; the bottom
+dock holds the background layers, the stage objects, the tutorials and the tiles.
 """
+
 from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk, ImageChops
 
 from jus_formats import altm as altmmod
-from jus_formats import battleai, dstx, roster, stagephysics, stagecamera, itemprob
+from jus_formats import battleai, dstx, stagephysics, stagecamera
 from jus_package import scenes, tilemap, stagepreview, stageoverlay, stagesprites
-from jus_package.project import split
 
-from .. import theme as T
+from .. import names, stage_copy, theme as T
+from ..widgets.number_form import ask_numbers
 from ..widgets.layers import LayerList
-from ..widgets.tabs import TextLog
 from .base import SuiteWorkspace
 from .missions import DOC as MISSION_DOC, MissionPanel
 from .mapobjects import MapObjectsPanel
 from .tutorials import TutorialPanel
+from app.problems import reason
 
-OVERLAYS = (('cam', 'Stage camera coordinates (.cam)', '.cam'), ('mob', 'Stage physics & spawns (.mob)', '.mob'),
-            ('bin', 'Stage BG animation/collision (.bin)', '.bin'),
-            ('gimmick', 'Gimmick assets', None))
 AI_ALL_LINKS = 'All movements'
 AI_SPEEDS = dict(zip(('Fast', 'Normal', 'Slow'), battleai.AIMV_PROFILES))
 AI_LINK_COLOURS = ('#7FDBFF', '#2ECC40', '#FFDC00', '#FF851B', '#F012BE', '#B10DC9', '#39CCCC')
@@ -38,7 +34,7 @@ AI_LINK_COLOURS = ('#7FDBFF', '#2ECC40', '#FFDC00', '#FF851B', '#F012BE', '#B10D
 class LevelWorkspace(SuiteWorkspace):
     key = 'level'
     title = 'Level'
-    browser_title = 'J-Space  /  Galaxies  /  Worlds'
+    browser_title = 'Worlds and missions'
 
     def __init__(self, app, host, browser_host, k):
         self.stage: scenes.StageSet | None = None
@@ -80,7 +76,6 @@ class LevelWorkspace(SuiteWorkspace):
         self.ai_nav_speed = tk.StringVar(value='Normal')
         self._ai_nav = None                                     # battleai.NavGraph, read when the overlay is on
         self._stage_sprites = None                              # jus_package.stagesprites.StageSprites
-        self._item_prob = None
         self._stage_mob = None
         self._stage_geo = None
         self._stage_frame = None
@@ -93,28 +88,39 @@ class LevelWorkspace(SuiteWorkspace):
     def build(self, host):
         ws = self.standard_layout(host, layers=False, bottom_ratio=0.66, inspector_tabs=True)
         h = self.view_panel.header
-        for key, title in (('picker', 'Picker'), ('pencil', 'Paint'), ('select', 'Select')):
-            ttk.Radiobutton(h, text=title, value=key, variable=self.tool,
-                            style='ToolToggle.TRadiobutton').pack(side='left', padx=2)
-        bounds = ttk.Checkbutton(h, text='Bounds', variable=self.show_bounds, style='Toolbar.TCheckbutton',
-                                 command=lambda: self.view.redraw())
-        bounds.pack(side='right', padx=6)
-        T.Tooltip(bounds, 'Show the outline of each background layer.')
-        ai = ttk.Checkbutton(h, text='AI', variable=self.show_ai_nav, style='Toolbar.TCheckbutton',
-                             command=self.ai_nav_changed)
-        ai.pack(side='right', padx=6)
-        T.Tooltip(ai, 'Show the routes the computer player takes from one platform to another.')
-        ttk.Button(h, text='Frame', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=6)
-        ttk.Checkbutton(h, text='Runtime', variable=self.preview_objects,
-                        command=self._preview_changed).pack(side='right', padx=3)
-        ttk.Label(h, text='Stage tick').pack(side='right', padx=(9, 2))
+        for key, title, tip in (('select', 'Select', 'Select an object or a tile'),
+                                ('pencil', 'Paint', 'Paint with the chosen tile'),
+                                ('picker', 'Picker', 'Pick a tile from the stage')):
+            b = ttk.Radiobutton(h, text=title, value=key, variable=self.tool, style='ToolToggle.TRadiobutton')
+            b.pack(side='left')
+            T.Tooltip(b, tip)
+        T.separator(h)
+        self.stage_play_button = ttk.Button(h, text='Play', style='Tool.TButton', command=self._toggle_stage_play)
+        self.stage_play_button.pack(side='left')
+        T.Tooltip(self.stage_play_button, 'Preview the moving parts of the stage')
+        ttk.Label(h, text='Frame', style='Toolbar.TLabel').pack(side='left')
         self.stage_spin = ttk.Spinbox(h, from_=0, to=36000, width=6,
                                       textvariable=self.stage_tick, command=self._preview_changed)
-        self.stage_spin.pack(side='right')
+        self.stage_spin.pack(side='left')
         self.stage_spin.bind('<Return>', self._preview_changed)
         self.stage_spin.bind('<FocusOut>', self._preview_changed)
-        self.stage_play_button = ttk.Button(h, text='Play stage', command=self._toggle_stage_play)
-        self.stage_play_button.pack(side='right', padx=4)
+        ttk.Button(h, text='Fit', style='Tool.TButton', command=self.frame_view).pack(side='right')
+        ai = ttk.Checkbutton(h, text='AI', variable=self.show_ai_nav, style='Toolbar.TCheckbutton',
+                             command=self.ai_nav_changed)
+        ai.pack(side='right')
+        T.Tooltip(ai, 'Show the routes the computer player takes from one platform to another.')
+        show = ttk.Menubutton(h, text='Show ▾', style='Tool.TButton')
+        menu = tk.Menu(show, tearoff=False)
+        for caption, var in (('Moving parts', self.preview_objects), ('Object markers', self.preview_markers),
+                             ('Collision areas', self.preview_collisions), ('Paths of platforms', self.preview_paths),
+                             ('Items', self.preview_items), ('Colour changes', self.preview_palette),
+                             ('Layer outlines', self.show_bounds)):
+            menu.add_checkbutton(label=caption, variable=var, command=self._preview_changed)
+        menu.add_separator()
+        menu.add_command(label='Fit all objects', command=self.frame_all_objects)
+        menu.add_command(label='Camera position…', command=self._ask_camera_position)
+        show.configure(menu=menu)
+        show.pack(side='right')
         # Choices for the AI overlay, shown only while it is on.
         bar = self.ai_nav_bar = ttk.Frame(self.view_panel.body)
         ttk.Label(bar, text='AI routes:').pack(side='left', padx=(8, 4), pady=3)
@@ -131,69 +137,44 @@ class LevelWorkspace(SuiteWorkspace):
                                        origin_frac=(0.05, 0.08), zoom=1)
         self.view.show_grid.set(False)
         self.view.canvas.bind('<Motion>', self._hover, add='+')
-        self.layer_list = LayerList(self.bottom.add('layers', 'Map layers'),
+        self.layer_list = LayerList(self.bottom.add('layers', 'Layers'),
                                     on_select=self._select_layer, on_toggle=self._toggle)
         self.layer_list.pack(fill='both', expand=True, padx=4, pady=4)
         self.missions = MissionPanel(self, self.right_mission_page)
-        self.map_objects = MapObjectsPanel(self, self.bottom.add('objects', 'Map objects'))
-        self.tutorials = TutorialPanel(self, self.bottom.add('tutorial', 'Tutorial scripts'))
-        tiles = self.bottom.add('tiles', 'Tile set')
-        self.tile_canvas = tk.Canvas(tiles, bg=T.CANVAS_BG, highlightthickness=0, height=int(150 * self.k))
-        tsb = ttk.Scrollbar(tiles, orient='horizontal', command=self.tile_canvas.xview)
-        self.tile_canvas.configure(xscrollcommand=tsb.set)
-        self.tile_canvas.pack(fill='both', expand=True, padx=4, pady=(4, 0))
-        self.tile_canvas.bind('<Button-1>', self._choose_tile)
+        self.map_objects = MapObjectsPanel(self, self.bottom.add('objects', 'Objects'))
+        tiles = self.bottom.add('tiles', 'Tiles')
         opts = ttk.Frame(tiles)
-        opts.pack(fill='x', padx=6, pady=3)
-        ttk.Label(opts, text='Palette bank').pack(side='left')
+        opts.pack(side='bottom', fill='x', padx=6, pady=3)
+        ttk.Label(opts, text='Colours').pack(side='left')
         ttk.Combobox(opts, textvariable=self.bank, values=list(range(16)), width=3,
                      state='readonly').pack(side='left', padx=6)
-        ttk.Checkbutton(opts, text='H flip', variable=self.flip_h).pack(side='left', padx=4)
-        ttk.Checkbutton(opts, text='V flip', variable=self.flip_v).pack(side='left', padx=4)
-        ttk.Label(opts, text='Click a source tile, then Paint on the viewport.', style='Toolbar.TLabel').pack(side='left', padx=8)
-        tsb.pack(fill='x', padx=4)
-        raw = self.bottom.add('raw', 'Stage data (read-only)')
-        self.raw_log = TextLog(raw)
-        self.raw_log.pack(fill='both', expand=True, padx=4, pady=4)
-        sim = self.bottom.add('runtime', 'Stage runtime')
-        controls = ttk.Frame(sim)
-        controls.pack(fill='x', padx=6, pady=4)
-        ttk.Checkbutton(controls, text='Item candidates/spawns', variable=self.preview_items,
-                        command=self._preview_changed).pack(side='left')
-        ttk.Label(controls, text='Floor intervals:').pack(side='left', padx=(12, 2))
-        ttk.Entry(controls, width=12, textvariable=self.preview_pressure).pack(side='left')
-        ttk.Label(controls, text='Hit timeline:').pack(side='left', padx=(12, 2))
-        ttk.Entry(controls, width=12, textvariable=self.preview_hits).pack(side='left')
-        ttk.Button(controls, text='Project', command=self._preview_changed).pack(side='left', padx=6)
-        camera_bar = ttk.Frame(sim)
-        camera_bar.pack(fill='x', padx=6)
-        ttk.Label(camera_bar, text='Camera X/Y:').pack(side='left', padx=(2, 2))
-        ttk.Entry(camera_bar, textvariable=self.camera_x, width=7).pack(side='left')
-        ttk.Entry(camera_bar, textvariable=self.camera_y, width=7).pack(side='left', padx=(3, 0))
-        ttk.Checkbutton(camera_bar, text='Palette preview (CPU)', variable=self.preview_palette,
-                        command=self._preview_changed).pack(side='left', padx=8)
-        ttk.Checkbutton(camera_bar, text='Collision boxes', variable=self.preview_collisions,
-                        command=self._preview_changed).pack(side='left', padx=6)
-        ttk.Label(camera_bar, text='Wall damage:').pack(side='left', padx=(6, 2))
-        ttk.Entry(camera_bar, textvariable=self.preview_wall_hits, width=18).pack(side='left')
-        ttk.Label(camera_bar, text='ID@tick:damage', style='Toolbar.TLabel').pack(side='left', padx=4)
-        ttk.Label(camera_bar, text='Inputs: floor ID@start-end, hit ID@tick; bare IDs start at tick 0',
-                  style='Toolbar.TLabel').pack(side='left', padx=8)
-        self.runtime_log = TextLog(sim)
-        self.runtime_log.pack(fill='both', expand=True, padx=4, pady=4)
+        ttk.Checkbutton(opts, text='Mirror horizontally', variable=self.flip_h).pack(side='left', padx=4)
+        ttk.Checkbutton(opts, text='Mirror vertically', variable=self.flip_v).pack(side='left', padx=4)
+        ttk.Label(opts, text='Click a tile, then paint in the stage.', style='Muted.TLabel').pack(side='left', padx=8)
+        self.tile_canvas = tk.Canvas(tiles, bg=T.CANVAS_BG, highlightthickness=0, height=int(120 * self.k))
+        tsb = ttk.Scrollbar(tiles, orient='horizontal', command=self.tile_canvas.xview)
+        tsv = ttk.Scrollbar(tiles, orient='vertical', command=self.tile_canvas.yview)
+        self.tile_canvas.configure(xscrollcommand=tsb.set, yscrollcommand=tsv.set)
+        tsb.pack(side='bottom', fill='x', padx=4)
+        tsv.pack(side='right', fill='y')
+        self.tile_canvas.pack(fill='both', expand=True, padx=4, pady=(4, 0))
+        self.tile_canvas.bind('<Button-1>', self._choose_tile)
+        self.tutorials = TutorialPanel(self, self.bottom.add('tutorial', 'Tutorials'))
         self.problems = self.problems_page()
         t = self.bottom.tools
-        T.tool_button(t, 'Export layer PNG…', self.export_layer, 'Save the selected background layer as a PNG')
-        T.tool_button(t, 'Export composite…', self.export_composite, 'Save all visible layers as one PNG')
+        T.tool_button(t, 'Export layer…', self.export_layer, 'Save the selected background layer as a PNG picture')
+        T.tool_button(t, 'Export stage…', self.export_composite, 'Save all visible layers as one PNG picture')
         self.bottom.on_change = self._tab_changed
+        self.wrap_bars(self.bottom.header)
         return ws
+
 
     def _tab_changed(self, name):
         self.focus = 'objects' if name == 'objects' else ('tutorial' if name == 'tutorial' else 'level')
         self.app._update_undo_label()
 
     def build_browser(self, parent):
-        self.tree = self.browser_tree(parent, ('kind',), (78,), ('Content',))
+        self.tree = self.browser_tree(parent)
         self.tree.bind('<<TreeviewSelect>>', self._browse)
         self.filter_var.trace_add('write', lambda *_: self.populate())
 
@@ -205,7 +186,7 @@ class LevelWorkspace(SuiteWorkspace):
             try:
                 self._sets = scenes.stage_sets(self.app.root_data)
             except (OSError, ValueError, KeyError) as exc:
-                self.app.status.set(f'stage.aar: {exc}')
+                self.app.status.set(f'The stages could not be read. {reason(exc)}')
         self.missions.on_root()
         self.tutorials.on_root()
         self._by_stage = self.missions.nodes_by_stage()
@@ -238,27 +219,25 @@ class LevelWorkspace(SuiteWorkspace):
 
         def matching_node(n, lineage):
             return not flt or any(flt in x.casefold() for x in
-                                  (*lineage, self.missions.node_label(n), self.missions.stage_of(n) or ''))
+                                  (*lineage, self.missions.node_label(n), self._stage_name(self.missions.stage_of(n)),
+                                   self.missions.stage_of(n) or ''))
 
         def add_node(parent, n):
             if t.exists(f'n:{n}'):
                 return
-            t.insert(parent, 'end', f'n:{n}', text=self.missions.node_label(n),
-                     values=(f'{"Mission" if graph.get(n).mission else "Battle"} '
-                             f'#{graph.get(n).definition_id}',))
+            t.insert(parent, 'end', f'n:{n}', text=self.missions.definition(n).name)
             linked_nodes.add(n)
 
         def add_planet(parent, p, lineage):
             if t.exists(f'p:{p}'):
                 return
-            name = graph.planet_name(p) or f'World {p}'
-            label = f'{p:02d}  {name}'
+            label = graph.planet_name(p) or f'World {p}'
             lineage = (*lineage, label)
             nodes = graph.planet_nodes(p)
             matches = [n for n in nodes if matching_node(n, lineage)]
             if flt and not matches and not any(flt in x.casefold() for x in lineage):
                 return
-            t.insert(parent, 'end', f'p:{p}', text=f'🌐 {label}', open=bool(flt) or
+            t.insert(parent, 'end', f'p:{p}', text=label, open=bool(flt) or
                      (active is not None and active in nodes))
             linked_planets.add(p)
             for n in matches:
@@ -267,8 +246,7 @@ class LevelWorkspace(SuiteWorkspace):
         def add_cluster(parent, l, lineage):
             if t.exists(f'l:{l}'):
                 return
-            name = graph.location_name(l) or f'Galaxy {l}'
-            label = f'{l:02d}  {name}'
+            label = graph.location_name(l) or f'Galaxy {l}'
             lineage = (*lineage, label)
             planets = graph.location_planets(l)
             include = not flt or any(flt in x.casefold() for x in lineage) or any(
@@ -276,7 +254,7 @@ class LevelWorkspace(SuiteWorkspace):
                 for p in planets)
             if not include:
                 return
-            t.insert(parent, 'end', f'l:{l}', text=f'✦ {label}', open=bool(flt) or
+            t.insert(parent, 'end', f'l:{l}', text=label, open=bool(flt) or
                      (active is not None and any(active in graph.planet_nodes(p) for p in planets)))
             linked_locs.add(l)
             for p in planets:
@@ -285,7 +263,7 @@ class LevelWorkspace(SuiteWorkspace):
         for g in range(graph.galaxy_count):
             name = graph.galaxy_name(g) or f'J-Space {g}'
             locations = graph.galaxy_locations(g)
-            t.insert('', 'end', f'g:{g}', text=f'☄ {g:02d}  {name}',
+            t.insert('', 'end', f'g:{g}', text=name,
                      open=bool(flt) or (active is not None and any(
                          active in graph.planet_nodes(p) for l in locations
                          for p in graph.location_planets(l))))
@@ -299,7 +277,7 @@ class LevelWorkspace(SuiteWorkspace):
         all_nodes = {n for p in range(graph.planet_count) for n in graph.planet_nodes(p)}
         if (len(all_locs) < graph.location_count or len(all_planets) < graph.planet_count or
                 len(all_nodes) < graph.node_count):
-            t.insert('', 'end', 'orphan', text='⚠ Unlinked / inconsistent records', open=True)
+            t.insert('', 'end', 'orphan', text='Not in any world', open=True)
             for l in range(graph.location_count):
                 if l not in all_locs:
                     add_cluster('orphan', l, ('Unlinked',))
@@ -331,23 +309,20 @@ class LevelWorkspace(SuiteWorkspace):
         self.right_tabs.select(1)
         self.refresh_inspector()
         if iid.startswith('g:'):
-            self.inspector.section('Space node', note='Original J-Galaxy map tier')
             i = int(iid[2:])
             g = self.missions.catalog.graph
-            self.inspector.value('Name', g.galaxy_name(i))
-            self.inspector.value('Galaxy clusters', ', '.join(map(str, g.galaxy_locations(i))))
+            self.inspector.section(g.galaxy_name(i) or 'J-Space')
+            self.inspector.value('Galaxies', ', '.join(map(g.location_name, g.galaxy_locations(i))))
         elif iid.startswith('l:'):
             i = int(iid[2:])
             g = self.missions.catalog.graph
-            self.inspector.section('Galaxy cluster')
-            self.inspector.value('Name', g.location_name(i))
-            self.inspector.value('World IDs', ', '.join(map(str, g.location_planets(i))))
+            self.inspector.section(g.location_name(i) or 'Galaxy')
+            self.inspector.value('Worlds', ', '.join(map(g.planet_name, g.location_planets(i))))
         elif iid.startswith('p:'):
             i = int(iid[2:])
             g = self.missions.catalog.graph
-            self.inspector.section('World')
-            self.inspector.value('Name', g.planet_name(i))
-            self.inspector.value('Mission IDs', ', '.join(map(str, g.planet_nodes(i))))
+            self.inspector.section(g.planet_name(i) or 'World')
+            self.inspector.value('Missions', ', '.join(self.missions.definition(n).name for n in g.planet_nodes(i)))
 
     def select_mission(self, node_id):
         """Show a J-Galaxy node in the Mission tab and load the stage its battle uses."""
@@ -370,16 +345,17 @@ class LevelWorkspace(SuiteWorkspace):
 
     def load(self, stem):
         if self.stage and self.stage.stem != stem and (self.maps_dirty or self.map_objects.model.dirty or self.camera_dirty):
-            if not messagebox.askyesno('Level', 'Discard unapplied tile-map, camera or stage-object edits before switching stages?'):
+            if not messagebox.askyesno('Level', 'The changes to this stage are not applied yet. Discard them?'):
                 return
         self.stage = next((s for s in self._sets if s.stem == stem), None)
         self._stroke = False
-        self.sel_overlay = None
         self._original_maps = {}
+        self.preview_pressure.set('')
+        self.preview_hits.set('')
+        self.preview_wall_hits.set('')
         self._camera_bytes = self._camera_original = None
         self._dsig_cache = {}
         self._stage_mob, self._stage_geo, self._stage_frame = None, None, None
-        self._item_prob = None
         self._stage_frame_cache = {}
         self.layers, self.images, self.sel_layer, self.sel_tile = [], {}, None, None
         probs = []
@@ -388,14 +364,14 @@ class LevelWorkspace(SuiteWorkspace):
                 try:
                     self.layers += scenes.find_layers(self.app.root_data, self.stage.members[role])
                 except (ValueError, KeyError) as exc:
-                    probs.append((f'{role}: {exc}', 'bad'))
+                    probs.append((f'The backgrounds could not be read. {reason(exc)}', 'bad'))
         if self.stage and self.stage.members.get('cam'):
             try:
                 cam_raw = self.app.root_data.read(self.stage.members['cam'])
                 stagecamera.parse(cam_raw)
                 self._camera_bytes = self._camera_original = cam_raw
             except (OSError, ValueError, IndexError, KeyError) as exc:
-                probs.append((f'cam parser: {exc}', 'warn'))
+                probs.append((f'The camera of the stage selection could not be read. {reason(exc)}', 'warn'))
         if self.stage:
             for role, parse, dest in (('mob', stagephysics.parse_mob, '_stage_mob'),
                                       ('bin', stagephysics.parse_stage_bin, '_stage_geo')):
@@ -404,15 +380,7 @@ class LevelWorkspace(SuiteWorkspace):
                     try:
                         setattr(self, dest, parse(self.app.root_data.read(path)))
                     except (ValueError, IndexError, KeyError, OSError) as exc:
-                        probs.append((f'{role} parser: {exc}', 'warn'))
-        if self.stage:
-            for ipath in ('item/itemprob.ipf', 'bin/item/itemprob.ipf'):
-                if self.app.root_data.exists(ipath):
-                    try:
-                        self._item_prob = itemprob.ItemProb.parse(self.app.root_data.read(ipath))
-                    except (ValueError, KeyError, OSError) as exc:
-                        probs.append((f'Item probability table {ipath}: {exc}', 'warn'))
-                    break
+                        probs.append((f'The stage objects could not be read. {reason(exc)}', 'warn'))
         self._stage_sprites = None
         if self.stage:
             # Floor and gimmick objects, loaded as BattleMapMoveFloorCreate /
@@ -427,7 +395,7 @@ class LevelWorkspace(SuiteWorkspace):
             self._original_maps[l.atm_path] = self.app.root_data.read(l.atm_path)
             img, p = scenes.render_layer(self.app.root_data, l)
             self.images[l.name] = img
-            probs += [(f'{l.name}: {x}', 'warn') for x in l.problems + p]
+            probs += [(f'{self._layer_name(l)}: {x}', 'warn') for x in ([] if l.borrowed else l.problems) + p]
             # Runtime BG creation (ARM9 02083FCC) skips records with enabled==0.
             # Expose them in Map layers, but hide them by default. _sud is the
             # alternative for BG slot 0 and should not cover the normal layer.
@@ -438,7 +406,7 @@ class LevelWorkspace(SuiteWorkspace):
         if self._stage_geo:
             for layer in self.layers:
                 if stageoverlay.bg_slot(self.stage.stem, layer.name) is None:
-                    probs.append((f'{layer.name}: no matching stage BG slot (position unverified)', 'warn'))
+                    probs.append((f'{layer.name}: the game does not show this layer in the stage.', 'warn'))
         shown = [l for l in self.layers if self.visible.get(l.name)]
         self.sel_layer = (shown or self.layers or [None])[-1]
         if self.sel_layer and self.sel_layer.map.entries:
@@ -446,55 +414,50 @@ class LevelWorkspace(SuiteWorkspace):
         self._probs = probs
         self._preview_changed(redraw=False)
         self.refresh(frame=True)
-        self.app.status.set(f'{stem}: {len(self.layers)} background layers')
+        self.app.status.set(f'{self._stage_name(stem)} opened.')
 
     # ------------------------------------------------------------ view
+    def _stage_name(self, stem) -> str:
+        return names.stage(self.app.root_data, stem)
+
+    def _layer_name(self, layer) -> str:
+        """The .bin record of a layer gives its number; bg_xx_sud replaces the first one."""
+        slot = stageoverlay.bg_slot(self.stage.stem, layer.name) if self.stage else None
+        if slot is None:
+            return f'Not used ({layer.name})'
+        return f'Background {slot + 1}' + (' (other version)' if layer.name.endswith('_sud') else '')
+
+    @staticmethod
+    def _tile_text(value) -> str:
+        mirrored = [text for on, text in ((altmmod.entry_hflip(value), 'horizontally'),
+                                          (altmmod.entry_vflip(value), 'vertically')) if on]
+        return (f'{altmmod.entry_tile(value)}, colours {altmmod.entry_bank(value)}' +
+                (f', mirrored {" and ".join(mirrored)}' if mirrored else ''))
+
     def _layer_rows(self):
         rows = [{'id': 'bg', 'name': 'Backgrounds', 'kind': 'group'}]
-        # Draw/display priority is recorded in the stage BG records; editor layer toggles remain local.
         for l in stageoverlay.bg_draw_order(self.layers, self._stage_geo,
                                            self.stage.stem if self.stage else ''):
-            w, h = l.map.width, l.map.height
-            slot = stageoverlay.bg_slot(self.stage.stem, l.name) if self.stage else None
-            rec = (self._stage_geo.layers[slot] if
-                   self._stage_geo and slot is not None and slot < len(self._stage_geo.layers)
-                   else None)
-            record_status = (f'  BG{slot} ({rec.x},{rec.y}) prio {rec.draw_priority}' +
-                             ('' if rec.enabled else ' [inactive]') if rec else '  [unmapped]')
-            rows.append({'id': 'L:' + l.name, 'parent': 'bg', 'name': l.name, 'kind': 'ALTM',
+            rows.append({'id': 'L:' + l.name, 'parent': 'bg', 'name': self._layer_name(l), 'kind': 'Picture',
                          'visible': self.visible.get(l.name, True),
-                         'status': f'{w}×{h}' + record_status})
-        rows.append({'id': 'so', 'name': 'Stage objects', 'kind': 'group'})
+                         'status': f'{l.size[0]} × {l.size[1]} pixels'})
+        rows.append({'id': 'so', 'name': 'Objects', 'kind': 'group'})
         sp = self._stage_sprites
         mob = self.map_objects.model.m
         for key, name, sheet, count in (
-                ('floor', 'Moving floors (_floor.aar)', sp.floor if sp else None,
-                 len(mob.floors) if mob else 0),
-                ('gimmick', 'Gimmick objects (_gimmick.aar)', sp.gimmick if sp else None,
+                ('floor', 'Moving platforms', sp.floor if sp else None, len(mob.floors) if mob else 0),
+                ('gimmick', 'Switches and hazards', sp.gimmick if sp else None,
                  sum(g.type_id in stagesprites.GIMMICK_OBJECT_TYPES for g in mob.gimmicks) if mob else 0)):
-            rows.append({'id': 'S:' + key, 'parent': 'so', 'name': name, 'kind': 'sprite',
+            rows.append({'id': 'S:' + key, 'parent': 'so', 'name': name, 'kind': 'Sprites',
                          'visible': self.show_sprites[key], 'available': sheet is not None,
-                         'status': f'{count} object(s)' if sheet is not None else 'no archive'})
-        # Stage camera coordinate records are now structurally decoded; their
-        # engine camera projection remains unknown and is never simulated here.
-        rows.append({'id': 'ro', 'name': 'Stage object overlays', 'kind': 'group'})
-        for key, name, _ in OVERLAYS:
-            if key not in ('mob', 'bin', 'cam'):
-                continue
-            have = bool(self.stage and key in self.stage.members)
-            decoded = ((self._stage_mob if key == 'mob' else self._stage_geo) is not None
-                       if key != 'cam' else have)
-            rows.append({'id': 'O:' + key, 'parent': 'ro', 'name': name, 'kind': 'overlay', 'readonly': key != 'cam',
-                          'available': decoded, 'visible': self.preview_objects.get() if key != 'cam' else False,
-                          'status': ('structural source coordinates editable; runtime unknown' if key == 'cam' and have
-                                     else 'runtime inspector' if have else 'no data')})
+                         'status': str(count) if sheet is not None else 'None'})
         return rows
+
 
     def refresh(self, frame=False):
         self.layer_list.set_layers(self._layer_rows())
-        self.view_panel.set_title(f'Viewport — {self.stage.stem}' if self.stage else 'Viewport')
+        self.view_panel.set_title(self._stage_name(self.stage.stem) if self.stage else 'Stage')
         self.problems.set_lines(self._probs or [('No problems.', 'good')])
-        self._fill_raw()
         self._fill_tiles()
         self._preview_changed(redraw=False)
         self.refresh_inspector()
@@ -583,17 +546,17 @@ class LevelWorkspace(SuiteWorkspace):
             except tk.TclError:
                 pass
         if hasattr(self, 'stage_play_button'):
-            self.stage_play_button.configure(text='Play stage')
+            self.stage_play_button.configure(text='Play')
 
     def _toggle_stage_play(self):
         if self._stage_playing:
             self._stop_stage_play()
             return
         if not self._stage_mob:
-            self.app.status.set('Select a mission with stage physics before preview playback.')
+            self.app.status.set('This stage has no moving parts.')
             return
         self._stage_playing = True
-        self.stage_play_button.configure(text='Pause stage')
+        self.stage_play_button.configure(text='Pause')
         self._advance_stage()
 
     def _advance_stage(self):
@@ -631,50 +594,39 @@ class LevelWorkspace(SuiteWorkspace):
                     occupied_history=floor_timeline, hit_history=hits, camera=camera,
                     wall_damage_history=wall_hits)
             except (ValueError, IndexError, tk.TclError) as exc:
-                self.app.status.set(f'Invalid stage preview scenario: {exc}')
-        if hasattr(self, 'runtime_log'):
-            self._fill_runtime()
+                self.app.status.set(f'The stage cannot be shown. {reason(exc)}')
         if redraw and hasattr(self, 'view'):
             self.view.redraw()
 
-    def _fill_runtime(self):
-        f = self._stage_frame
-        if f is None:
-            self.runtime_log.set_lines(['No decoded .mob runtime for this mission/stage.'])
-            return
-        lines = [f'Frame {f.tick}: runtime projection (not an emulator replay)',
-                 f'{len(f.floors)} moving floors · {len(f.gimmicks)} gimmicks · {len(f.spawns)} shown spawns',
-                 'Trigger timelines are manual inputs, not collision-derived battle events.']
-        lines += [f'Floor {x.index}: ({x.x:.1f},{x.y:.1f}) mode {x.mode} '
-                  f'{"solid" if x.solid else "absent"} — {x.note}' for x in f.floors]
-        lines += [f'{x.kind} {x.index}: ({x.x:.0f},{x.y:.0f}) {x.label}' for x in f.spawns]
-        lines += [f'BG {layer}: scripted scroll ({sx:+.2f},{sy:+.2f}) px' for layer,sx,sy in f.scroll]
-        lines += [f'BG {layer}: parallax displacement ({px:+.2f},{py:+.2f}) at '
-                  f'camera ({self.camera_x.get()}, {self.camera_y.get()})'
-                  for layer,px,py in f.parallax]
-        lines += [f'BG {layer}: {description}' for layer,description in f.palette]
-        lines += [f'Wall {wall.index} / collision {wall.collision_index}: '
-                  f'{wall.hp}/{wall.initial_hp} HP, phase {wall.damage_phase}'
-                  for wall in f.walls]
-        lines += list(f.notes)
-        cfg = getattr(self._stage_mob, 'items', None)
-        if self._item_prob is not None and cfg is not None:
-            try:
-                rule = self.missions.definition(self.missions.node_id).rule
-                for jp_enabled in (False, True):
-                    for row, weights in enumerate(self._item_prob.combined(
-                            cfg, jpower_enabled=jp_enabled, battle_rule=rule)):
-                        lines.append(f'Item outcome weights ({("J-Power on" if jp_enabled else "normal")}, '
-                                     f'row {row}, total {sum(weights)}/1000000): '
-                                     + ', '.join(str(w) for w in weights))
-                lines.append('Outcome-row selection and game RNG are combat-dependent and unresolved. '
-                             'Item weights are decoded, not a claim of exact drops.')
-            except (ValueError, IndexError, AttributeError) as exc:
-                lines.append(f'Item probability diagnostics: {exc}')
-        if self._stage_geo:
-            lines += [f'Collision descriptors: {len(self._stage_geo.collision_records)} (rectangles decoded; contact response incomplete)',
-                      f'Wall descriptors: {len(self._stage_geo.wall_records)} (read-only)']
-        self.runtime_log.set_lines(lines)
+    def preview_hit(self, kind, index):
+        """Preview only: stand on a platform, or hit a switch or wall, from the current frame on."""
+        frame = self._stage_frame.tick if self._stage_frame else 0
+        var, token = {'floor': (self.preview_pressure, f'{index}@{frame}'),
+                      'wallhp': (self.preview_wall_hits, None)}.get(kind, (self.preview_hits, f'{index}@{frame}'))
+        if token is None:                                   # a third of the wall's health per hit
+            wall = next((w for w in self._stage_geo.walls if w.index == index), None)
+            if wall is None or wall.health <= 0:
+                return
+            token = f'{index}@{frame}:{max(1, -(-wall.health // 3))}'
+        var.set(', '.join(filter(None, (var.get(), token))))
+        self._preview_changed()
+        self.app.status.set('Preview: press Play to see what happens.')
+
+    def clear_preview_hits(self):
+        for var in (self.preview_pressure, self.preview_hits, self.preview_wall_hits):
+            var.set('')
+        self._preview_changed()
+
+    def _ask_camera_position(self):
+        """Backgrounds that follow the camera more slowly move with this position."""
+        values = ask_numbers(self.app, 'Camera position', [
+            (axis, int(float(var.get() or 0)), -32768, 32767) for axis, var in (('X', self.camera_x), ('Y', self.camera_y))],
+            'Shows where the backgrounds are when the camera has moved in a battle. The stage does not change.')
+        if values:
+            self.camera_x.set(str(values[0]))
+            self.camera_y.set(str(values[1]))
+            self._preview_changed()
+
 
     def _preview_bg_image(self, layer, img):
         """Project palette animations by re-rendering DSIG banks, then scroll.
@@ -708,7 +660,7 @@ class LevelWorkspace(SuiteWorkspace):
                     palettes = dsig.palettes
                     result, _ = tilemap.render(layer.map, dsig)
             except (ValueError, KeyError, OSError, IndexError) as exc:
-                self.app.status.set(f'Palette projection for {layer.name}: {exc}')
+                self.app.status.set(f'The colour changes of {self._layer_name(layer)} cannot be shown. {reason(exc)}')
         if cells:
             # the game writes the cell's tiles over the layer's own map entries
             try:
@@ -717,7 +669,7 @@ class LevelWorkspace(SuiteWorkspace):
                     if cell < len(layout.panel_maps):
                         result.paste(tilemap.render_cell(layout, cell, palettes), (tx * 8, ty * 8))
             except (ValueError, KeyError, OSError, IndexError) as exc:
-                self.app.status.set(f'Animated cells of {layer.name}: {exc}')
+                self.app.status.set(f'The moving parts of {self._layer_name(layer)} cannot be shown. {reason(exc)}')
         for anim in scroll_anims:
             row = max(0, min(result.height, anim.fields()['row'] * 8))
             if row >= result.height:
@@ -733,7 +685,7 @@ class LevelWorkspace(SuiteWorkspace):
 
     def _draw(self, vp):
         if not self.stage:
-            vp.hud.configure(text='Choose a J-Galaxy mission in the left sidebar.')
+            vp.hud.configure(text='Choose a mission on the left.')
             return
         # Paint actual BG slots in draw-link priority order (high first).
         # Pixel (0,0) of an ALTM image is located at the corresponding .bin
@@ -761,6 +713,7 @@ class LevelWorkspace(SuiteWorkspace):
         mob, geo = model.m, model.g
         selected = self.map_objects.selected
         f = self._stage_frame
+        near = vp.zoom >= 2                     # names of all objects would cover a small picture
         self._draw_stage_sprites(vp, mob, f)
         phases = {wall.index: wall.damage_phase for wall in f.walls} if f else {}
         if geo is not None and self.preview_collisions.get():
@@ -779,9 +732,8 @@ class LevelWorkspace(SuiteWorkspace):
                           '#8A8F98' if info and not any(info[1:4]) else '#AC98D0')
                 vp.rect(x0, y0, x1, y1, outline=colour, width=2 if active else 1,
                         dash=() if active else (2, 3))
-                vp.text(x0, y0, f'C{coll.index} {coll.label}' +
-                        (f' /{"F" if platform else "W"}{coll.wall_index}' if coll.wall_index >= 0 else ''),
-                        anchor='sw', fill=colour)
+                if active or near:
+                    vp.text(x0, y0, stage_copy.title(model, 'collider', coll.index), anchor='sw', fill=colour)
         if self.show_ai_nav.get():
             self._draw_ai_nav(vp, geo)
 
@@ -800,13 +752,13 @@ class LevelWorkspace(SuiteWorkspace):
                                           width=2 if active else 1, dash=(2, 3))
                     r = 4 if active else 3
                     vp.canvas.create_oval(x1-r, y1-r, x1+r, y1+r, outline=colour, width=2 if active else 1)
-                    vp.text(step.end[0]+6, step.end[1]-4, f'F{step.floor}.{step.step}',
-                            anchor='sw', fill=colour)
+                    if active or near:
+                        vp.text(step.end[0]+6, step.end[1]-4, f'Step {step.step + 1}', anchor='sw', fill=colour)
                 elif step.kind == 'wait':
                     vp.canvas.create_oval(x0-4, y0-4, x0+4, y0+4, outline=colour, dash=(2, 2))
-                    vp.text(step.start[0]+6, step.start[1]+5,
-                            f'F{step.floor}.{step.step} wait {step.count + 1}',
-                            anchor='nw', fill=colour)
+                    if active or near:
+                        vp.text(step.start[0]+6, step.start[1]+5,
+                                f'Step {step.step + 1}: wait {step.count + 1} frames', anchor='nw', fill=colour)
 
         if self.preview_markers.get():
             colours = {'item': '#9FEAB0', 'symbol': '#F0C96A', 'grip': '#7CDADE',
@@ -822,9 +774,11 @@ class LevelWorkspace(SuiteWorkspace):
                                       outline=colour, width=2 if active else 1)
                 vp.canvas.create_line(sx-2, sy, sx+2, sy, fill=colour)
                 vp.canvas.create_line(sx, sy-2, sx, sy+2, fill=colour)
-                # Floor labels are positioned above the current platform below.
-                if m.kind != 'floor':
-                    vp.text(m.x+6, m.y-5, m.label, anchor='sw', fill=colour)
+                # A platform is named at its current position below.
+                if m.kind != 'floor' and (active or near):
+                    text = (f'Player {m.index + 1}' if m.kind == 'start' else f'Point {m.index + 1}' if m.kind == 'emitter'
+                            else stage_copy.title(model, m.kind, m.index))
+                    vp.text(m.x+6, m.y-5, text, anchor='sw', fill=colour)
 
         if mob is not None and self.preview_objects.get() and f:
             for floor in f.floors:
@@ -835,20 +789,17 @@ class LevelWorkspace(SuiteWorkspace):
                     colour = T.WARN
                 vp.rect(floor.x-hw, floor.y-3, floor.x+hw, floor.y+3,
                         outline=colour, width=2)
-                vp.text(floor.x, floor.y-9, f'F{floor.index}', anchor='s', fill=colour)
-            for event in f.bg_sprites:
-                if event.kind == 'sprite-cell':      # drawn into its layer (_preview_bg_image)
-                    continue
-                vp.text(event.x, event.y, event.label, anchor='nw', fill='#A0C4F0')
+                if near or selected == ('floor', floor.index):
+                    vp.text(floor.x, floor.y-9, stage_copy.title(model, 'floor', floor.index), anchor='s', fill=colour)
             # Distinguish projected hazards from persistent authored spawn points.
             for event in f.spawns:
                 if event.kind in ('hazard', 'trigger-hazard'):
                     sx, sy = vp.to_screen(event.x, event.y)
                     vp.canvas.create_oval(sx-5, sy-5, sx+5, sy+5,
                                           outline='#FF8B92', dash=(2, 2), width=2)
-        vp.hud.configure(text=f'{self.stage.stem} · mission {self.missions.node_id} · '
-                              f'stage tick {f.tick if f else 0} · '
-                              f'BG / object positions: world pixels · select an overlay to edit')
+        mission = self.missions.definition(self.missions.node_id) if self.missions.node_id is not None else None
+        vp.hud.configure(text=self._stage_name(self.stage.stem) + (f' · {mission.name}' if mission else '') +
+                         ('' if mission is None or mission.data[0x7C] & 0x02 else ' · hazards and switches are off'))
 
     def _collider_bounds(self, coll):
         frame = self._stage_frame if self.preview_objects.get() else None
@@ -872,7 +823,7 @@ class LevelWorkspace(SuiteWorkspace):
             if self.app.root_data.exists(path):
                 self._ai_nav = battleai.parse_aimv(self.app.root_data.read(path))
         except (ValueError, KeyError, OSError) as exc:
-            self.app.status.set(f'AI routes: {exc}')
+            self.app.status.set(f'The AI routes could not be read. {reason(exc)}')
 
     def _draw_ai_nav(self, vp, geo):
         """AI overlay: AIMV links between the top centres of the stage's colliders."""
@@ -888,7 +839,7 @@ class LevelWorkspace(SuiteWorkspace):
         nodes = [n for n in g.nodes if n.used]
         # The routes are a separate file that stage edits do not rebuild.
         if any(not 0 <= n.collider < len(boxes) or boxes[n.collider].type_id != n.collider_type for n in nodes):
-            note(0, 'These AI routes were made for a different set of colliders', T.WARN)
+            note(0, 'These AI routes were made for other collision areas', T.WARN)
             return
         choice = self.ai_nav_link.get()
         rows = [k for k, name in enumerate(battleai.LINK_TYPES) if choice in (AI_ALL_LINKS, name)]
@@ -1001,11 +952,8 @@ class LevelWorkspace(SuiteWorkspace):
         t = self._tile_at(wx, wy)
         if t:
             v = self.sel_layer.map.get(*t)
-            self.view.hud.configure(text=f'{self.sel_layer.name} tile ({t[0]},{t[1]}) px ({int(wx)},{int(wy)}): '
-                                         f'entry 0x{v:04X} → tile {altmmod.entry_tile(v)} '
-                                         f'bank {altmmod.entry_bank(v)}'
-                                         f'{" H" if altmmod.entry_hflip(v) else ""}'
-                                         f'{" V" if altmmod.entry_vflip(v) else ""}')
+            self.view.hud.configure(text=f'{self._layer_name(self.sel_layer)} · position {int(wx)}, {int(wy)} · '
+                                         f'tile {self._tile_text(v)}')
 
     def _press(self, wx, wy, e):
         if self.tool.get() == 'select':
@@ -1092,8 +1040,8 @@ class LevelWorkspace(SuiteWorkspace):
             self.images[l.name].paste(pixel, (tx * 8, ty * 8))
         else:
             self.images[l.name], problems = scenes.render_layer(self.app.root_data, l)
-        self._probs = [p for p in self._probs if not p[0].startswith(l.name + ':')]
-        self._probs.extend((l.name + ': ' + p, 'warn') for p in problems)
+        self._probs = [p for p in self._probs if not p[0].startswith(self._layer_name(l) + ':')]
+        self._probs.extend((self._layer_name(l) + ': ' + p, 'warn') for p in problems)
         self.view.redraw()
         self.app.update_dirty()
 
@@ -1103,12 +1051,9 @@ class LevelWorkspace(SuiteWorkspace):
         iid = str(row['id'])
         if iid.startswith('L:'):
             self.sel_layer = next((l for l in self.layers if l.name == iid[2:]), None)
-            self.sel_overlay = None
             self._fill_tiles()
             if self.sel_layer and self.sel_layer.map.entries:
                 self._set_brush(self.sel_layer.map.entries[0])
-        elif iid.startswith('O:'):
-            self.sel_overlay = iid[2:]
         self.refresh_inspector()
         self.view.redraw()
 
@@ -1129,12 +1074,12 @@ class LevelWorkspace(SuiteWorkspace):
         self._tile_count = 0
         l = self.sel_layer
         if not l or not l.image_path:
-            c.create_text(10, 20, anchor='w', text='Select a background layer', fill=T.MUTED, font=T.UI_FONT)
+            c.create_text(10, 20, anchor='w', text='Choose a background in the Layers tab.', fill=T.MUTED, font=T.UI_FONT)
             return
         try:
             dsig = tilemap.embedded_dsig(self.app.root_data.read(l.image_path))
             if dsig is None:
-                raise ValueError('No DSIG tile sheet for this layer')
+                raise ValueError('This layer has no tiles.')
             n = min(tilemap.tile_count(dsig), 1024)  # text-BG entry has a 10-bit tile index
             self._tile_count = n
             # sheet: 64 tiles per row, using palette bank of the most common entry
@@ -1151,248 +1096,88 @@ class LevelWorkspace(SuiteWorkspace):
             c.create_image(4, 4, image=self._tile_photo, anchor='nw')
             used = l.map.used_tiles()
             c.create_text(img.width + 12, 8, anchor='nw', fill=T.MUTED, font=T.MONO_SMALL,
-                          text=f'{split(l.image_path)[-1]}\n{n} tiles, {len(used)} used\nmode 0x{dsig.mode:02X}, '
-                               f'{dsig.banks} banks\nshown with bank {bank}')
+                          text=f'{self._layer_name(l)}\n{n} tiles, {len(used)} used\nColours {bank}')
             c.configure(scrollregion=(0, 0, img.width + 220, img.height + 8))
             self._draw_tile_marker()
         except (ValueError, KeyError) as exc:
-            c.create_text(10, 20, anchor='w', text=str(exc), fill=T.BAD, font=T.UI_FONT)
+            c.create_text(10, 20, anchor='w', text=reason(exc, 'The tiles cannot be shown.'), fill=T.BAD, font=T.UI_FONT)
 
-    def _fill_raw(self):
-        lines = []
-        if self.stage:
-            items = [(k, n) for k, n, _ in OVERLAYS] + [('shared', 'Shared stage data')]
-            for key, name in items:
-                path = self.stage.members.get(key)
-                if not path:
-                    continue
-                if key == 'gimmick':
-                    try:
-                        arc = self.app.root_data.archive(path)
-                        lines.append((f'{name}: {split(path)[-1]} — {len(arc.entries)} source members '
-                                      '(ALAR and ALMT decoded; some runtime triggers conditional)', 'good'))
-                        for e in arc.entries:
-                            lines.append(f'    {e.name.split("/")[-1]:28} type 0x{e.type_byte:02X} {len(e.data):7} bytes')
-                    except (ValueError, KeyError) as exc:
-                        lines.append((f'{name}: {exc}', 'bad'))
-                    continue
-                blob = self.app.root_data.read(path)
-                if key == 'cam':
-                    try:
-                        record = stagecamera.parse(blob)
-                        lines.append((f'{name}: {split(path)[-1]} — {len(blob)} bytes, '
-                                      f'{len(record.vertices)} signed point pairs (read-only; '
-                                      'camera semantics unknown)', 'good'))
-                    except ValueError as exc:
-                        lines.append((f'{name}: invalid structure: {exc}', 'bad'))
-                elif key == 'bin':
-                    try:
-                        g = stagephysics.parse_stage_bin(blob)
-                        tail = g.trailing_source_words
-                        lines.append((f'{name}: {split(path)[-1]} — 6 native sections; '
-                                      f'{len(g.collision_boxes)} colliders, {len(g.walls)} walls, '
-                                      f'{len(g.conveyors)} conveyors; {sum(len(l.anims) for l in g.layers)} '
-                                      'BG animations', 'good'))
-                        lines.append(('  BG renderer mode +8: ' + str(g.bg_renderer_mode)
-                                      + ' (native graphics setter, precise GPU mode unknown)', 'muted'))
-                        lines.append(('  section5 source u16/u16/u32: '
-                                      + ', '.join(f'0x{x:0{4 if j<2 else 8}X}' for j,x in enumerate(tail))
-                                      + ' (consumer not traced)', 'warn'))
-                    except ValueError as exc:
-                        lines.append((f'{name}: parser failed: {exc}', 'bad'))
-                elif key == 'mob':
-                    try:
-                        m = stagephysics.parse_mob(blob)
-                        lines.append((f'{name}: {split(path)[-1]} — 4 native sections; '
-                                      f'{len(m.floors)} floors, {len(m.item_candidates)} item candidates, '
-                                      f'{len(m.grips)} grips, {len(m.gimmicks)} gimmicks', 'good'))
-                        lines.append((f'  gimmick header +2 reserved=0x{m.gimmick_section_reserved:04X}; '
-                                      '0 in all 36 originals', 'muted'))
-                        for j, g in enumerate(m.gimmicks):
-                            lines.append((f'  gimmick #{j}: controller {g.type_id}, '
-                                          f'ALMT 0x{g.source_almt_id:08X}, '
-                                          f'unknown raw header +0x0E=0x{g.reserved_header:04X}', 'muted'))
-                    except ValueError as exc:
-                        lines.append((f'{name}: parser failed: {exc}', 'bad'))
-                else:
-                    lines.append((f'{name}: {split(path)[-1]} — {len(blob)} bytes, '
-                                  'unknown format (read-only)', 'warn'))
-                for off in range(0, min(len(blob), 256), 16):
-                    chunk = blob[off:off + 16]
-                    lines.append(f'  {off:04X}  {chunk.hex(" "):47}')
-                if len(blob) > 256:
-                    lines.append(('  …', 'muted'))
-        self.raw_log.set_lines(lines or [('No stage data files.', 'muted')])
 
     # ------------------------------------------------------------ inspector
     def refresh_inspector(self):
         ins = self.inspector
         ins.clear()
-        self._mission_inspector(ins)
         if not self.stage:
-            ins.section('Level editor')
-            ins.text('Select a mission to edit its stage artwork, objects, '
-                     'tutorial steps, and rewards. Some camera and collision behavior '
-                     'can only be previewed approximately.')
+            ins.section('Stage')
+            ins.text('Choose a mission on the left to edit its stage, goals and rewards.')
             return
-        ov = getattr(self, 'sel_overlay', None)
-        if ov:
-            name = next(n for k, n, _ in OVERLAYS if k == ov)
-            ins.section(name, note='You can edit stored camera points. Their exact in-game effect is not fully known.')
-            path = self.stage.members.get(ov)
-            ins.value('Source', split(path)[-1] if path else '—')
-            if ov == 'cam' and path:
-                try:
-                    pending = getattr(self, '_camera_bytes', None)
-                    cam = stagecamera.parse(pending if pending is not None
-                                            else self.app.root_data.read(path))
-                except ValueError as exc:
-                    ins.evidence('Format', 'Unknown', f'Camera structure failed validation: {exc}')
-                    return
-                ins.evidence('Camera file format', 'Cross-checked',
-                             '36/36 shipped stage CAM records validate: 16-byte header, '
-                             'u8 point count +0x0D, s16 coordinate pairs from +0x10; '
-                             'original runtime camera consumers still need tracing')
-                ins.value('Byte length', str(len(cam.build())))
-                ins.evidence('Camera mode', 'Unknown', f'Original mode value: 0x{cam.mode:02X}')
-                ins.value('Point count (+0x0D)', str(len(cam.vertices)))
-                ins.value('Unapplied camera changes', 'yes' if getattr(self, 'camera_dirty', False) else 'no')
-                if hasattr(self, '_edit_camera_point') and hasattr(self, '_edit_camera_header_pair'):
-                    ins.buttons(('Edit camera point…', self._edit_camera_point),
-                                ('Edit camera setting…', self._edit_camera_header_pair))
-                ins.evidence('Other camera data', 'Limited', f'Original reserved value: 0x{cam.reserved:04X}')
-                for j, pair in enumerate(cam.header_pairs):
-                    ins.value(f'Header signed pair {j} (+0x{j*4:02X})', str(pair))
-                for j, pair in enumerate(cam.vertices):
-                    ins.value(f'Point {j} (+0x{0x10+j*4:02X})', str(pair))
-                if cam.vertices:
-                    ins.value('Raw point rectangle (unclassified)', str(cam.raw_point_bounds))
-                    ins.value('Original rectangular point order',
-                              'yes' if cam.has_rectangular_outline else 'non-original layout')
-                ins.text('These numbers come from the original game. Their exact effect '
-                         'on scrolling and camera limits is not yet confirmed.')
-                return
-            ins.evidence('Format', 'Direct' if ov in ('mob','bin') else 'Unknown',
-                         'verified .mob/.bin structures and read-only simulation' if ov in ('mob','bin')
-                         else 'not yet traced')
-            ins.text('Stage objects and collision areas appear when the mission uses them. '
-                     'Use Map Objects below to change their supported settings.')
-            return
-        l = self.sel_layer
-        ins.section('Stage', note=self.stage.stem)
-        idx = roster.stage_index(self.stage.stem)
-        if idx is None:
-            ins.value('Battle stage index', '— (not in stage table)')
-        else:
-            _, a, b = roster.STAGES[idx]
-            ins.value('Battle stage index', str(idx))
-            ins.evidence('Other stage settings', 'Limited', f'Original stage table values: 0x{a:02X}, 0x{b:02X}')
-            ins.evidence('Stage table', 'Direct','ARM9 0x02092D08 {name, s16, s16}; index = definition +0x75')
-            ins.evidence('Table words', 'Inferred', 'ov06 passes them to FUN_020734E0 / FUN_0207361C (music?)')
+        # Stage number: definition +0x75 -> stage table 0x02092D08 {name, s16, s16}.
+        ins.section(self._stage_name(self.stage.stem))
         used = self._by_stage.get(self.stage.stem, [])
-        ins.value('Missions here', str(len(used)))
-        for i in used[:12]:
-            ins.value('', self.missions.node_label(i))
-        if len(used) > 12:
-            ins.value('', f'… {len(used) - 12} more (filter the browser by {self.stage.stem})')
-        ins.value('Layers', str(len(self.layers)))
-        ins.value('Gimmick archive', 'yes' if 'gimmick' in self.stage.members else 'no')
-        if l is None:
-            return
-        m = l.map
-        ins.section(f'Layer {l.name}')
-        ins.value('Map', f'{m.width} × {m.height} tiles ({m.pixel_size[0]} × {m.pixel_size[1]} pixels)')
-        ins.value('Storage', 'Compact map data' if m.packed else 'Standard map data')
-        ins.value('Tiles used', str(len(m.used_tiles())))
-        ins.value('Banks used', ', '.join(map(str, sorted(m.used_banks()))))
-        ins.value('Tile image', (split(l.image_path)[-1] if l.image_path else '— (no pair)') +
-                  (f'  (borrowed from {l.borrowed})' if l.borrowed else ''))
-        ins.evidence('ALTM map', 'Inferred', 'structure validated on all 1,558 ALTM files; loader not traced')
-        ins.evidence('Pairing', 'Inferred', 'same-stem .dig / .dtx in the stage archive')
-        ins.evidence('Position', 'Direct' if self._stage_geo else 'Unknown',
-             'BG record position/priority from stage .bin; camera projection incomplete')
-        if self.sel_tile:
-            tx, ty = self.sel_tile
-            v = m.get(tx, ty)
-            ins.section(f'Tile ({tx}, {ty})')
-            ins.value('Entry', f'0x{v:04X}')
-            ins.value('Tile', str(altmmod.entry_tile(v)))
-            ins.value('Bank', str(altmmod.entry_bank(v)))
-            ins.value('Flip', ('H ' if altmmod.entry_hflip(v) else '') + ('V' if altmmod.entry_vflip(v) else '') or '—')
-        ins.section('Tile painting')
-        ins.value('Tool', self.tool.get())
-        ins.value('Brush', f'tile {self.brush}, bank {self.bank.get()}' +
-                  (' H' if self.flip_h.get() else '') + (' V' if self.flip_v.get() else ''))
-        ins.value('Unapplied edits', 'yes' if l.map.build() != self._original_maps.get(l.atm_path) else 'no',
-                  colour=T.WARN if l.map.build() != self._original_maps.get(l.atm_path) else None)
-        ins.text('Paint the map here, or use Map Objects to edit stage objects. '
-                 'Select Apply, then Save to keep your changes.')
-
-    def _mission_inspector(self, ins):
-        m = self.missions
-        if m.catalog is None or m.node_id is None:
-            return
-        n = m.catalog.graph.get(m.node_id)
-        d = m.definition(m.node_id)
-        ins.section('Mission', note=f'node {n.index:03d}')
-        ins.value('Title', d.name)
-        ins.value('Definition', f'{"mission" if n.mission else "battle"}.bin #{d.index}')
-        stem = roster.stage_stem(d.stage_index)
-        ins.value('Stage', f'{d.stage_index} → {stem or "not in table"}',
-                  colour=None if stem == (self.stage.stem if self.stage else None) else T.WARN)
-        ins.value('Rule', str(d.rule))
-        ins.value('Opponents', str(d.opponents))
-        ins.value('Time value', str(d.time_value))
-        ins.value('Stage physics/gimmicks', 'enabled' if d.data[0x7C] & 0x02 else 'disabled')
-        ins.evidence('Battle setup', 'Direct', 'FUN_0207538C copies +0x70..+0xA3 into the battle globals; '
-                                               'rule/count/time editable in Mission / Rewards')
+        titles = list(dict.fromkeys(self.missions.definition(i).name for i in used))
+        ins.value('Missions here', ', '.join(titles[:8]) + (f' and {len(titles) - 8} more' if len(titles) > 8 else '')
+                  if titles else 'None')
+        l = self.sel_layer
+        if l is not None:
+            changed = l.map.build() != self._original_maps.get(l.atm_path)
+            ins.section(self._layer_name(l))
+            ins.value('Size', f'{l.map.width} × {l.map.height} tiles')
+            ins.value('Different tiles', str(len(l.map.used_tiles())))
+            if changed:
+                ins.value('Changed', 'Not applied yet', colour=T.WARN)
+            if self.sel_tile:
+                ins.section(f'Tile at {self.sel_tile[0]}, {self.sel_tile[1]}')
+                ins.value('Shows', f'Tile {self._tile_text(l.map.get(*self.sel_tile))}')
+            ins.section('Painting')
+            ins.value('Brush', f'Tile {self._tile_text(self._brush_value())}')
+            ins.text('Choose a tile in the Tiles tab or with the Picker, then paint in the stage.')
+        if self._camera_bytes is not None:
+            cam = stagecamera.parse(self._camera_bytes)
+            ins.section('Camera of the stage selection')
+            ins.text('In the stage selection, the camera travels between these points. Battles do not use them.')
+            ins.value('Speed', self._camera_speeds().get(cam.mode, 'Unknown'))
+            for i, (x, y) in enumerate(cam.vertices):
+                ins.value(f'Point {i + 1}', f'{-x}, {-y}')
+            if self.camera_dirty:
+                ins.value('Changed', 'Not applied yet', colour=T.WARN)
+            ins.buttons(('Change camera…', self._edit_camera))
 
     # ------------------------------------------------------------ undo / apply
-    def _edit_camera_point(self):
-        self._edit_camera_pair(header=False)
+    @staticmethod
+    def _camera_speeds() -> dict[int, str]:
+        return {i: f'{speed / 4096:g} pixels per frame' for i, speed in enumerate(stagecamera.SPEEDS)}
 
-    def _edit_camera_header_pair(self):
-        self._edit_camera_pair(header=True)
-
-    def _edit_camera_pair(self, *, header=False):
-        """Edit only a confirmed s16 pair; no runtime camera model is implied."""
+    def _edit_camera(self):
+        """Speed, limits and points of the camera (screen centre in stage pixels)."""
         if self._camera_bytes is None or not self.stage:
             return
         cam = stagecamera.parse(self._camera_bytes)
-        pairs = cam.header_pairs if header else cam.vertices
-        if not pairs:
+        low, high = -32767, 32767
+        speeds = {text: i for i, text in self._camera_speeds().items()}
+        fields = [('Speed', cam.mode, 0, 255, speeds)]
+        for caption, value in zip(('Left limit', 'Top limit', 'Right limit', 'Bottom limit'),
+                                  (*cam.header_pairs[1], *cam.header_pairs[2])):
+            fields.append((caption, value, low, high))
+        for i, (x, y) in enumerate(cam.vertices):
+            fields += [(f'Point {i + 1}, X', -x, low, high), (f'Point {i + 1}, Y', -y, low, high)]
+        values = ask_numbers(self.app, 'Camera of the stage selection', fields,
+                             'Positions are the middle of the screen, in pixels of the stage.')
+        if values is None:
             return
-        example = f'0, {pairs[0][0]}, {pairs[0][1]}'
-        data = simpledialog.askstring(
-            'Edit camera coordinates',
-            f'Enter point number, X and Y (from -32768 to 32767).\n'
-            f'{"Header pairs" if header else "Point pairs"}: indices 0..{len(pairs)-1}.\n'
-            'These are values stored by the game; the exact camera effect is not fully known.',
-            initialvalue=example, parent=self.app)
-        if data is None:
-            return
-        try:
-            values = [int(x.strip()) for x in data.split(',')]
-            if len(values) != 3:
-                raise ValueError('Expected index, X, Y')
-            index, x, y = values
-            changed = (cam.replace_header_pair(index, x, y) if header
-                       else cam.replace_vertex(index, x, y))
-            blob = changed.build()
-            if stagecamera.parse(blob).build() != blob:
-                raise ValueError('Stage camera round-trip mismatch')
-        except (ValueError, IndexError) as exc:
-            messagebox.showerror('Stage camera', str(exc), parent=self.app)
-            return
+        points = values[5:]
+        blob = stagecamera.StageCamera(
+            (cam.header_pairs[0], tuple(values[1:3]), tuple(values[3:5])), values[0],
+            tuple((-x, -y) for x, y in zip(points[::2], points[1::2])), cam.reserved).build()
         if blob == self._camera_bytes:
             return
         self.focus = 'camera'
-        self.app.history.push(self.doc(), 'edit native camera signed pair', self._camera_bytes)
+        self.app.history.push(self.doc(), 'change selection camera', self._camera_bytes)
         self.app._update_undo_label()
         self._camera_bytes = blob
         self.refresh_inspector()
         self.app.update_dirty()
-        self.app.status.set('Camera value changed. Select Apply, then Save to keep it.')
+        self.app.status.set('Camera changed. Apply to keep it.')
+
 
     @property
     def camera_dirty(self):
@@ -1481,44 +1266,44 @@ class LevelWorkspace(SuiteWorkspace):
 
     def apply(self):
         if not self.dirty:
-            self.app.status.set('Level: nothing to apply.')
+            self.app.status.set('There is nothing to apply.')
             return
         done = []
         if self.tutorials.dirty:
             changed_tutorials = self.tutorials.apply()
             if changed_tutorials is None:
                 return
-            done.append(', '.join(changed_tutorials) + ' tutorial script(s)')
+            done.append('tutorials')
         if self.missions.dirty:
             changed = self.missions.apply()
             if changed is None:
                 return
-            done.append(', '.join(changed) + ' into jgalaxy.aar')
+            done.append('missions')
         if self.camera_dirty and self.stage and self._camera_bytes is not None:
             path = self.stage.members.get('cam')
             if path is None:
-                messagebox.showerror('Stage camera', 'Camera data is missing from this stage', parent=self.app)
+                messagebox.showerror('Selection camera', 'This stage has no camera data.', parent=self.app)
                 return
             try:
                 stagecamera.parse(self._camera_bytes)
             except ValueError as exc:
-                messagebox.showerror('Stage camera', str(exc), parent=self.app)
+                messagebox.showerror('Selection camera', f'The camera could not be saved.\n{reason(exc, "A value cannot be stored.")}', parent=self.app)
                 return
             self.app.root_data.write(path, self._camera_bytes)
             self._camera_original = self._camera_bytes
-            done.append('one CAM source coordinate file')
+            done.append('selection camera')
         if self.map_objects.model.dirty:
             changed_objects = self._apply_objects()
             if changed_objects is None:
                 return
-            done.append(f'{changed_objects} stage object file(s) (.mob/.bin)')
+            done.append('stage objects')
         if self.maps_dirty:
             n = self._apply_maps()
             if n is None:
                 return
-            done.append(f'{n} ALTM map(s) into the stage archive')
+            done.append('backgrounds')
         self.app.update_dirty()
-        self.app.status.set('Applied ' + '; '.join(done) + '. Save (Ctrl+S) to write the archives.')
+        self.app.status.set('Applied: ' + ', '.join(done) + '. Save (Ctrl+S) writes the files.')
 
     def _apply_objects(self):
         model = self.map_objects.model
@@ -1531,12 +1316,12 @@ class LevelWorkspace(SuiteWorkspace):
                 continue
             path = self.stage.members.get(path_key) if self.stage else None
             if not path:
-                messagebox.showerror('Map objects', f'Missing {kind} source for stage.')
+                messagebox.showerror('Stage objects', 'This stage has no file for its objects.')
                 return None
             try:
                 parser(blob)
             except (ValueError, IndexError, OSError) as exc:
-                messagebox.showerror('Map objects', f'Invalid modified {kind}: {exc}')
+                messagebox.showerror('Stage objects', f'The objects could not be saved.\n{reason(exc, "A value cannot be stored.")}')
                 return None
             updates.append((path, blob))
         for path, blob in updates:
@@ -1554,10 +1339,10 @@ class LevelWorkspace(SuiteWorkspace):
                 check = altmmod.parse(blob)
                 if (check.entries != l.map.entries or check.width != l.map.width or
                         check.height != l.map.height):
-                    raise ValueError(f'{l.name}: map round-trip mismatch')
+                    raise ValueError(f'{self._layer_name(l)} would change when it is read again.')
                 updates.append((l, blob))
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Stage map', f'Cannot apply ALTM edits: {exc}')
+            messagebox.showerror('Background', f'The background could not be saved.\n{reason(exc, "A value cannot be stored.")}')
             return None
         for l, blob in updates:
             self.app.root_data.write(l.atm_path, blob)
@@ -1575,13 +1360,12 @@ class LevelWorkspace(SuiteWorkspace):
                                            filetypes=[('PNG', '*.png')])
         if out:
             self.images[l.name].save(out)
-            self.app.status.set(f'Exported {l.name} → {out}')
+            self.app.status.set(f'Exported {Path(out).name}.')
 
     def export_composite(self):
         """Composite visible layers using the *same* stage-space positions.
 
-        PNG pixel (0,0) is the minimum world coordinate of all visible BGs,
-        which is recorded in the status line; ALTM images are not all stacked
+        PNG pixel (0,0) is the minimum world coordinate of all visible BGs; ALTM images are not all stacked
         at their local origin as in the old exporter.
         """
         vis = [l for l in stageoverlay.bg_draw_order(
@@ -1606,4 +1390,4 @@ class LevelWorkspace(SuiteWorkspace):
             x, y = self._layer_position(l)
             img.alpha_composite(self.images[l.name], (round(x - minx), round(y - miny)))
         img.save(out)
-        self.app.status.set(f'Exported {Path(out).name}, world origin ({minx},{miny})')
+        self.app.status.set(f'Exported {Path(out).name}.')

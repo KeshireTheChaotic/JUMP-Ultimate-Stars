@@ -2,8 +2,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
+from jus_formats import stagecamera
 from jus_package.project import DataRoot
+from app.ui_copy import is_technical
 from app.workspaces.level import LevelWorkspace
 from app.inspectors.archive_member import render_archive_member_details
 
@@ -34,53 +37,60 @@ def render(container,member):
 
 @unittest.skipUnless((DATA/"stage/stage.aar").is_file(),"Original stage data absent")
 class OriginalFormatInspectorTests(unittest.TestCase):
-    def test_camera_source_inspector_is_structural_and_never_simulates_scroll(self):
-        inspector=Recorder()
+    def camera_workspace(self,**more):
         path="stage/stage.aar|stage/bg_bb.cam"
         root=DataRoot(DATA)
-        camera=SimpleNamespace(
+        inspector=Recorder()
+        space=SimpleNamespace(
             inspector=inspector,stage=SimpleNamespace(members={"cam":path},stem="bg_bb"),
-            sel_overlay="cam",app=SimpleNamespace(root_data=root),
-            _mission_inspector=lambda _ins:None
-        )
-        LevelWorkspace.refresh_inspector(camera)
-        values=[args for kind,args,kw in inspector.rows if kind=="value"]
-        self.assertIn(("Point count (+0x0D)","4"),values)
-        self.assertIn(("Header signed pair 0 (+0x00)","(-432, -400)"),values)
-        self.assertIn(("Raw point rectangle (unclassified)","(-592, -656, -432, -400)"),values)
-        self.assertIn(("Original rectangular point order","yes"),values)
-        self.assertTrue(any(kind=="text" and "unproved" in args[0] for kind,args,kw in inspector.rows))
-        self.assertTrue(any(kind=="evidence" and args[1]=="Cross-checked" for kind,args,kw in inspector.rows))
+            app=SimpleNamespace(root_data=root,history=Mock(),status=Mock(),
+                                _update_undo_label=Mock(),update_dirty=Mock()),
+            _camera_bytes=root.read(path),camera_dirty=False,sel_layer=None,_by_stage={},
+            _stage_name=lambda stem:"Bobobo-bo Bo-bobo",_camera_speeds=LevelWorkspace._camera_speeds,
+            _edit_camera=lambda:None,doc=lambda:"level-camera:bg_bb",refresh_inspector=Mock(),**more)
+        return space,inspector
 
-    def test_camera_row_available_in_level_layers(self):
-        mock=SimpleNamespace(
-            stage=SimpleNamespace(members={"cam":"stage/stage.aar|stage/bg_bb.cam"},stem="bg_bb"),
-            layers=[],_stage_geo=None,_stage_mob=None,_stage_sprites=None,
-            map_objects=SimpleNamespace(model=SimpleNamespace(m=None)),
-            visible={},show_sprites={"floor":True,"gimmick":True},
-            preview_objects=SimpleNamespace(get=lambda:True),
-        )
-        rows=LevelWorkspace._layer_rows(mock)
-        row=next(r for r in rows if r["id"]=="O:cam")
-        self.assertTrue(row["available"])
-        self.assertFalse(row["readonly"])  # Source coordinates editable; projection is not
-        self.assertIn("structural",row["status"])
-        self.assertIn("runtime unknown",row["status"])
+    def test_stage_selection_camera_is_shown_with_plain_names(self):
+        space,inspector=self.camera_workspace()
+        LevelWorkspace.refresh_inspector(space)
+        cam=stagecamera.parse(space._camera_bytes)
+        values=[args for kind,args,kw in inspector.rows if kind=="value"]
+        for i,(x,y) in enumerate(cam.vertices):
+            self.assertIn((f"Point {i+1}",f"{-x}, {-y}"),values)
+        self.assertTrue(any(kind=="text" and "Battles do not use them" in args[0] for kind,args,kw in inspector.rows))
+        self.assertFalse(any(is_technical(str(args)) for kind,args,kw in inspector.rows if kind!="evidence"))
+
+    def test_changing_a_camera_point_keeps_every_other_value(self):
+        space,_=self.camera_workspace()
+        before=space._camera_bytes
+        cam=stagecamera.parse(before)
+        def answer(_master,_title,fields,_note):
+            values=[field[1] for field in fields]
+            values[5]+=8  # point 1, X
+            return values
+        with patch("app.workspaces.level.ask_numbers",side_effect=answer):
+            LevelWorkspace._edit_camera(space)
+        after=stagecamera.parse(space._camera_bytes)
+        self.assertEqual(after.vertices[0],(cam.vertices[0][0]-8,cam.vertices[0][1]))
+        self.assertEqual(after.vertices[1:],cam.vertices[1:])
+        self.assertEqual((after.mode,after.header_pairs,after.reserved),(cam.mode,cam.header_pairs,cam.reserved))
+        with patch("app.workspaces.level.ask_numbers",return_value=None):
+            LevelWorkspace._edit_camera(space)
+        space.app.history.push.assert_called_once_with("level-camera:bg_bb","change selection camera",before)
 
     def test_alod_archive_inspector_has_real_parents_not_raw_unknown(self):
         rows=render("chr/ChrArc.aar|chr/bb_b_01.aar","bb_b_01.aod")
-        self.assertTrue(any(kind=="section" and "ALOD node relationships" in args for kind,args,kw in rows))
-        self.assertTrue(any(kind=="value" and args[0]=="GN01" and "SP01" in args[1] for kind,args,kw in rows))
+        self.assertTrue(any(kind=="section" and "Part links" in args for kind,args,kw in rows))
+        self.assertTrue(any(kind=="value" and args==("Effect 1","Follows sprite 1") for kind,args,kw in rows))
         self.assertTrue(any(kind=="evidence" and "1,247" in args[2] for kind,args,kw in rows))
 
-    def test_deck_companion_inspector_keeps_runtime_metadata_numeric(self):
+    def test_deck_text_names_the_profile_and_the_place(self):
         rows=render("deck/Deck.aar","deck/jard/p000.bin")
-        self.assertTrue(any(kind=="section" and "Deck companion metadata" in args for kind,args,kw in rows))
+        self.assertTrue(any(kind=="section" and "Deck text" in args for kind,args,kw in rows))
         values=[args for kind,args,kw in rows if kind=="value"]
-        self.assertTrue(any(k=="Metadata +0x34" and "0x00010A02" in v for k,v in values))
-        self.assertTrue(any(k=="Profile name (+0x34)" and v.startswith("2 → ") for k,v in values))
-        self.assertTrue(any(k=="Location (+0x35)" and v.startswith("10 → ") for k,v in values))
-        self.assertTrue(any(k=="Word +0x3C" and "FUN_020725AC" in v for k,v in values))
+        for caption in ("Name","Comment","Profile name","Place"):
+            self.assertTrue(any(k==caption and v and v!="Not found in the game data." for k,v in values),caption)
+        self.assertFalse(any("0x" in str(v) for v in values))
         self.assertFalse(any("reward" in str(v).lower() or "cost" in str(v).lower() for v in values))
 
 

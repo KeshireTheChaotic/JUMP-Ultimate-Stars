@@ -48,14 +48,14 @@ def main():
     app.moves_tree.focus('3')
     app.on_move_select()
     pump(0.3)
-    bi = next(r for r in app.timeline.rows if r.get('label') == 'BoundsIndex')
+    bi = next(r for r in app.timeline.rows if r.get('label') == 'Sprite frame')
     t0 = bi['keys'][1][0]
     app._timeline_select(bi, t0, bi['keys'][1][1])
     before = [k.tick for k in app._track().keys]
     app._timeline_move_key(bi, t0, t0 + 1)
     app.undo()
     checks.append(('retime+undo', [k.tick for k in app._track().keys] == before))
-    marker = next((r for r in app.timeline.rows if r.get('label') == 'Marker'), None)
+    marker = next((r for r in app.timeline.rows if r.get('label') == 'Jump label'), None)
     checks.append(('marker jump arc', bool(marker and marker.get('arcs'))))
     app.select_container('chr/ChrArc.aar|chr/dg_b_01.aar', 'dg_b_01')
     pump(0.5)

@@ -54,20 +54,16 @@ def main():
         app.refresh_inspector()
         app.update()
         texts=[]
-        technical=[]
         def walk(w):
             for child in w.winfo_children():
                 try:texts.append(str(child.cget('text')))
                 except Exception:pass
-                detail=getattr(child, '_technical_note', None)
-                if detail:
-                    technical.append(detail)
                 walk(child)
         walk(app.inspector.inner)
         combined='\n'.join(texts)
-        notes='\n'.join(technical)
-        for term in ('128 saved positions','0x098357','0x098358',
-                     '0x098359','D-pad'):
+        notes='\n'.join(' '.join(entry) for entry in app.inspector.references)
+        for term in ('yh_b_03_e0 #87','yh_b_03_e0 #88',
+                     'yh_b_03_e0 #89','D-pad'):
             assert term.lower() in combined.lower(),(term,combined[:9000])
         for term in ('FUN_0216BE0C','FUN_021593E8','0x24'):
             assert term.lower() in notes.lower(),(term,notes[:9000])

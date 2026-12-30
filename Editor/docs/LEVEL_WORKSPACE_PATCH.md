@@ -9,12 +9,11 @@
   referenced by the battle definition. Unlinked/malformed records are surfaced
   rather than silently misassigned.
 - **Right**: scrollable mission detail and reward authoring (titles, IDs, battle
-  rule/opponents/time, raw goal codes, Koma and resource rewards, shared stage
-  flags), alongside a stage/map Inspector tab.
+  rule/opponents/time, goals, Koma and point rewards), alongside a stage/map Inspector tab.
 - **Bottom**: Map Objects editor: item spawns, spawn weights and interval,
   gimmick/trigger position/timer values, grip points, collision shapes, platform
-  position/movement/path commands, conveyors; plus Map Layers, Tile Set, stage
-  raw data, preview, and validation diagnostics.
+  position/movement/path, conveyors; plus Layers, Tiles, Tutorials and Problems.
+  Every setting has a name; raw stage data is not shown.
 
 ## Binary implementation and safety
 
@@ -26,8 +25,8 @@
 - Mission/battle table's +0x75 stage ID, +0x76 rule, +0x79 zero-based
   opponent count, +0x7A u16 time and +0x7C environment bit are edited only
   at those known offsets. Unknown fields remain unchanged.
-- `decode_name` replaces `ascii(errors='replace')` with strict CP932 and an
-  explicit raw-hex display for non-roundtripping original strings.
+- `decode_name` replaces `ascii(errors='replace')` with strict CP932 and leaves
+  non-roundtripping original strings unchanged.
   `encode_name` rejects Unicode that cannot strictly encode and return to the
   exact same string, NULs, empty names, and title-field overflows. Only the
   requested name bytes plus terminator change; no other title bytes are
@@ -72,9 +71,9 @@ Always validate saved changes and structural edits in melonDS using a fresh save
 ## Tutorial script editing and normal-path mission links (2026-11-07)
 
 Before other Level P0 tasks, the Level workspace now has a **Tutorial scripts**
-bottom ribbon with direct source-backed editing of all seven original script
-files: battle/tutorial0..5.bin and deckmake/tutorial.bin. The user can edit raw
-opcode/arg1/arg2, insert or remove commands, and edit original CP932 text.
+bottom tab (**Tutorials**) for all seven original script files: battle/tutorial0..5.bin
+and deckmake/tutorial.bin. Every step has a name and its own controls; steps can be
+added and removed, and texts can be edited.
 No automatic skip/bypass buttons exist. The native opcode 13 terminal cleanup
 is retained, and original files remain unchanged until Level Apply / Save.
 

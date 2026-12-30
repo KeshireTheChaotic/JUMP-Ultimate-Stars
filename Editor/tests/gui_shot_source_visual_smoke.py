@@ -88,18 +88,12 @@ def main():
                 walk(child)
         walk(app.inspector.inner)
         details='\n'.join(text_parts)
-        assert 'original dynamic geometry' in details.lower(),details[:3000]
-        assert 'proven source child spacing' in details.lower(),details[:3000]
-        assert 'GX textured atlas' in details,details[:2000]
-        assert '-24' in details,details[:3000]
-        assert 'FUN_0216BA2C' in details,details[:8000]
-        assert 'handler01 field roles' in details.lower(),details[:8000]
-        assert '0x084181' in details,details[:8000]
-        assert 'repeated body segments' in details,details[:8000]
-        assert 'NOT contact-gated' in details,details[:8000]
-        assert 'NOT runtime expiry' in details,details[:8000]
-        assert 'Total +0x10 launches' in details,details[:8500]
-        assert '2 (source 0216BA2C counter path)' in details,details[:8500]
+        evidence='\n'.join(' '.join(entry) for entry in app.inspector.references)
+        assert 'PROJECTILE 6' in details,details[:3000]
+        for number in (0x80,0x81,0x82):  # first piece, repeated piece, last piece
+            assert f'bb_b_01_e5 #{number}' in details,(number,details[:3000])
+        assert 'FUN_' not in details and '0x' not in details,details[:3000]
+        assert '0216BA2C' in evidence,evidence[:8000]
         # Original assets remain clean even after source sprite rendering.
         assert not app.root_data.dirty_files(), app.root_data.dirty_files()
         assert not app.almt_dirty

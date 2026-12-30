@@ -1,9 +1,8 @@
-"""Screen Editor: metadata-backed scene navigation and resource composition.
+"""Screen workspace: the menus of the game, their backgrounds and their sprites.
 
-Scenes mode shows native scene IDs, typed transitions and verified UI widgets
-at their traced (immutable) origins; original DSTX/DSIG/ALMT resource frames
-can be selected in the composed viewport and opened in the existing Sprite
-editor. Runtime hardware screen routing is still inferred where noted.
+Scenes mode (shown as "Menus") puts a screen together from its backgrounds and
+sprites at the places the game's code gives them; a sprite opens in the Sprite
+workspace. Which physical screen shows it is still inferred where noted.
 
 Screens mode retains the ALTM/DSIG background preview (slot, screen and scroll
 are not persisted). Elements mode retains exact source sprite-frame and
@@ -13,20 +12,23 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
-from tkinter import ttk, simpledialog, messagebox
+from tkinter import ttk, messagebox
 
 from PIL import Image, ImageTk
 
-from jus_package import scenes, screencomposition, screenvariants, screenextras, sourceassets, sourceauthority, nativescenes
+from jus_package import scenes, screencomposition, screenvariants, screenextras, sourceassets, sourceauthority
 from jus_formats import infotext, aft
 from jus_package.project import join, split
 
-from .. import theme as T
+from .. import names, screen_copy, theme as T
+from ..inspectors.archive_member import kind_of, size_text
 from ..widgets.layers import LayerList
+from ..widgets.number_form import ask_numbers
 from .base import SuiteWorkspace
 
 SW, SH, GAP = 256, 192, 28
 ORIGIN = {'Top': (0, 0), 'Bottom': (0, SH + GAP)}
+MIRROR = {'No': 0, 'Left to right': 1, 'Top to bottom': 2, 'Both': 3}
 
 
 class ScreenWorkspace(SuiteWorkspace):
@@ -50,6 +52,7 @@ class ScreenWorkspace(SuiteWorkspace):
         self.sprite_frame = tk.StringVar(value='0')
         self.layout_panel_index = tk.StringVar(value='0')
         self.selected_layout = None
+        self.layout_cell = (0, 0)               # chosen tile of the shown panel
         self._pending_layouts: dict[str, bytes] = {}
         self.layout_image = None
         self.layout_render_info = None
@@ -63,11 +66,11 @@ class ScreenWorkspace(SuiteWorkspace):
         self._scene_edges: dict[int, list] = {}
         self._scene_widgets = []
         self._scene_extras = []
-        self._selected_runtime_character: int | None = None
         self.selected_widget_id: int | str | None = None
         self.scene_variant = tk.StringVar(value='')
         self.scene_series = tk.StringVar(value='')
         self._variant_options: dict[str, str] = {}
+        self._series_options: dict[str, str] = {}
         self._selected_explanation: str | None = None
         self._explanation_display = tk.StringVar(value='')
         self._text_vars: list[tk.StringVar] = []
@@ -75,7 +78,6 @@ class ScreenWorkspace(SuiteWorkspace):
         self._aft_caption_font = None
         self._aft_source = None
         self._element_paths = None
-        self._code_refs = {}
         self._atlas_photos = []
         super().__init__(app, host, browser_host, k)
 
@@ -83,56 +85,34 @@ class ScreenWorkspace(SuiteWorkspace):
     def build(self, host):
         ws = self.standard_layout(host, layers=True, bottom_ratio=0.7)
         h = self.view_panel.header
-        for choice in ('Scenes', 'Screens', 'Elements'):
-            ttk.Radiobutton(h, text=choice, value=choice, variable=self.mode,
-                            command=self._mode_changed).pack(side='left', padx=3)
-        ttk.Button(h, text='Fit LCDs', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=6)
-        # Keep game composition controls apart from individual resource tools.
-        self.scene_controls = ttk.Frame(self.view_panel.body)
-        self.scene_controls.pack(fill='x', padx=4, pady=2)
-        h = self.scene_controls
-        ttk.Label(h, text='Variant').pack(side='left', padx=(8, 2))
-        self.variant_combo = ttk.Combobox(h, textvariable=self.scene_variant,
-                                          state='disabled', width=25)
+        for choice, text in screen_copy.MODES.items():
+            button = ttk.Radiobutton(h, text=text, value=choice, variable=self.mode, style='ToolToggle.TRadiobutton',
+                                     command=self._mode_changed)
+            button.pack(side='left', padx=1)
+            T.Tooltip(button, screen_copy.MODE_TIPS[choice])
+        T.separator(h)
+        self.version_box = self._captioned(h, 'Version')
+        self.variant_combo = ttk.Combobox(self.version_box, textvariable=self.scene_variant, state='disabled', width=22)
         self.variant_combo.pack(side='left', padx=2)
         self.variant_combo.bind('<<ComboboxSelected>>', self._scene_variant_changed)
-        ttk.Label(h, text='Series').pack(side='left', padx=(8, 2))
-        self.series_combo = ttk.Combobox(h, textvariable=self.scene_series,
-                                         state='disabled', width=14)
+        self.series_box = self._captioned(h, 'Series')
+        self.series_combo = ttk.Combobox(self.series_box, textvariable=self.scene_series, state='disabled', width=20)
         self.series_combo.pack(side='left', padx=2)
         self.series_combo.bind('<<ComboboxSelected>>', self._scene_variant_changed)
-        ttk.Label(h, text='Motion tick').pack(side='left', padx=(8, 2))
-        tick = ttk.Spinbox(h, from_=0, to=600, width=5, textvariable=self.motion_tick,
+        self.time_box = self._captioned(h, 'Frame')
+        tick = ttk.Spinbox(self.time_box, from_=0, to=600, width=5, textvariable=self.motion_tick,
                            command=self._motion_tick_changed)
         tick.pack(side='left', padx=2)
         tick.bind('<Return>', self._motion_tick_changed)
-        ttk.Checkbutton(h, text='Selection outlines', variable=self.show_selection,
-                        command=lambda: self.view.redraw()).pack(side='left', padx=4)
-        h = ttk.Frame(self.view_panel.body)
-        h.pack(fill='x', padx=4, pady=2)
-        ttk.Button(h, text='Edit selected sprite', style='Accent.TButton',
-                   command=self._edit_selected_widget).pack(side='left', padx=(8, 2))
-        ttk.Button(h, text='Edit source data…', style='Accent.TButton',
-                   command=self._edit_source_assets).pack(side='left', padx=2)
-        ttk.Button(h, text='Edit InfoDeck text…', style='Tool.TButton',
-                   command=self._edit_info_text).pack(side='left', padx=2)
-        ttk.Button(h, text='Rebuild scene', style='Tool.TButton',
-                   command=self._refresh_scene_widgets).pack(side='left', padx=2)
-        ttk.Label(h, text='Atlas cell').pack(side='left', padx=(8, 2))
-        self.frame_spin = ttk.Spinbox(h, from_=0, to=0, width=5,
-                                      textvariable=self.sprite_frame, command=self._frame_changed)
-        self.frame_spin.pack(side='left', padx=2)
-        self.frame_spin.bind('<Return>', self._frame_changed)
-        self.frame_spin.bind('<FocusOut>', self._frame_changed)
-        ttk.Label(h, text='Tile panel').pack(side='left', padx=(8, 2))
-        self.panel_spin = ttk.Spinbox(h, from_=0, to=0, width=5, state='disabled',
-                                      textvariable=self.layout_panel_index,
-                                      command=self._layout_panel_changed)
-        self.panel_spin.pack(side='left', padx=2)
-        self.panel_spin.bind('<Return>', self._layout_panel_changed)
-        self.panel_spin.bind('<FocusOut>', self._layout_panel_changed)
-        ttk.Checkbutton(h, text='Whole layers', variable=self.show_outside, style='Toolbar.TCheckbutton',
-                        command=lambda: self.view.redraw()).pack(side='right', padx=6)
+        ttk.Button(h, text='Fit', style='Tool.TButton', command=self.frame_view).pack(side='right')
+        show = ttk.Menubutton(h, text='Show ▾', style='Tool.TButton')
+        menu = tk.Menu(show, tearoff=False)
+        menu.add_checkbutton(label='Outline of the selection', variable=self.show_selection,
+                             command=lambda: self.view.redraw())
+        menu.add_checkbutton(label='Backgrounds beyond the screen', variable=self.show_outside,
+                             command=lambda: self.view.redraw())
+        show.configure(menu=menu)
+        show.pack(side='right')
         self.view = self.make_viewport(on_draw=self._draw, on_press=self._scene_press,
                                        origin_frac=(0.3, 0.06), zoom=2)
         self.view.canvas.bind('<Double-Button-1>', self._scene_double_click)
@@ -141,41 +121,56 @@ class ScreenWorkspace(SuiteWorkspace):
         self.layer_list = LayerList(self.layers_panel.body, on_select=self._select_layer,
                                     on_toggle=self._toggle, on_context=self._background_context)
         self.layer_list.pack(fill='both', expand=True, padx=4, pady=4)
-        page = self.bottom.add('resources', 'Resources')
-        from ..theme import tree as mktree
-        rf, self.res_tree = mktree(page, ('name', 'type', 'size', 'decoder', 'evidence'),
-                                   (220, 60, 70, 300, 90), height=6, style='Mono.Treeview')
+        page = self.bottom.add('resources', 'Files')
+        rf, self.res_tree = T.tree(page, ('name', 'kind', 'size'), (320, 200, 100), height=6,
+                                   headings=('File', 'Kind', 'Size'))
         rf.pack(fill='both', expand=True, padx=4, pady=4)
-        self.res_tree.tag_configure('Unknown', foreground=T.BAD)
-        self.res_tree.tag_configure('Inferred', foreground=T.WARN)
         self.res_tree.bind('<Double-1>', self._open_resource)
         self.res_tree.bind('<<TreeviewSelect>>', self._select_resource)
-        # ARM9 symbols do not necessarily correspond to visible resources.
-        # Keep them in a separate inspector table, with original code paths.
-        code_page = self.bottom.add('arm9_sources', 'ARM9 Code References')
-        sf,self.code_tree=mktree(code_page,
-                   ('asset','function','line','evidence'),(310,360,55,110),
-                   height=7,style='Mono.Treeview')
-        sf.pack(fill='both',expand=True,padx=4,pady=4)
-        self.code_tree.bind('<<TreeviewSelect>>',self._select_code_reference)
-        self.code_tree.bind('<Double-1>',self._open_code_reference)
-        act=ttk.Frame(code_page)
-        act.pack(fill='x',padx=6,pady=3)
-        ttk.Button(act,text='Edit selected source asset bytes…',
-                   command=self._open_code_reference).pack(side='left')
-        self.code_tree.tag_configure('Unknown',foreground=T.WARN)
-        atlas = self.bottom.add('atlas', 'Element cell atlas')
-        self.atlas_canvas = tk.Canvas(atlas, bg=T.CANVAS_BG, highlightthickness=0)
-        self.atlas_scroll = ttk.Scrollbar(atlas, orient='vertical', command=self.atlas_canvas.yview)
+        self._build_frames_page(self.bottom.add('atlas', 'Frames'))
+        self.problems = self.problems_page()
+        self.wrap_bars()
+        return ws
+
+    @staticmethod
+    def _captioned(bar, caption):
+        box = ttk.Frame(bar, style='Header.TFrame')
+        box.pack(side='left')
+        ttk.Label(box, text=caption, style='Toolbar.TLabel').pack(side='left')
+        return box
+
+    def _show_controls(self):
+        """Only the controls that do something for the shown screen or file."""
+        menus = self.mode.get() == 'Scenes'
+        for box, on in ((self.version_box, menus and len(self._variant_options) > 1),
+                        (self.series_box, menus and bool(self._series_options)),
+                        (self.time_box, menus and bool(self._scene_widgets or self._scene_extras))):
+            self._bars[0].show(box, on)
+
+    def _build_frames_page(self, page):
+        """Every frame of the chosen sprite file, or the panels of a tile file."""
+        bar = ttk.Frame(page)
+        bar.pack(fill='x', padx=6, pady=4)
+        ttk.Label(bar, text='Frame', style='Muted.TLabel').pack(side='left')
+        self.frame_spin = ttk.Spinbox(bar, from_=0, to=0, width=5, state='disabled',
+                                      textvariable=self.sprite_frame, command=self._frame_changed)
+        self.frame_spin.pack(side='left', padx=(4, 14))
+        ttk.Label(bar, text='Panel', style='Muted.TLabel').pack(side='left')
+        self.panel_spin = ttk.Spinbox(bar, from_=0, to=0, width=5, state='disabled',
+                                      textvariable=self.layout_panel_index, command=self._layout_panel_changed)
+        self.panel_spin.pack(side='left', padx=4)
+        for box, changed in ((self.frame_spin, self._frame_changed), (self.panel_spin, self._layout_panel_changed)):
+            box.bind('<Return>', changed)
+            box.bind('<FocusOut>', changed)
+        self.atlas_canvas = tk.Canvas(page, bg=T.CANVAS_BG, highlightthickness=0)
+        self.atlas_scroll = ttk.Scrollbar(page, orient='vertical', command=self.atlas_canvas.yview)
         self.atlas_canvas.configure(yscrollcommand=self.atlas_scroll.set)
         self.atlas_scroll.pack(side='right', fill='y')
         self.atlas_canvas.pack(side='left', fill='both', expand=True)
         self.atlas_canvas.bind('<Button-1>', self._atlas_click)
-        self.problems = self.problems_page()
-        return ws
 
     def build_browser(self, parent):
-        self.tree = self.browser_tree(parent, ('n',), (40,), ('Layers',))
+        self.tree = self.browser_tree(parent)
         self.tree.bind('<<TreeviewSelect>>', self._browse)
         self.tree.bind('<<TreeviewOpen>>', self._expand)
         self.filter_var.trace_add('write', lambda *_: self.populate())
@@ -208,7 +203,7 @@ class ScreenWorkspace(SuiteWorkspace):
             if not 0 <= tick <= 600:
                 raise ValueError
         except ValueError:
-            self.app.status.set('Motion tick must be 0–600.')
+            self.app.status.set('Time: enter a frame from 0 to 600.')
             return
         self._refresh_scene_widgets()
 
@@ -276,7 +271,7 @@ class ScreenWorkspace(SuiteWorkspace):
             label = path.split('|')[-1].split('/')[-1]
             if flt and '|' in path:
                 label = path.split('|')[0].split('/')[-1] + ' › ' + label
-            iid = t.insert(groups[folder], 'end', path, text=label, values=('',))
+            iid = t.insert(groups[folder], 'end', path, text=label)
             if self.mode.get() == 'Screens' and not flt:
                 t.insert(iid, 'end', path + '|…', text='…')
 
@@ -290,10 +285,10 @@ class ScreenWorkspace(SuiteWorkspace):
                 for e in arc.entries:
                     if e.ext == '.aar':
                         sub = join(iid, e.name)
-                        self.tree.insert(iid, 'end', sub, text=e.name.split('/')[-1], values=('',))
+                        self.tree.insert(iid, 'end', sub, text=e.name.split('/')[-1])
                         self.tree.insert(sub, 'end', sub + '|…', text='…')
-            except (ValueError, KeyError, OSError) as exc:
-                self.app.status.set(f'{iid}: {exc}')
+            except (ValueError, KeyError, OSError):
+                self.app.status.set(f'{names.stem(iid)} cannot be opened.')
 
     def _browse(self, _e=None):
         sel = self.tree.selection()
@@ -317,33 +312,24 @@ class ScreenWorkspace(SuiteWorkspace):
                 self.load(selected)
 
     def _populate_scene_graph(self, flt=''):
+        """One row per screen; below it the screens it can lead to."""
         t = self.tree
-        all_scenes = self._scene_by_id
-        for sid, scene in sorted(all_scenes.items()):
-            native = nativescenes.scene_info(sid)
-            renderer_kind = 'BG' if native['background_variants'] else 'runtime'
-            label = f'{sid:02d}  {scene["name"]} [{renderer_kind}]'
-            outgoing = self._scene_edges.get(sid, [])
-            if flt and flt not in label.lower() and not any(
-                    flt in str(e.get('action', '')).lower() for e in outgoing):
+        for sid in sorted(self._scene_by_id):
+            targets = {}
+            for ix, edge in enumerate(self._scene_edges.get(sid, [])):
+                if edge.get('to') is not None:
+                    targets.setdefault(int(edge['to']), ix)
+            label = screen_copy.scene(sid)
+            if flt and flt not in label.lower():
                 continue
             iid = f'scene:{sid}'
-            t.insert('', 'end', iid, text=label, values=(str(len(scene.get('widgets', []))),),
-                     open=bool(flt or sid == self.scene_id))
-            for ix, edge in enumerate(outgoing):
-                target = edge.get('to')
-                if target is None:
-                    continue
-                target_label = all_scenes.get(target, {}).get('name', 'unresolved')
-                action = edge.get('action', f'selector {edge.get("selector")}')
-                method = edge.get('method', '')
-                t.insert(iid, 'end', f'edge:{sid}:{ix}',
-                         text=f'{action} → {target:02d} {target_label} [{method}]',
-                         values=('',))
+            t.insert('', 'end', iid, text=label, open=sid == self.scene_id)
+            for target, ix in targets.items():
+                t.insert(iid, 'end', f'edge:{sid}:{ix}', text=f'→ {screen_copy.scene(target)}')
 
     def _configure_scene_variants(self, scene):
         variants = screenvariants.variants_for_scene(int(scene['id']))
-        self._variant_options = {v['label']: v['id'] for v in variants}
+        self._variant_options = {screen_copy.version(v['label'], len(variants)): v['id'] for v in variants}
         options = list(self._variant_options)
         if self.scene_variant.get() not in options:
             self.scene_variant.set(options[0] if options else '')
@@ -351,19 +337,37 @@ class ScreenWorkspace(SuiteWorkspace):
                                      state='readonly' if len(options) > 1 else 'disabled')
         sid = int(scene['id'])
         current_id = self._variant_options.get(self.scene_variant.get())
+        self._series_options = {}
         if sid in (3, 7, 21, 34) or (sid == 32 and current_id == 'comics'):
-            kind = 'comic' if sid == 32 else 'info'
-            choices = ['(selected by game at runtime)']
             try:
-                choices.extend(screenvariants.series_codes(self.app.root_data, kind))
+                codes = screenvariants.series_codes(self.app.root_data, 'comic' if sid == 32 else 'info')
             except (ValueError, OSError, KeyError):
-                pass
+                codes = []
+            self._series_options = {names.series(self.app.root_data, code) or 'No series': code for code in codes}
+            choices = [screen_copy.CHOSEN_BY_GAME, *self._series_options]
             self.series_combo.configure(values=choices, state='readonly')
             if self.scene_series.get() not in choices:
                 self.scene_series.set(choices[0])
         else:
             self.series_combo.configure(values=(), state='disabled')
             self.scene_series.set('')
+
+    def _series_code(self) -> str | None:
+        """Short name of the chosen series; None when the game chooses."""
+        return self._series_options.get(self.scene_series.get())
+
+    def _series_label(self, code: str) -> str:
+        return next((label for label, value in self._series_options.items() if value == code),
+                    screen_copy.CHOSEN_BY_GAME)
+
+    def _title(self) -> str:
+        if self.mode.get() == 'Scenes' and self.scene_id is not None:
+            return screen_copy.SCENES.get(self.scene_id, 'Screen')
+        return names.stem(self.archive) if self.archive else 'Screen'
+
+    def _layer_title(self, name: str) -> str:
+        """'MAIN BG3 | top_bg00.atm' -> 'top_bg00'."""
+        return name.split(' | ', 1)[-1].removesuffix('.atm')
 
     def _scene_variant_changed(self, _event=None):
         if self.mode.get() == 'Scenes' and self.scene_id is not None:
@@ -373,7 +377,7 @@ class ScreenWorkspace(SuiteWorkspace):
         """Load the original AFT/DSIG pixels, not an installed substitute font."""
         root = self.app.root_data
         if root is None:
-            raise ValueError('No original game data loaded')
+            raise ValueError('No game data is open.')
         if self._aft_source is not root or self._aft_font is None:
             self._aft_font = aft.parse(root.read('font/jskfont.aft'))
             self._aft_caption_font = None
@@ -400,24 +404,21 @@ class ScreenWorkspace(SuiteWorkspace):
         root = self.app.root_data
         if root is None or not self._text_vars:
             return
-        lines = tuple(v.get() for v in self._text_vars)
+        lines = tuple(screen_copy.stored(v.get()) for v in self._text_vars)
         try:
-            count = infotext.stage_shared_explanation(root, message_id, lines)
-        except (ValueError, KeyError, UnicodeError, IndexError) as exc:
-            from tkinter import messagebox
-            messagebox.showerror('Explanation text', str(exc), parent=self.app)
+            infotext.stage_shared_explanation(root, message_id, lines)
+        except (ValueError, KeyError, UnicodeError, IndexError):
+            messagebox.showerror('Help text', screen_copy.TEXT_PROBLEM, parent=self.app)
             return
-        self.app.status.set(
-            f'Message {message_id}: {count} original info tables staged; '
-            'use Save to commit the modified InfoDeck.aar.')
+        self.app.update_dirty()
+        self.app.status.set('Help text changed. Use Save to keep it.')
         self.refresh_inspector()
         self.view.redraw()
 
     def _load_source_only_scene_layers(self, scene):
-        """Render verified loose ALTM/DSIG BGs when there is no .aar scene container.
+        """Backgrounds of a screen that has no archive of its own.
 
-        Only native instances resolved from the original ARM9 constructor are
-        admitted here. Never fabricate a nonexistent scene archive to load them.
+        Only backgrounds that the screen's own create function loads are shown.
         """
         root=self.app.root_data
         self.archive=None
@@ -434,18 +435,14 @@ class ScreenWorkspace(SuiteWorkspace):
                 self.images[layer.name]=img
                 self.cfg[layer.name]=dict(cfg,visible=cfg['visible'] and img is not None)
                 self.order.append(layer.name)
-                self._probs.extend((f'{layer.name}: {issue}','warn')
+                self._probs.extend((f'{self._layer_title(layer.name)}: {issue}','warn')
                                    for issue in layer.problems+problems)
             self.order.sort(key=lambda name:self.cfg[name].get('preview_order',0))
             self.sel=self.order[0] if self.order else None
             if not traced:
-                native=nativescenes.scene_info(int(scene['id']))
-                self._probs.append((
-                    'Native renderer: '+native['native_family']+'. '
-                    'No original-code-backed static ALTM/DIG map placement. '
-                    'Inspect the source resources or runtime callback trace.', 'warn'))
-        except (ValueError,KeyError,IndexError,OSError) as exc:
-            self._probs.append((f'Source-backed scene composition failed: {exc}','bad'))
+                self._probs.append((screen_copy.NO_BACKGROUND, 'muted'))
+        except (ValueError,KeyError,IndexError,OSError):
+            self._probs.append(('The backgrounds of this screen cannot be read.','bad'))
         self._refresh_scene_widgets(redraw=False)
         self.refresh(frame=True)
 
@@ -463,11 +460,10 @@ class ScreenWorkspace(SuiteWorkspace):
             self._selected_explanation = None
         old_widget = self.selected_widget_id if preserve_selection and same_scene else None
         self.scene_id = scene_id
-        self._selected_runtime_character = None
         self._configure_scene_variants(scene)
         if scene_id==3 and self._variant_options.get(self.scene_variant.get())=='captured':
-            if not self.scene_series.get() or self.scene_series.get().startswith('('):
-                self.scene_series.set('jp')  # original 0-series BG name, while info text table is jump.bin
+            if self._series_code() is None:
+                self.scene_series.set(self._series_label('jp'))  # original 0-series BG name, while info text table is jump.bin
         self.selected_widget_id = old_widget if old_widget is not None else (
             0 if scene_id in (3, 21) else None)
         if scene_id in (7, 34, 29) and self._selected_explanation is None:
@@ -480,9 +476,7 @@ class ScreenWorkspace(SuiteWorkspace):
             self.load(archive)
         else:
             self._load_source_only_scene_layers(scene)
-        self.view_panel.set_title(f'Viewport — {scene_id:02d} {scene["name"]}')
-        self._fill_code_references(scene_id)
-        self.refresh_inspector()
+        self.app.status.set(f'{screen_copy.SCENES.get(scene_id, "Screen")} opened.')
 
     def _refresh_scene_widgets(self, redraw=True):
         self._scene_widgets = []
@@ -516,6 +510,8 @@ class ScreenWorkspace(SuiteWorkspace):
                      if w.spec['id'] == self.selected_widget_id),None)
 
     def _scene_press(self, wx, wy, _event=None):
+        if self.mode.get() == 'Elements' and self.layout_image is not None:
+            self._pick_tile(wx, wy)
         if self.mode.get() != 'Scenes':
             return
         target = None
@@ -525,7 +521,6 @@ class ScreenWorkspace(SuiteWorkspace):
                 target = item
                 break
         self.selected_widget_id = target.spec['id'] if target else None
-        self._selected_runtime_character = None
         self.refresh_inspector()
         self.view.redraw()
 
@@ -536,67 +531,27 @@ class ScreenWorkspace(SuiteWorkspace):
     def _edit_selected_widget(self):
         widget = self._scene_selected()
         if widget is None:
-            self.app.status.set('Select a visible scene sprite before choosing Edit selected sprite.')
+            self.app.status.set('Choose a sprite in the picture or in the layer list first.')
             return
+        self._open_sprite(widget.dtx_path, widget.frame)
+
+    def _open_sprite(self, dtx_path, frame):
+        """Show a sprite file in the Sprite workspace."""
         editor = self.app
         if (editor.sprite_dirty or editor.almt_dirty) and not editor.confirm_discard():
             return
-        archive, _member = split(widget.dtx_path)[:-1], split(widget.dtx_path)[-1]
-        container = join(*archive)
-        editor.select_container(container)
+        editor.select_container(join(*split(dtx_path)[:-1]))
         choice = next((label for label, path in editor._sprite_paths.items()
-                       if path == widget.dtx_path), None)
+                       if path == dtx_path), None)
         if choice is None:
-            editor.status.set(f'No editable DSTX entry found for {widget.dtx_path}')
+            editor.status.set(f'{names.stem(dtx_path)} cannot be edited as a sprite.')
             return
         editor.sprite_combo.set(choice)
         editor.load_sprite(choice, force=True)
         editor.show_workspace('sprite')
-        editor.select_frame(widget.frame)
-        editor.status.set(f'Editing original sprite {widget.dtx_path}; immutable scene layout unchanged.')
+        editor.select_frame(frame)
+        editor.status.set(f'{names.stem(dtx_path)} opened, frame {frame}.')
 
-    def _fill_code_references(self,scene_id):
-        t=self.code_tree
-        t.delete(*t.get_children())
-        self._code_refs={}
-        record=sourceauthority.scene_sources(scene_id)
-        n=0
-        for ref in record['asset_references']:
-            paths=ref['asset_paths'] or [None]
-            for path in paths:
-                key=f'arm9ref:{n}'
-                n+=1
-                self._code_refs[key]={'path':path,'source':ref['source'],
-                     'line':ref['line'],'symbol':ref['symbol'],
-                     'depth':ref['code_call_depth']}
-                status='Referenced' if path is not None else 'Unresolved asset'
-                t.insert('','end',key,
-                         values=(path or ref['symbol'],
-                                 ref['source'],ref['line'],status),
-                         tags=('Unknown',) if path is None else ())
-
-    def _select_code_reference(self,_event=None):
-        rows=self.code_tree.selection()
-        entry=self._code_refs.get(rows[0]) if rows else None
-        if entry:
-            source=entry['source']+'#L'+str(entry['line'])
-            self.app.status.set(
-                f'ARM9 source: {source} | symbol {entry["symbol"]}. '
-                'Code reference is not proof of on-screen visibility.')
-
-    def _open_code_reference(self,_event=None):
-        rows=self.code_tree.selection()
-        ref=self._code_refs.get(rows[0]) if rows else None
-        if not ref:return
-        source=ref['source']+'#L'+str(ref['line'])
-        path=ref['path']
-        if path is None or not self.app.root_data.exists(path):
-            self.app.status.set(f'Unresolved code-only asset symbol: {source}; '
-                                'no original resource path can yet be edited.')
-            return
-        from ..widgets.source_asset_editor import SourceAssetEditor
-        SourceAssetEditor(self.app,self.app.root_data,[path],
-                          on_staged=self._asset_staged)
 
     def _scene_source_paths(self):
         root=self.app.root_data
@@ -643,21 +598,8 @@ class ScreenWorkspace(SuiteWorkspace):
             return
         paths=self._scene_source_paths()
         if not paths:
-            from tkinter import simpledialog
-            chosen=simpledialog.askstring('Original JUS asset path',
-                'Enter a game-data-relative resource path (nested archives separated by |):',
-                parent=self.app)
-            if not chosen:
-                return
-            try:
-                sourceassets.validate_asset_path(chosen)
-                if not root.exists(chosen):
-                    raise FileNotFoundError(chosen)
-                paths=[chosen]
-            except (ValueError,KeyError,OSError) as exc:
-                from tkinter import messagebox
-                messagebox.showerror('Source asset',str(exc),parent=self.app)
-                return
+            self.app.status.set('This screen has no files of its own.')
+            return
         from ..widgets.source_asset_editor import SourceAssetEditor
         SourceAssetEditor(self.app,root,paths,on_staged=self._asset_staged)
 
@@ -672,11 +614,11 @@ class ScreenWorkspace(SuiteWorkspace):
 
     def _asset_staged(self,path):
         self.app.update_dirty()
-        self.app.status.set(f'Original source asset staged: {path}. Engine layout unchanged; use Save to commit.')
         if self.mode.get()=='Scenes' and self.scene_id is not None:
             self.load_scene(self.scene_id,preserve_selection=True)
         elif self.archive:
             self.load(self.archive)
+        self.app.status.set(f'{split(path)[-1].rsplit("/", 1)[-1]} changed. Use Save to keep it.')
 
     def load(self, path):
         self.archive = path
@@ -690,34 +632,28 @@ class ScreenWorkspace(SuiteWorkspace):
             if variants:
                 try:
                     self._configure_scene_variants(self._scene_by_id[self.scene_id])
-                    series = self.scene_series.get()
-                    series = series if series and not series.startswith('(') else None
                     traced = screenvariants.scene_layers(
                         self.app.root_data, self._scene_by_id[self.scene_id],
-                        self._variant_options.get(self.scene_variant.get()), series)
+                        self._variant_options.get(self.scene_variant.get()), self._series_code())
                     self.layers = [layer for layer, _cfg in traced]
-                except (ValueError, KeyError, OSError) as exc:
+                except (ValueError, KeyError, OSError):
                     self.layers, traced = [], []
-                    probs.append((f'Native BG trace: {exc}', 'bad'))
+                    probs.append(('The backgrounds of this screen cannot be read.', 'bad'))
         if traced is None:
             if self.mode.get() == 'Scenes':
-                # Original ARM9 does not establish the BG binding here:
-                # do not rasterize a guessed pile of unrelated ALTM members.
-                # Inspect the original source assets in Screens/Elements or
-                # the ROM Code References browser, but never imply visibility.
+                # The game's code shows no fixed background here; the files
+                # stay reachable, but nothing is guessed from their names.
                 self.layers=[]
                 traced=[]
-                probs.append(('Native BG assignment not traced in ARM9. '
-                              'Original source resources remain editable; '
-                              'no filename-guessed layers are displayed.', 'warn'))
+                probs.append((screen_copy.NO_BACKGROUND, 'muted'))
             elif self.mode.get() == 'Elements':
                 self.layers=[]
                 traced=[]
             else:
                 try:
                     self.layers=scenes.find_layers(self.app.root_data,path)
-                except (ValueError,KeyError,OSError) as exc:
-                    probs.append((str(exc),'bad'))
+                except (ValueError,KeyError,OSError):
+                    probs.append((f'{names.stem(path)} cannot be read.','bad'))
         if self.mode.get() == 'Elements':
             self.layers = []
             traced = []
@@ -732,7 +668,7 @@ class ScreenWorkspace(SuiteWorkspace):
             cfg['visible'] = cfg['visible'] and img is not None
             self.cfg[l.name] = cfg
             self.order.append(l.name)
-            probs += [(f'{l.name}: {x}', 'warn') for x in l.problems + p]
+            probs += [(f'{self._layer_title(l.name)}: {x}', 'warn') for x in l.problems + p]
         if traced is not None:
             # ARM9 FUN_02042D14 initializes BGxCNT priority bits;
             # priority 0 is frontmost. Runtime callbacks can override it.
@@ -758,10 +694,8 @@ class ScreenWorkspace(SuiteWorkspace):
                     self.selected_resource = first
                     self._load_sprite(first)
                     self._load_layout(first)
-            except (ValueError, KeyError, OSError, IndexError) as exc:
-                probs.append((f'Sprite preview: {exc}', 'warn'))
-        if self.tree.exists(path):
-            self.tree.set(path, 'n', str(len(self.layers)))
+            except (ValueError, KeyError, OSError, IndexError):
+                probs.append(('The first sprite cannot be shown.', 'warn'))
         self._fill_resources(probs)
         if self.selected_resource is not None and self.res_tree.exists(str(self.selected_resource)):
             self.res_tree.selection_set(str(self.selected_resource))
@@ -769,7 +703,7 @@ class ScreenWorkspace(SuiteWorkspace):
         if self.mode.get() == 'Scenes':
             self._refresh_scene_widgets(redraw=False)
         self.refresh(frame=True)
-        self.app.status.set(f'{path}: {len(self.layers)} background layers')
+        self.app.status.set(f'{names.stem(path)} opened.')
 
     def _fill_resources(self, probs):
         t = self.res_tree
@@ -780,20 +714,16 @@ class ScreenWorkspace(SuiteWorkspace):
             return
         for i, e in enumerate(arc.entries):
             ext = e.ext
-            label, grade = scenes.STATUS.get(ext, ('unknown', 'Unknown'))
+            label = kind_of(e.name)
             if ext == '.dtx':
                 kind = scenes.dtx_kind(e.payload())
-                label = f'DSTX {kind}'
-                if 'sprite pieces' in kind:
-                    label += ' (atlas cells; select in Elements)'
                 if 'tile panels (maps decoded' in kind:
-                    grade = 'Direct'  # 4-byte descriptors verified by ARM9 loader; positioning still unknown
-                elif 'dedicated' in kind or 'malformed' in kind:
-                    grade = 'Unknown'
-                    probs.append((f'{e.name}: {kind}', 'muted'))
-            elif ext == '.atm':
-                label = 'ALTM tile map (shown as a layer)'
-            t.insert('', 'end', str(i), values=(e.name.split('/')[-1], ext, len(e.data), label, grade), tags=(grade,))
+                    label = f'Tile panels ({kind.split(": ", 1)[1].split()[0]})'
+                elif 'koma' in kind:
+                    label = 'Koma pictures'
+                elif 'sprite pieces' not in kind:
+                    label = 'Data'                 # layouts this editor cannot draw
+            t.insert('', 'end', str(i), values=(e.name.split('/')[-1], label, size_text(len(e.data))))
 
     def _select_resource(self, _e=None):
         chosen = self.res_tree.selection()
@@ -804,7 +734,7 @@ class ScreenWorkspace(SuiteWorkspace):
         self._load_sprite(self.selected_resource)
         self._load_layout(self.selected_resource)
         self.refresh_inspector()
-        self.view.redraw()
+        self._show_resource()
 
     def _open_resource(self, _e=None):
         sel = self.res_tree.selection()
@@ -819,6 +749,13 @@ class ScreenWorkspace(SuiteWorkspace):
             self._load_sprite(self.selected_resource)
             self._load_layout(self.selected_resource)
             self.refresh_inspector()
+            self._show_resource()
+
+    def _show_resource(self):
+        """Bring a newly chosen sprite or panel into view."""
+        if self.mode.get() == 'Elements':
+            self.frame_view()
+        else:
             self.view.redraw()
 
     def _load_layout(self, index):
@@ -826,6 +763,7 @@ class ScreenWorkspace(SuiteWorkspace):
         self.layout_image = None
         self.layout_render_info = None
         self.layout_panel_index.set('0')
+        self.layout_cell = (0, 0)
         if hasattr(self, 'panel_spin'):
             self.panel_spin.configure(to=0, state='disabled')
         if index is None or not self.archive:
@@ -841,8 +779,8 @@ class ScreenWorkspace(SuiteWorkspace):
             n = len(self.selected_layout.panel_maps)
             self.panel_spin.configure(to=max(0, n-1), state='normal' if n else 'disabled')
             self._render_layout_panel()
-        except (ValueError, IndexError, KeyError, OSError) as exc:
-            self.sprite_error = str(exc)
+        except (ValueError, IndexError, KeyError, OSError):
+            self.sprite_error = 'These tile panels cannot be read.'
 
     def _render_layout_panel(self):
         self.layout_image = None
@@ -854,8 +792,8 @@ class ScreenWorkspace(SuiteWorkspace):
             self.layout_image, self.layout_render_info = scenes.render_screen_tile_panel(
                 self.selected_layout, idx)
             self.sprite_error = None
-        except (ValueError, IndexError, OSError) as exc:
-            self.sprite_error = str(exc)
+        except (ValueError, IndexError, OSError):
+            self.sprite_error = 'This panel cannot be shown.'
 
     def _layout_source_path(self):
         if self.selected_resource is None or not self.archive or self.selected_layout is None:
@@ -863,46 +801,59 @@ class ScreenWorkspace(SuiteWorkspace):
         entry = self.app.root_data.archive(self.archive).entries[self.selected_resource]
         return join(self.archive, entry.name)
 
+    def _pick_tile(self, wx, wy):
+        """Choose the tile of the shown panel under the pointer (the panel is drawn centred)."""
+        try:
+            panel = self.selected_layout.panel_maps[int(self.layout_panel_index.get())]
+        except (AttributeError, ValueError, IndexError):
+            return
+        x = int(wx - ORIGIN['Top'][0] - (SW // 2 - self.layout_image.width // 2)) // 8
+        y = int(wy - ORIGIN['Top'][1] - (SH // 2 - self.layout_image.height // 2)) // 8
+        if 0 <= x < panel.tiles_w and 0 <= y < panel.tiles_h:
+            self.layout_cell = (x, y)
+            self.refresh_inspector()
+            self.view.redraw()
+
     def _edit_layout_cell(self):
-        """Edit one source tile-panel cell, never engine-defined screen placement."""
+        """Change the chosen tile of the shown panel."""
         layout = self.selected_layout
         path = self._layout_source_path()
         if layout is None or path is None:
             return
+        x, y = self.layout_cell
         try:
             pi = int(self.layout_panel_index.get())
             panel = layout.panel_maps[pi]
+            value = panel.row(y)[x]
         except (ValueError, IndexError):
             return
-        message = (f'Panel {pi}: enter X, Y, tile-entry value\n'
-                   f'(0 <= X < {panel.tiles_w}, 0 <= Y < {panel.tiles_h}).\n'
-                   f'Value is a source u{panel.cell_bytes * 8} integer, decimal or 0xHEX. '
-                   'No screen position is implied.')
-        raw = simpledialog.askstring('Edit DSTX panel tile', message,
-                                     initialvalue=f'0, 0, 0x{panel.cells[0]:0{panel.cell_bytes * 2}X}',
-                                     parent=self.app)
-        if raw is None:
+        note = f'Column {x + 1}, row {y + 1} of panel {pi}.'
+        if panel.cell_bytes == 2:
+            # The entry has the layout of a text background: 10 bits tile, 2 bits mirror, 4 bits colours.
+            answer = ask_numbers(self.app, 'Change tile', (
+                ('Tile', value & 0x3FF, 0, 0x3FF), ('Colours', value >> 12, 0, 15),
+                ('Mirrored', value >> 10 & 3, 0, 3, MIRROR)), note)
+            result = answer and (answer[0] | answer[2] << 10 | answer[1] << 12)
+        else:
+            answer = ask_numbers(self.app, 'Change tile', (('Tile', value, 0, 255),), note)
+            result = answer and answer[0]
+        if answer is None:
             return
         try:
-            bits = [v.strip() for v in raw.split(',')]
-            if len(bits) != 3:
-                raise ValueError('Enter X, Y, value separated by commas')
-            x, y = int(bits[0]), int(bits[1])
-            value = int(bits[2], 16) if bits[2].lower().startswith('0x') else int(bits[2])
-            result = layout.replace_cell(pi, x, y, value)
-        except (ValueError, IndexError) as exc:
-            messagebox.showerror('Edit DSTX panel tile', str(exc), parent=self.app)
+            changed = layout.replace_cell(pi, x, y, result)
+        except (ValueError, IndexError):
+            messagebox.showerror('Change tile', 'This tile cannot be used here.', parent=self.app)
             return
-        if result.raw == layout.raw:
+        if changed.raw == layout.raw:
             return
-        self.checkpoint('edit native tile-panel cell')
-        self._pending_layouts[path] = result.raw
-        self.selected_layout = result
+        self.checkpoint('change tile')
+        self._pending_layouts[path] = changed.raw
+        self.selected_layout = changed
         self._render_layout_panel()
         self.refresh_inspector()
         self.view.redraw()
         self.app.update_dirty()
-        self.app.status.set(f'Edited {path}, panel {pi} ({x},{y}); Apply Screen, then Save')
+        self.app.status.set('Tile changed.')
 
     def doc(self):
         path = self._layout_source_path()
@@ -941,8 +892,8 @@ class ScreenWorkspace(SuiteWorkspace):
                 result = parse_layout(blob)
                 if result.build() != blob:
                     raise ValueError(f'{path}: modified layout round-trip mismatch')
-        except (ValueError, IndexError) as exc:
-            messagebox.showerror('Screen tile panels', str(exc), parent=self.app)
+        except (ValueError, IndexError):
+            messagebox.showerror('Apply', 'A changed tile panel is not valid. Nothing was applied.', parent=self.app)
             return
         for path, blob in updates.items():
             self.app.root_data.write(path, blob)
@@ -952,10 +903,10 @@ class ScreenWorkspace(SuiteWorkspace):
         self.refresh_inspector()
         self.view.redraw()
         self.app.update_dirty()
-        self.app.status.set(f'Applied {len(updates)} DSTX source tile-panel files; Save to persist')
+        self.app.status.set('Tile panels applied. Use Save to keep them.')
 
     def _layout_panel_changed(self, _event=None):
-        # Actual DSIG source pixels only. No guessed screen coordinates.
+        self.layout_cell = (0, 0)
         self._render_layout_panel()
         self.refresh_inspector()
         if hasattr(self, 'view'):
@@ -1012,8 +963,8 @@ class ScreenWorkspace(SuiteWorkspace):
                 self.sprite_image = scenes.render_screen_sprite(self.sprite_dtx, self.sprite_source, 0)
             if hasattr(self, 'atlas_canvas'):
                 self._draw_atlas()
-        except (ValueError, KeyError, IndexError, OSError) as exc:
-            self.sprite_error = str(exc)
+        except (ValueError, KeyError, IndexError, OSError):
+            self.sprite_error = 'This sprite cannot be shown.'
 
     def _frame_changed(self, _e=None):
         if self.sprite_dtx is None or self.sprite_source is None:
@@ -1022,8 +973,8 @@ class ScreenWorkspace(SuiteWorkspace):
             frame = int(self.sprite_frame.get())
             self.sprite_image = scenes.render_screen_sprite(self.sprite_dtx, self.sprite_source, frame)
             self.sprite_error = None
-        except (ValueError, IndexError) as exc:
-            self.sprite_error = str(exc)
+        except (ValueError, IndexError):
+            self.sprite_error = 'This frame cannot be shown.'
             self.sprite_image = None
         self._atlas_highlight()
         self.refresh_inspector()
@@ -1078,57 +1029,45 @@ class ScreenWorkspace(SuiteWorkspace):
 
     # ------------------------------------------------------------ view
     def _rows(self):
-        title = 'Pictures (select one to view)' if self._library() else 'Backgrounds (back → front)'
+        title = 'Pictures (choose one to see it)' if self._library() else 'Backgrounds'
         rows = [{'id': 'g', 'name': title, 'kind': 'group'}]
         for n in self.order:
-            c = self.cfg[n]
-            native = c.get('native_bg')
-            status = (f'{c["engine"].upper()} BG{c["bg_slot"]} — '
-                      + ('scrolls/animates in game; static here' if c.get('animated') else 'fixed source')) \
-                     if native else f'scroll {c["sx"]},{c["sy"]}'
-            rows.append({'id': n, 'parent': 'g', 'name': n, 'kind': c['screen'],
-                         'visible': self._shown(n),
-                         'available': self.images.get(n) is not None,
-                         'status': status})
-        if self.mode.get() == 'Scenes' and self.scene_id in (7, 34):
-            rows.append({'id':'explanations','name':'Selector explanation modes (text)', 'kind':'group'})
-            for key, msg in screenvariants.SCENE_TEXT_IDS.get(self.scene_id,()):
-                try:
-                    title = infotext.read_shared_explanation(self.app.root_data,msg)[0].replace('|',' ')
-                except (ValueError,KeyError,IndexError,OSError):
-                    title = f'Message {msg}'
-                rows.append({'id':f'text:{key}','parent':'explanations','name':title,
-                             'kind':'text','visible':True,'available':True,'status':f'message {msg}'})
-        if self.mode.get() == 'Scenes' and self._scene_widgets:
-            rows.append({'id': 'widgets', 'name': 'Widgets — code-backed origins', 'kind': 'group'})
-            for w in self._scene_widgets:
+            c, img = self.cfg[n], self.images.get(n)
+            size = f'{img.width} × {img.height}' if img is not None else 'No picture'
+            rows.append({'id': n, 'parent': 'g', 'name': self._layer_title(n),
+                         'kind': c['screen'],
+                         'visible': self._shown(n), 'available': img is not None,
+                         'status': size + (', moving' if c.get('animated') else '')})
+        if self.mode.get() != 'Scenes':
+            return rows
+        sprites = self._scene_widgets + self._scene_extras
+        if sprites:
+            rows.append({'id': 'widgets', 'name': 'Sprites', 'kind': 'group'})
+            for w in sprites:
+                target = w.spec.get('destination')
                 rows.append({'id': f'widget:{w.spec["id"]}', 'parent': 'widgets',
-                             'name': f'{w.spec["id"]} {w.spec["name"]}',
+                             'name': screen_copy.sprite(w.spec['name']),
                              'kind': w.screen, 'visible': True, 'available': True,
-                             'status': f'move {w.spec["move_id"]}, frame {w.frame}'})
-        if self.mode.get() == 'Scenes' and self._scene_extras:
-            rows.append({'id': 'extras', 'name': 'Original scene overlays', 'kind': 'group'})
-            for w in self._scene_extras:
-                rows.append({'id': f'widget:{w.spec["id"]}', 'parent': 'extras',
-                             'name': w.spec["name"],'kind':w.screen,
-                             'visible':True,'available':True,
-                             'status':f'{w.spec["move_id"]} / cell {w.frame}'})
-        if (self.mode.get() == 'Scenes' and self.scene_id == 3 and
-                self._variant_options.get(self.scene_variant.get()) == 'captured'):
-            rows.append({'id':'runtime-chara','name':'Captured dynamic character slots',
-                         'kind':'group'})
-            for char in screenextras.load_metadata()['snapshot']['characters']:
-                rows.append({'id':f'runtime-chara:{char["slot"]}', 'parent':'runtime-chara',
-                             'name':f'{char["slot"]} {char["roster_name"]} (3-koma)',
-                             'kind':'runtime','visible':False,'available':True,
-                             'status':f'x={char["live_x"]}, source traced; pose unresolved'})
+                             'status': f'Opens {screen_copy.SCENES[target]}' if target in screen_copy.SCENES else ''})
+        if self.scene_id in (7, 34):
+            rows.append({'id': 'explanations', 'name': 'Help texts', 'kind': 'group'})
+            for key, message in screenvariants.SCENE_TEXT_IDS.get(self.scene_id, ()):
+                rows.append({'id': f'text:{key}', 'parent': 'explanations', 'name': self._message_title(message),
+                             'kind': 'Text', 'visible': True, 'available': True, 'status': ''})
         return rows
+
+    def _message_title(self, number: int) -> str:
+        try:
+            return screen_copy.words(infotext.read_shared_explanation(self.app.root_data, number)[0]) or f'Text {number}'
+        except (ValueError, KeyError, IndexError, OSError):
+            return f'Text {number}'
 
     def refresh(self, frame=False):
         self.layer_list.set_layers(self._rows())
         if self.sel:
             self.layer_list.tree.selection_set(self.sel)
-        self.view_panel.set_title(f'Viewport — {self.archive}' if self.archive else 'Viewport')
+        self.view_panel.set_title(self._title())
+        self._show_controls()
         self.problems.set_lines(self._probs or [('No problems.', 'good')])
         self.refresh_inspector()
         if frame:
@@ -1137,7 +1076,18 @@ class ScreenWorkspace(SuiteWorkspace):
             self.view.redraw()
 
     def frame_view(self):
-        self.view.frame_rect((-8, -14, SW + 8, 2 * SH + GAP + 8))
+        if self.mode.get() != 'Elements':
+            self.view.frame_rect((-8, -14, SW + 8, 2 * SH + GAP + 8))
+            return
+        width, height = 96, 64
+        if self.layout_image is not None:
+            width, height = self.layout_image.size
+        elif self.sprite_image is not None:
+            picture, left, top = self.sprite_image
+            width = 2 * max(-left, picture.width + left, 24)
+            height = 2 * max(-top, picture.height + top, 24)
+        self.view.frame_rect((SW // 2 - width // 2 - 12, SH // 2 - height // 2 - 12,
+                              SW // 2 + width // 2 + 12, SH // 2 + height // 2 + 12))
 
     def _crop(self, img, sx, sy):
         """256×192 window at scroll (sx, sy), wrapping like a DS text BG."""
@@ -1169,7 +1119,8 @@ class ScreenWorkspace(SuiteWorkspace):
         return c['visible']
 
     def _draw(self, vp):
-        for name, (ox, oy) in ORIGIN.items():
+        single = self.mode.get() == 'Elements'          # one sprite or panel, without the two screens
+        for name, (ox, oy) in ORIGIN.items() if not single else ():
             vp.rect(ox, oy, ox + SW, oy + SH, fill='#000000', outline='')
         if self.show_outside.get():
             for n in self.order:
@@ -1197,17 +1148,13 @@ class ScreenWorkspace(SuiteWorkspace):
             x = SW // 2 - img.width // 2
             y = SH // 2 - img.height // 2
             vp.add_image(img, ORIGIN['Top'][0] + x, ORIGIN['Top'][1] + y)
-            vp.text(4, 4, f'SOURCE TILE PANEL {self.layout_panel_index.get()} '
-                          '(no runtime X/Y)', anchor='nw', fill=T.ACCENT, font=T.MONO_SMALL)
+            cx, cy = self.layout_cell
+            vp.rect(x + cx * 8, y + cy * 8, x + cx * 8 + 8, y + cy * 8 + 8, outline=T.ACCENT, width=2)
         if self.sprite_image is not None and self.mode.get() == 'Elements':
             # Sprite-space origin is centered as a resource preview, *not*
             # presented as a traced menu screen position or runtime layer.
             frame_image, left, top = self.sprite_image
-            preview = Image.new('RGBA', (SW, SH), (0, 0, 0, 0))
-            preview.alpha_composite(frame_image, (SW // 2 + left, SH // 2 + top))
-            vp.add_image(preview, *ORIGIN['Top'])
-            vp.text(4, 4, f'ELEMENT CELL {self.sprite_frame.get()} (atlas, no motion playback)',
-                    anchor='nw', fill=T.ACCENT, font=T.MONO_SMALL)
+            vp.add_image(frame_image, SW // 2 + left, SH // 2 + top)
         if self.mode.get() == 'Scenes' and (self._scene_widgets or self._scene_extras):
             for name, (ox, oy) in ORIGIN.items():
                 pixels = screencomposition.sprite_layer(
@@ -1259,30 +1206,22 @@ class ScreenWorkspace(SuiteWorkspace):
                         vp.add_image(pixels,ox+16,oy+128+16*index)
             except (ValueError,KeyError,IndexError,OSError):
                 pass
-        for name, (ox, oy) in ORIGIN.items():
+        for name, (ox, oy) in ORIGIN.items() if not single else ():
             hot = (self.mode.get() != 'Scenes' or self.show_selection.get()) and self.sel and self.cfg.get(self.sel, {}).get('screen') == name
             vp.rect(ox, oy, ox + SW, oy + SH, outline=T.ACCENT if hot else T.MUTED, width=2 if hot else 1)
-            vp.text(ox, oy - 2, f'{name.upper()} SCREEN  256×192', anchor='sw', fill=T.MUTED, font=T.MONO_SMALL)
+            vp.text(ox, oy - 2, screen_copy.PLACES[name], anchor='sw', fill=T.MUTED, font=T.MONO_SMALL)
         vp.hud.configure(text=(
-            'Standalone scene composition | ALMT cell sampling; BG scrolling and hardware blend not simulated.'
+            ('Moving backgrounds stand still here.' if any(c.get('animated') for c in self.cfg.values()) else '')
             if self.mode.get() == 'Scenes' else
-            'Original DSIG panel pixels (isolated resource; not a hardware screenshot).'
-            if self.layout_image is not None else
-            'Sprite centered for resource preview (not runtime screen placement).'
-            if self.sprite_image is not None else
-            'Screen assignment, scroll and order are a preview (not traced, not saved).')
-            if self.archive else 'Select a screen archive in the browser.')
+            f'Panel {self.layout_panel_index.get()} · click a tile to choose it' if self.layout_image is not None else
+            f'Frame {self.sprite_frame.get()}' if self.sprite_image is not None else
+            'Choose a sprite in the Files tab.' if single else
+            'Screen, scroll and order are only for viewing and are not saved.')
+            if self.archive or self.mode.get() == 'Scenes' else 'Choose a file on the left.')
 
     def _select_layer(self, row):
-        if row and str(row.get('id', '')).startswith('runtime-chara:'):
-            self._selected_runtime_character=int(str(row['id']).split(':')[-1])
-            self.selected_widget_id=None
-            self.refresh_inspector()
-            self.view.redraw()
-            return
         if row and str(row.get('id', '')).startswith('text:'):
             self._selected_explanation = str(row['id']).split(':', 1)[1]
-            self._selected_runtime_character = None
             self.selected_widget_id = None
             self.refresh_inspector()
             self.view.redraw()
@@ -1290,7 +1229,6 @@ class ScreenWorkspace(SuiteWorkspace):
         if row and str(row.get('id', '')).startswith('widget:'):
             identifier = str(row['id']).split(':',1)[1]
             self.selected_widget_id = int(identifier) if identifier.isdigit() else identifier
-            self._selected_runtime_character = None
             self.refresh_inspector()
             self.view.redraw()
             return
@@ -1324,393 +1262,175 @@ class ScreenWorkspace(SuiteWorkspace):
     def refresh_inspector(self):
         ins = self.inspector
         ins.clear()
-        if self.mode.get() == 'Scenes' and self.scene_id is not None:
-            scene = self._scene_by_id.get(self.scene_id, {})
-            ins.section(f'Scene {self.scene_id:02d} — {scene.get("name", "Unknown")}')
-            ins.evidence('Scene setup details', 'Direct',
-                         f'Original game overlay: {scene.get("overlay", "unknown")}')
-            ins.value('Screen layout', 'Controlled by the game (not editable here)')
-            ins.text('You can edit artwork, animation, colors, and text. '
-                     'The game controls where menu items appear and what opens next.')
-            native=nativescenes.scene_info(self.scene_id)
-            ins.section('Native renderer — original game',note=native['native_family'])
-            ins.value('Renderer status',native['composition_status'])
-            ins.value('Original BG variants',str(native['background_variant_count']))
-            ins.evidence('Renderer entry','Direct',native['code_source'])
-            ins.evidence('Preview behavior', 'Cross-checked', native['native_explanation'])
-            if self.scene_id == 3:
-                ins.text('Characters shown here depend on the player’s saved deck, '
-                         'so this preview does not show a fixed character.')
-            ins.text('Standalone asset composition; not a running game or complete runtime state.')
-            if native['dynamic_state_unknown']:
-                ins.evidence('Active runtime state','Unknown',native['dynamic_state_unknown'])
-            trace = sourceauthority.scene_sources(self.scene_id)
-            callbacks = sourceauthority.runtime_scene_modes(self.scene_id)
-            ins.section('Screen setup')
-            ins.value('Available artwork and data', str(len(trace['confirmed_resource_paths'])))
-            ins.value('Game-controlled variations',
-                      str(sum(len(item['branches']) for item in callbacks)))
-            ins.text('You can edit the artwork and text used here. The game itself '
-                     'chooses positions, animations, and menu transitions.')
-            ins.evidence(
-                'How this scene is assembled',
-                'Direct' if trace['constructor_files'] else 'Unknown',
-                'Scene entry points: ' +
-                ', '.join(fn['path'] for fn in trace['constructor_files'] if fn['depth']==0) +
-                '; resource paths: ' + ', '.join(trace['confirmed_resource_paths'][:20]) +
-                f'; {len(trace.get("call_edges", ())) } original function links, ' +
-                f'{len(trace.get("unresolved", ())) } links still unverified.')
-            for callback in callbacks:
-                branches = callback.get('branches', ())
-                if not branches:
-                    continue
-                sample = '; '.join(
-                    f'state {br["selected_state_index"]}: ' +
-                    str((br.get('table_entry') or {}).get('target_path') or 'unknown target')
-                    for br in branches[:15])
-                ins.evidence('Screen variations', 'Cross-checked',
-                             str(callback.get('family', '')) + ': ' + sample)
-            if self.scene_id == 3:
-                sites = sourceauthority.topmenu_action_sites()
-                ins.evidence('Menu character animations', 'Direct',
-                             '; '.join(f'move +{item["offset"]}: {item["source"]} '
-                                       f'line {item["line"]}' for item in sites))
-                ins.text('Character poses change with the active menu. '
-                         'The editor does not guess which frame is currently playing.')
-            register = sourceauthority.hardware_scene(self.scene_id)
-            if register['register_site_count']:
-                ins.evidence('Display hardware setup', 'Inferred',
-                             f'{register["register_site_count"]} reachable hardware '
-                             'settings in original game code; active path may differ.')
-            ins.value('Artwork collection', scene.get('archive') or 'No collection linked')
-            ins.evidence('Artwork collection match',
-                         'Direct' if scene.get('archive_evidence', '').startswith('direct')
-                         else 'Inferred' if scene.get('archive') else 'Unknown',
-                         scene.get('archive_evidence', 'No matching artwork collection found'))
-            routing = scene.get('display_routing') or {}
-            if routing.get('swap_bit15_at_entry') in (0, 1):
-                ins.value('Main engine (A)', routing['main_lcd'])
-                ins.value('Sub engine (B)', routing['sub_lcd'])
-                ins.evidence('Screen routing setting', 'Direct',
-                             'Original screen-switch bit: ' + str(routing['swap_bit15_at_entry']))
-                ins.evidence('LCD routing at scene entry', 'Direct', routing['source'])
-                if routing.get('dynamic_swap'):
-                    ins.text('The game may switch which screen shows this content.')
-            else:
-                v_id=self._variant_options.get(self.scene_variant.get())
-                mode=next((v for v in screenvariants.variants_for_scene(self.scene_id)
-                           if v['id']==v_id),{})
-                if mode.get('swap_at_variant') in (0,1):
-                    bit=mode['swap_at_variant']
-                    inherited=mode.get('routing_kind')=='Inherited scene reset'
-                    ins.value('Inherited Main LCD' if inherited else 'Post-dispatch Main LCD',
-                              'Top' if bit else 'Bottom')
-                    ins.value('Inherited Sub LCD' if inherited else 'Post-dispatch Sub LCD',
-                              'Bottom' if bit else 'Top')
-                    ins.evidence('Scene-reset LCD routing' if inherited else 'Variant LCD routing',
-                                 'Cross-checked' if inherited else 'Direct',
-                                 mode.get('routing_source',''))
-                    ins.text('The game can choose a different screen arrangement '
-                             'when you change menu options.')
-                else:
-                    ins.evidence('LCD routing','Unknown','No verified constructor swap for this scene')
-            ins.value('Mapped widgets', str(len(self._scene_widgets)))
-            if self._scene_extras:
-                ins.value('Original UI overlays',str(len(self._scene_extras)))
-            if self.scene_id == 3 and self._variant_options.get(self.scene_variant.get())=='captured':
-                capture = screenextras.load_metadata()['snapshot']
-                ins.section('Emulator save-state evidence')
-                ins.value('Selected menu mode',str(capture['selected_button']))
-                ins.value('Selected manga series',capture['series_code'])
-                ins.value('Original series art',capture['series_bg_code']+' (BG3)')
-                ins.value('Active characters',str(capture['chara_count']))
-                ins.value('Live character X',', '.join(map(str,capture['character_x_pixels']))+' px')
-                ins.value('Deck caption',capture['deck_caption'])
-                ins.evidence('Character geometry','Direct',
-                             'JUS.ml2 mainRAM + TopMenuChara::TopMenu_CharaCreate 02155CB4 / tick callback 021561D0')
-                ins.evidence('Character sprite frame','Unknown',
-                             'CharaData animation is runtime dependent; no fabricated characters rendered')
-            if (self.scene_id==3 and self._selected_runtime_character is not None and
-                    self._variant_options.get(self.scene_variant.get())=='captured'):
-                for ch in screenextras.load_metadata()['snapshot']['characters']:
-                    if ch['slot'] != self._selected_runtime_character:
-                        continue
-                    ins.section(f'Captured character {ch["slot"]}: {ch["roster_name"]}')
-                    ins.value('Original roster index',str(ch['character_index']))
-                    ins.value('Battle koma size',str(ch['koma_size']))
-                    ins.value('Resource base',ch['base_resource_id'])
-                    ins.value('Engine / LCD',ch['engine']+' / '+ch['lcd'])
-                    ins.value('Captured X',str(ch['live_x'])+' px')
-                    ins.value('Source animation',ch['resource_archive']+'|'+ch['animation_member'])
-                    ins.value('Sprite geometry',ch['resource_archive']+'|'+ch['sprite_member'])
-                    ins.value('Source texture',ch['source_texture_archive']+'|'+ch['source_texture_member'])
-                    ins.evidence('Original loading','Direct',ch['source'])
-                    ins.evidence('Active position / character','Direct',ch['live_index_evidence'])
-                    ins.evidence('Captured pose / Y','Unknown',ch['render_status'])
-                    break
-            ins.text('Runtime-derived widget origins are locked. Select a visible sprite '
-                     'in the canvas or Layers dock, then edit its real DSTX/DSIG resource.')
-            selected = self._scene_selected()
-            if selected:
-                w = selected.spec
-                ins.section(f'Widget {w["id"]} — {w["name"]}')
-                ins.value('Position', f'{selected.origin_x}, {selected.origin_y} (set by the game)')
-                ins.value('Visibility and hit area', 'Controlled by the game')
-                native_route = w.get('engine') in ('main', 'sub') and routing.get('swap_bit15_at_entry') in (0, 1)
-                ins.value('Shown on', selected.screen + (' screen' if native_route else ' (preview only)'))
-                if w.get('engine'):
-                    ins.value('Renderer', w['engine'] + ' engine')
-                ins.value('Move ID', str(w['move_id']))
-                ins.value('Authored cell @ t0', str(selected.frame))
-                ins.value('Sprite path', selected.dtx_path)
-                ins.value('Next scene', str(w.get('destination', 'unresolved')))
-                ins.evidence('Position', 'Direct', w['layout_evidence'] + '; ' + w['source'])
-                ins.evidence('DS screen routing', 'Direct' if native_route else 'Inferred',
-                             w['screen_evidence'])
-                if w.get('note'):
-                    ins.text(w['note'])
-                if w.get('snapshot_evidence'):
-                    ins.evidence('Captured sprite state','Direct',w['snapshot_evidence'])
-                if w.get('state_condition'):
-                    ins.evidence('Conditional display','Direct',w['state_condition'])
-                ins.buttons(('Edit sprite artwork…', self._edit_selected_widget),
-                            ('Edit artwork or animation…',self._edit_source_assets))
-            if self.scene_id in (7, 34):
-                ins.section('Mode-selection explanations')
-                self._explanation_options = {}
-                for key, number in screenvariants.SCENE_TEXT_IDS.get(self.scene_id,()):
-                    try:
-                        heading = infotext.read_shared_explanation(self.app.root_data,number)[0]
-                    except (ValueError,KeyError,IndexError,OSError):
-                        heading = str(key)
-                    label = f'{number:02d} — {heading.replace("|"," ")}'
-                    self._explanation_options[label] = key
-                current_key = self._selected_explanation or ('rule-0' if self.scene_id == 7 else 'option-24')
-                chosen_label = next((x for x,v in self._explanation_options.items()
-                                     if v == current_key),None)
-                self._explanation_display.set(chosen_label or next(iter(self._explanation_options),''))
-                ins.combo('Active explanation', self._explanation_display,
-                          tuple(self._explanation_options), on_change=self._scene_text_selected)
-                ins.text('Choose which help message to view or edit. '
-                         'The game displays different messages for different menu choices.')
-            message_id = self._scene_text_id()
-            if message_id is not None and self.app.root_data:
-                ins.section(f'Explanation text — record {message_id}')
-                try:
-                    lines = infotext.read_shared_explanation(self.app.root_data,message_id)
-                    self._text_vars = [tk.StringVar(value=line) for line in lines]
-                    for j,var in enumerate(self._text_vars):
-                        ins.entry(f'Line {j+1}',var,
-                                  tip='Source CP932 text: | is the authored word separator. '
-                                      'Edits stage in all 42 game info tables.')
-                    ins.evidence('Text source','Direct',
-                                 screenvariants.SCENE_TEXT_SOURCE.get(self.scene_id,'')
-                                 + '; bin/InfoDeck.aar|bin/info/*.bin')
-                    try:
-                        font = self._native_aft_font()
-                        ins.value('Font','font/jskfont.aft — original 6×14 AFT glyphs')
-                        ins.value('Rasterization',font.bitmap_mode+'; original glyph lookup')
-                        ins.value('Palette', 'Original DSIG bank 0 (runtime tint may vary)')
-                        ins.evidence('Font pixels / glyph map','Direct',
-                                     'ALFont::Create 021CB140; ALFont::MakeFixBounds 021CB33C; '
-                                     'ALTextDS::vfunc_25 021C8B18')
-                        ins.evidence('CommonInfo line placement','Direct',
-                                     'CommonInfo::Create 021BCF1C lines 168–199: '
-                                     'x16, y128+16*i, 224×16')
-                        ins.text('Original AFT pixels are shown. The runtime palette tint, '
-                                 'BG blending and scroll phase may still differ from an emulator capture.')
-                    except (ValueError,KeyError,OSError) as exc:
-                        ins.evidence('Native AFT font','Unknown',str(exc))
-                    ins.buttons(('Apply explanation to game data',
-                                 lambda m=message_id: self._apply_scene_explanation(m)))
-                except (ValueError,IndexError,KeyError,OSError) as exc:
-                    ins.evidence('Explanation text','Unknown',str(exc))
-        if not self.archive and not (self.mode.get() == 'Scenes' and self.scene_id is not None and self.layers):
-            if self.mode.get() != 'Scenes':
-                ins.section('Screen editor')
-                ins.text('Select a menu or screen to preview and edit its artwork.')
+        if self.mode.get() == 'Scenes':
+            if self.scene_id is None:
+                return
+            self._inspect_scene(ins)
+            self._inspect_message(ins)
+        elif not self.archive:
+            ins.section('Screen')
+            ins.text('Choose a file on the left to see it and to change its pictures.')
             return
-        if self.archive:
-            ins.section('Archive', note=self.archive)
         else:
-            ins.section('Source-backed loose backgrounds',note='No scene archive exists; original asset files only')
-        ins.buttons(('Edit selected artwork or data…', self._edit_source_assets))
-        ins.value('Layers', str(len(self.layers)))
-        if self.sprite_info is not None:
-            ins.section('Sprite frame preview — read-only', note=self.sprite_info.dtx_path)
-            ins.value('Frame', f'{self.sprite_frame.get()} / {self.sprite_info.frame_count - 1}')
-            ins.value('Image source', 'Included in this artwork file' if self.sprite_info.embedded else
-                      self.sprite_info.image_path)
-            ins.value('DSIG mode', f'0x{self.sprite_info.dsig_mode:02X}')
-            if self.sprite_image is not None:
-                im, x, y = self.sprite_image
-                ins.value('Frame bounds', f'({x}, {y})  {im.width}×{im.height} pixels')
-            ins.evidence('Sprite image', 'Direct', 'DSTX frame + DSIG pixel decoder')
-            ins.evidence('Runtime position', 'Unknown', 'centered for inspection only')
-        if self.sprite_error:
-            ins.section('Cannot preview artwork')
-            ins.value('Detail', self.sprite_error)
-        if self.selected_resource is not None:
-            try:
-                arc = self.app.root_data.archive(self.archive)
-                item = arc.entries[self.selected_resource]
-                data = item.payload()
-                if item.ext == '.ncl':
-                    from jus_formats import ncl
-                    nc = ncl.parse(data)
-                    ins.section('NCCL — Nitro RGB555 palette',note=item.name)
-                    ins.value('Version',f'0x{nc.version:04X}')
-                    ins.value('Color bank format',f'{len(nc.banks)} × {nc.bank_size} colors')
-                    used=[i for i,bank in enumerate(nc.banks) if any(bank)]
-                    ins.value('Populated banks',', '.join(map(str,used)) if used else '(all black)')
-                    ins.evidence('Palette layout','Direct','NCCL → PALT + CMNT; source-byte exact round-trip')
-                    ins.evidence('Screen X/Y','Unknown','Palette entries carry no layout coordinates')
-                if item.ext == '.amt':
-                    ins.section('Animation preview', note=item.name)
-                    ins.text('You can view the artwork frames here. Open the Animation editor '
-                             'to see how they play over time.')
-                if item.ext == '.dtx' and data[:4] == b'DSTX' and data[5] in (5, 6):
-                    from jus_formats.dstx import parse_layout
-                    layout = (self.selected_layout if self.selected_layout is not None
-                              else parse_layout(data))
-                    ins.section('Editable tile layout', note=item.name)
-                    ins.value('Tile format', f'{layout.cell_bytes * 8}-bit tile numbers')
-                    ins.value('Panels', str(len(layout.panel_maps)))
-                    ins.evidence('Tile file structure', 'Direct',
-                                 f'{len(layout.map_offsets)} tile offsets; '
-                                 f'{len(layout.auxiliary)} data bytes; '
-                                 f'{len(layout.padding)} padding bytes; '
-                                 f'{len(layout.embedded)} embedded image bytes')
-                    try:
-                        panel_index = int(self.layout_panel_index.get())
-                    except ValueError:
-                        panel_index = -1
-                    if 0 <= panel_index < len(layout.panel_maps):
-                        grid = layout.panel_maps[panel_index]
-                        panel = layout.panels[panel_index]
-                        ins.section(f'Panel {panel_index} - tile layout',
-                                    note='Edit the tiles in this panel. The game controls its screen position.')
-                        ins.buttons(('Change a tile…', self._edit_layout_cell))
-                        ins.value('Tile layout', f'{grid.tiles_w} × {grid.tiles_h} tiles')
-                        base = 8 + 4 * (len(layout.panels) + 1)
-                        ins.evidence('Tile storage', 'Direct',
-                                     f'First tile {panel.first_tile}; data offset '
-                                     f'aux +0x{grid.offset:04X}; file +0x{base + grid.offset:04X}; '
-                                     f'{len(grid.cells)} cells of {grid.cell_bytes * 8} bits')
-                        # Conditional ARM9 02043C7C CLDS-conversion geometry.
-                        # This path does not necessarily run for a given resource.
-                        from jus_formats.panelmesh import expand_conditional_fallback
-                        try:
-                            fallback = expand_conditional_fallback(layout, panel_index)
-                            ins.evidence('Additional image layout', 'Inferred',
-                                         f'{len(fallback.pieces)} possible pieces; '
-                                         f'tiles {fallback.first_tile}–{fallback.next_tile - 1}')
-                            ins.evidence('Conditional CLDS mesh', 'Direct',
-                                         'ARM9 02043C7C when branch selected; '
-                                         'not proven as active display path')
-                        except ValueError as exc:
-                            ins.evidence('Additional image layout', 'Unknown', str(exc))
-                            ins.evidence('Conditional CLDS mesh', 'Unknown',
-                                         'ROM width lookup ends at 16; wider panels '
-                                         'need another runtime branch')
-                        digits = grid.cell_bytes * 2
-                        lines = [' '.join(f'{v:0{digits}X}' for v in grid.row(y)[:16])
-                                 for y in range(min(grid.tiles_h, 16))]
-                        ins.evidence('Exact tile values', 'Direct', '\n'.join(lines) if lines else '(empty)')
-                        if self.layout_render_info is not None:
-                            info = self.layout_render_info
-                            ins.value('Preview size', f'{info.width} × {info.height} pixels')
-                            ins.evidence('Image color format', 'Direct', f'Original image mode 0x{info.dsig_mode:02X}')
-                            ins.value('Distinct source tiles', str(len(info.referenced_tiles)))
-                            ins.value('4bpp palette bank IDs', ', '.join(map(str, info.palette_banks)))
-                            ins.value('Flipped cells (H,V)',
-                                      f'{info.hflip_cells}, {info.vflip_cells}')
-                            ins.evidence('Rendered panel', 'Inferred',
-                                         'Original DSIG pixels + NDS text-BG map bits; '
-                                         'hardware frame capture pending')
-                        elif self.sprite_error:
-                            ins.value('Render problem', self.sprite_error)
-                        if grid.tiles_w > 16 or grid.tiles_h > 16:
-                            ins.text('Only part of this larger tile layout is shown. '
-                                     'All tiles are preserved when editing.')
-                    else:
-                        ins.value('Selected panel', 'Choose a valid tile-panel index above.')
-                    ins.evidence('Map offsets and cells', 'Direct',
-                                 '50 original files; ARM9 0x020433EC / 0x02043C7C')
-                    ins.evidence('Screen placement', 'Unknown',
-                                 'panel cells do not encode scene-level X/Y')
-                    ins.evidence('Palette/flip interpretation', 'Inferred',
-                                 'NDS text-BG bit interpretation, validated for all 50 files; '
-                                 'hardware frame capture pending')
-            except (ValueError, KeyError, IndexError) as exc:
-                ins.section('Resource')
-                ins.value('Parse problem', str(exc))
-        l = next((x for x in self.layers if x.name == self.sel), None)
-        if l is None:
+            ins.section(names.stem(self.archive))
+            if self.layers:
+                ins.value('Backgrounds', str(len(self.layers)))
+            ins.buttons(('Files…', self._edit_source_assets))
+            self._inspect_resource(ins)
+        layer = next((l for l in self.layers if l.name == self.sel), None)
+        if layer is not None:
+            self._inspect_layer(ins, layer)
+
+    def _inspect_scene(self, ins):
+        scene = self._scene_by_id.get(self.scene_id, {})
+        ins.section(screen_copy.SCENES.get(self.scene_id, 'Screen'))
+        if not self.layers:
+            ins.text(screen_copy.NO_BACKGROUND)
+        ins.text('The game decides where things appear and what opens next. '
+                 'Pictures, colours and texts can be changed.')
+        if self.scene_id == 3:
+            ins.text('The characters on this screen come from the player\'s deck and are not shown here.')
+        ins.buttons(('Files…', self._edit_source_assets), ('Help texts…', self._edit_info_text))
+        routing = scene.get('display_routing') or {}
+        ins.evidence('Screens', 'Direct' if routing.get('swap_bit15_at_entry') in (0, 1) else 'Unknown',
+                     routing.get('source', ''))
+        ins.evidence('Artwork collection', 'Direct' if scene.get('archive_evidence', '').startswith('direct')
+                     else 'Inferred', scene.get('archive_evidence', ''))
+        chosen = self._scene_selected()
+        if chosen is None:
             return
-        c = self.cfg[l.name]
-        m = l.map
-        ins.section(f'Layer {l.name}')
+        spec = chosen.spec
+        ins.section(screen_copy.sprite(spec['name']))
+        ins.value('Screen', screen_copy.PLACES.get(chosen.screen, chosen.screen))
+        ins.value('Position', f'{chosen.origin_x}, {chosen.origin_y}')
+        ins.value('File', names.stem(chosen.dtx_path))
+        ins.value('Frame', str(chosen.frame))
+        if spec.get('destination') in screen_copy.SCENES:
+            ins.value('Opens', screen_copy.SCENES[spec['destination']])
+        ins.evidence('Position', 'Direct', spec['layout_evidence'] + '; ' + spec['source'])
+        ins.evidence('Screen', 'Direct' if spec.get('engine') in ('main', 'sub') else 'Inferred', spec['screen_evidence'])
+        ins.buttons(('Edit sprite…', self._edit_selected_widget))
+
+    def _inspect_message(self, ins):
+        """The help text shown for the chosen button or rule, with its three lines."""
+        message = self._scene_text_id()
+        if self.scene_id in (7, 34):
+            ins.section('Help texts')
+            self._explanation_options = {}
+            for key, number in screenvariants.SCENE_TEXT_IDS.get(self.scene_id, ()):
+                self._explanation_options[f'{number}: {self._message_title(number)}'] = key
+            current = self._selected_explanation or ('rule-0' if self.scene_id == 7 else 'option-24')
+            shown = next((text for text, key in self._explanation_options.items() if key == current), None)
+            self._explanation_display.set(shown or next(iter(self._explanation_options), ''))
+            ins.combo('Text for', self._explanation_display, tuple(self._explanation_options),
+                      on_change=self._scene_text_selected)
+        elif message is not None:
+            ins.section('Help text')
+        if message is None or not self.app.root_data:
+            return
+        try:
+            lines = infotext.read_shared_explanation(self.app.root_data, message)
+        except (ValueError, IndexError, KeyError, OSError):
+            ins.text('This text cannot be read.')
+            return
+        self._text_vars = [tk.StringVar(value=screen_copy.words(line)) for line in lines]
+        for number, var in enumerate(self._text_vars, 1):
+            ins.entry(f'Line {number}', var)
+        ins.evidence('Text', 'Direct', screenvariants.SCENE_TEXT_SOURCE.get(self.scene_id, ''))
+        ins.evidence('Place of the lines', 'Direct', 'CommonInfo::Create 021BCF1C: x 16, y 128 + 16 per line, 224 x 16')
+        ins.buttons(('Change text', lambda: self._apply_scene_explanation(message)))
+
+    def _inspect_resource(self, ins):
+        if self.sprite_error:
+            ins.text(self.sprite_error)
+        if self.sprite_info is not None:
+            path = self.sprite_info.dtx_path
+            ins.section(names.stem(path))
+            ins.value('Frame', f'{self.sprite_frame.get()} of 0–{self.sprite_info.frame_count - 1}')
+            if self.sprite_image is not None:
+                picture = self.sprite_image[0]
+                ins.value('Size', f'{picture.width} × {picture.height} pixels')
+            ins.buttons(('Edit sprite…', self._edit_shown_sprite))
+        if self.selected_resource is None:
+            return
+        try:
+            item = self.app.root_data.archive(self.archive).entries[self.selected_resource]
+        except (ValueError, KeyError, IndexError):
+            return
+        if item.ext == '.ncl':
+            from jus_formats import ncl
+            ins.section(names.stem(item.name))
+            try:
+                palette = ncl.parse(item.payload())
+            except (ValueError, IndexError):
+                ins.text('These colours cannot be read.')
+                return
+            ins.value('Colours', f'{len(palette.banks)} groups of {palette.bank_size}')
+        if self.selected_layout is not None:
+            self._inspect_panel(ins, item)
+
+    def _edit_shown_sprite(self):
+        try:
+            frame = int(self.sprite_frame.get())
+        except ValueError:
+            frame = 0
+        self._open_sprite(self.sprite_info.dtx_path, frame)
+
+    def _inspect_panel(self, ins, item):
+        layout = self.selected_layout
+        ins.section(names.stem(item.name))
+        ins.value('Panels', str(len(layout.panel_maps)))
+        try:
+            index = int(self.layout_panel_index.get())
+            grid = layout.panel_maps[index]
+            x, y = self.layout_cell
+            value = grid.row(y)[x]
+        except (ValueError, IndexError):
+            ins.text('Choose a panel in the Frames tab.')
+            return
+        ins.section(f'Panel {index}')
+        ins.value('Size', f'{grid.tiles_w} × {grid.tiles_h} tiles')
+        ins.value('Chosen tile', f'Column {x + 1}, row {y + 1}')
+        if grid.cell_bytes == 2:
+            mirror = next(text for text, number in MIRROR.items() if number == value >> 10 & 3)
+            ins.value('Tile', str(value & 0x3FF))
+            ins.value('Colours', str(value >> 12))
+            ins.value('Mirrored', mirror)
+        else:
+            ins.value('Tile', str(value))
+        ins.evidence('Panels', 'Direct', 'ARM9 020433EC / 02043C7C')
+        ins.buttons(('Change tile…', self._edit_layout_cell))
+
+    def _inspect_layer(self, ins, layer):
+        from .screen_bg_actions import export_background, import_background
+        c = self.cfg[layer.name]
+        ins.section(self._layer_title(layer.name))
         self._v = {'screen': tk.StringVar(value=c['screen']), 'sx': tk.StringVar(value=str(c['sx'])),
                    'sy': tk.StringVar(value=str(c['sy']))}
+        width, height = layer.map.pixel_size
+        ins.value('Size', f'{width} × {height} pixels')
+        ins.value('Picture', names.stem(layer.image_path) if layer.image_path else 'None')
         if c.get('native_bg'):
-            ins.value('Background position', 'Set by the game (view only)')
-            ins.value('Screen', c['screen'])
-            ins.value('Graphics engine',f'{c["engine"].upper()} BG{c["bg_slot"]}')
-            ins.evidence('Hardware engine / slot','Direct',c['source'])
-            ins.evidence('Physical LCD',c.get('native_evidence','Inferred'),
-                         ((('Inherited POWCNT1 scene reset: ' if
-                             c.get('routing_kind')=='Inherited scene reset' else
-                             'POWCNT1 set by post-dispatch callback: ')+c['routing_source'])
-                          if c.get('routing_source') else
-                          'POWCNT1 swap at entry; later callbacks may change the mapping'))
+            ins.value('Screen', screen_copy.PLACES.get(c['screen'], c['screen']))
             if c.get('animated'):
-                ins.value('Animated in the game', 'Yes (preview shows a still frame)')
-                ins.text('This background moves during gameplay. Its speed and position '
-                         'cannot yet be edited here.')
-            else:
-                ins.value('Runtime animation','Not confirmed for this layer')
-            ins.value('Initial hardware BG priority',str(c['baseline_bg_priority'])+' (0 = frontmost)')
-            ins.evidence('Initial BGxCNT register priority','Direct',c['order_evidence'])
-            ins.evidence('Runtime priority/scroll/blend','Unknown',
-                         'Callbacks may override initial priority; exact scroll phase and blending are not fully traced')
-            for path in c.get('palette_replacements',()):
-                ins.value('Variant palette',path)
-            if c.get('note'):
-                ins.text(c['note'])
-            ins.buttons(('Edit background tiles…',self._edit_source_assets),
-                        ('Edit background colors…',self._edit_source_assets))
+                ins.text('This background moves in the game. Its movement cannot be changed here.')
+            ins.evidence('Place', 'Direct', f'{c["source"]}; {c["order_evidence"]}')
         else:
-            ins.combo('Screen', self._v['screen'], ('Top', 'Bottom', 'Hidden'),
-                      'Preview only: the real BG assignment is set in code (not traced)',
-                      self._apply_cfg,width=10)
-            ins.spin('Scroll X', self._v['sx'], 0, 4096,
-                     'Preview scroll (wraps like a DS text BG)',self._apply_cfg)
-            ins.spin('Scroll Y', self._v['sy'], 0, 4096,
-                     'Preview scroll (wraps like a DS text BG)',self._apply_cfg)
-            ins.buttons(('▲ Forward',lambda: self._move(1)),
-                        ('▼ Back',lambda: self._move(-1)))
-        ins.value('Map', f'{m.width}×{m.height} tiles = {m.pixel_size[0]}×{m.pixel_size[1]} px')
-        ins.value('Storage', 'Compact map data' if m.packed else 'Standard map data')
-        ins.value('Tile image', split(l.image_path)[-1] if l.image_path else '— (no pair)')
-        ins.value('Banks used', ', '.join(map(str, sorted(m.used_banks()))))
-        ins.section('Evidence')
-        ins.evidence('ALTM map', 'Inferred', 'structure validated on all 1,558 ALTM files')
-        ins.evidence('Tiles/palette', 'Inferred', '8bpp sets with >16 banks use the entry bank as an '
-                                                  'extended-palette slot (renders coherently)')
-        if c.get('native_bg'):
-            ins.evidence('Screen routing',c.get('native_evidence','Inferred'),c['source'])
-            ins.evidence('Scroll phase / layering','Unknown',
-                         'Frozen source frame, not an emulator-validated live composition')
-        else:
-            ins.evidence('Screen/scroll','Unknown','name heuristic + your preview settings')
+            ins.combo('Screen', self._v['screen'], ('Top', 'Bottom', 'Hidden'), on_change=self._apply_cfg, width=10)
+            ins.spin('Scroll right', self._v['sx'], 0, 4096, on_change=self._apply_cfg)
+            ins.spin('Scroll down', self._v['sy'], 0, 4096, on_change=self._apply_cfg)
+        if layer.image_path:
+            ins.buttons(('Export PNG…', lambda: export_background(self, layer.atm_path)),
+                        ('Import PNG…', lambda: import_background(self, layer.atm_path)))
+        if not c.get('native_bg'):
+            ins.buttons(('Forward', lambda: self._move(1)), ('Back', lambda: self._move(-1)))
 
     def _apply_cfg(self):
         if not self.sel:
             return
         c = self.cfg[self.sel]
         if c.get('native_bg'):
-            self.app.status.set('Native BG routing and scroll are hard-coded; edit source pixels/tiles instead.')
+            self.app.status.set('The game sets the place of this background.')
             return
         try:
             c['sx'], c['sy'] = int(self._v['sx'].get()), int(self._v['sy'].get())
@@ -1725,7 +1445,7 @@ class ScreenWorkspace(SuiteWorkspace):
         if self.sel not in self.order:
             return
         if self.cfg.get(self.sel,{}).get('native_bg'):
-            self.app.status.set('Engine BG priority/order is hard-coded; cannot reorder native layers.')
+            self.app.status.set('The game sets the order of these backgrounds.')
             return
         i = self.order.index(self.sel)
         j = max(0, min(len(self.order) - 1, i + d))

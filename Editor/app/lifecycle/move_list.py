@@ -4,6 +4,7 @@ Actual ALMT/BIN authority and Tk selection behavior are unchanged.
 from __future__ import annotations
 
 from tkinter import messagebox
+from app import names
 from jus_formats import almt
 
 
@@ -18,9 +19,9 @@ def populate_moves(editor, keep=False, select=None, *, hx):
     flt = editor.move_filter.get().strip().lower()
     for i, m in enumerate(editor.almt.moves):
         control = editor._move_control_and_title(m)
-        if flt and flt not in str(i) and flt not in hx(m.id).lower() and flt not in control.lower():
+        if flt and flt not in str(names.number(m.id)) and flt not in control.lower():
             continue
-        t.insert('', 'end', str(i), values=(i, hx(m.id, 6), m.duration, '⟳' if m.flags & 1 else '', control))
+        t.insert('', 'end', str(i), values=(i, names.number(m.id), m.duration, '⟳' if m.flags & 1 else '', control))
     target = str(cur if cur is not None else 0)
     if t.exists(target):
         t.selection_set(target)
@@ -59,13 +60,13 @@ def on_move_select(editor, _e=None):
 def _move_row(editor, i, *, hx):
     m = editor.almt.moves[i]
     if editor.moves_tree.exists(str(i)):
-        editor.moves_tree.item(str(i), values=(i, hx(m.id, 6), m.duration, '⟳' if m.flags & 1 else '', editor._move_control_and_title(m)))
+        editor.moves_tree.item(str(i), values=(i, names.number(m.id), m.duration, '⟳' if m.flags & 1 else '', editor._move_control_and_title(m)))
 
 
 def duplicate_move(editor, *, hx):
     if not editor.move:
         return
-    editor.checkpoint('duplicate move')
+    editor.checkpoint('duplicate animation')
     d = almt.move_to_dict(editor.move, editor.almt.node_names)
     new = almt.move_from_dict(d, editor.almt.node_names)
     new.id = max(m.id for m in editor.almt.moves) + 1
@@ -73,14 +74,14 @@ def duplicate_move(editor, *, hx):
     editor.mark_almt()
     editor.move_filter.set('')
     editor.populate_moves(select=len(editor.almt.moves) - 1)
-    editor.status.set(f'Duplicated move as {hx(new.id)}')
+    editor.status.set(f'Copied to animation #{names.number(new.id)}.')
 
 
 def delete_move(editor, *, hx):
     if not editor.move or len(editor.almt.moves) <= 1:
         return
-    if messagebox.askyesno('Delete move', f'Delete move {hx(editor.move.id)}?'):
-        editor.checkpoint('delete move')
+    if messagebox.askyesno('Delete animation', f'Delete animation #{names.number(editor.move.id)}?'):
+        editor.checkpoint('delete animation')
         i = editor.almt.moves.index(editor.move)
         editor.almt.moves.remove(editor.move)
         editor.mark_almt()

@@ -82,8 +82,8 @@ class R08ContractTest(unittest.TestCase):
         ins=Spy()
         editor=SimpleNamespace(inspector=ins,move=None,almt=None)
         EditorApp.refresh_inspector(editor)
-        self.assertTrue(ins.has('section','Move'))
-        self.assertTrue(ins.has('text','This archive has no move table'))
+        self.assertTrue(ins.has('section','Animation'))
+        self.assertTrue(ins.has('text','no animations'))
 
     def test_move_presenter_authored_track_control_and_selection(self):
         m=SimpleNamespace(id=0x8412B,duration=64,flags=0,fps=60)
@@ -95,17 +95,18 @@ class R08ContractTest(unittest.TestCase):
             _move_source_form=lambda:(None,None),
             _battle_base_table=lambda:False,
             sel_virtual=None,_track=lambda:None,
+            show_ai_profile=Var(False),
             apply_move_props=lambda:None)
         from app.inspectors import move
         with patch.object(move.tk,'StringVar',side_effect=lambda value=None:Var(value)),\
              patch.object(move.tk,'BooleanVar',side_effect=lambda value=None:Var(value)):
             EditorApp.refresh_inspector(editor)
-        self.assertTrue(ins.has('section','Move 0'))
-        self.assertTrue(ins.has('section','Selection'))
-        self.assertTrue(ins.has('entry','ID'))
+        self.assertTrue(ins.has('section',f'Animation #{0x8412B & 0xFF}'))
+        self.assertTrue(ins.has('section','Timeline'))
+        self.assertTrue(ins.has('spin','Number'))
         self.assertTrue(ins.has('spin','Length'))
         self.assertTrue(ins.has('check','Loop'))
-        self.assertEqual(editor._mv['id'].get(),'0x0008412B')
+        self.assertEqual(editor._mv['id'].get(),str(0x8412B & 0xFF))
         self.assertEqual(editor._mv['duration'].get(),'64')
 
     def test_sprite_presenter_empty_and_source_header(self):
@@ -113,14 +114,14 @@ class R08ContractTest(unittest.TestCase):
         editor=SimpleNamespace(details=ins,sprite_d=None,sprite_g=None)
         EditorApp.refresh_details(editor)
         self.assertTrue(ins.has('section','Sprite'))
-        self.assertTrue(ins.has('text','Select an archive'))
+        self.assertTrue(ins.has('text','Choose a character'))
         ins.calls.clear()
         editor.sprite_d=SimpleNamespace(version=2,frames=[None])
         editor.sprite_path='root|sprite.dtx'
         editor.frame_i=None
         editor._piece=lambda:None
         EditorApp.refresh_details(editor)
-        self.assertTrue(ins.has('value','DSTX v2, 1 frames'))
+        self.assertTrue(ins.has('value','1'))
 
     def test_shot_source_preview_no_source_does_not_fabricate_pixels(self):
         editor=SimpleNamespace(show_shot_sources=Var(False),index=None)

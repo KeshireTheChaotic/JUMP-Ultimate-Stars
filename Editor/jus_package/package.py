@@ -299,13 +299,13 @@ class ImportReport:
     written: list[Path] = field(default_factory=list)
 
     def summary(self) -> str:
-        s = [f'{len(self.changed_members)} member(s) changed, {self.unchanged_members} unchanged']
+        s = [f'{len(self.changed_members)} files changed, {self.unchanged_members} unchanged']
         if self.added:
             s.append(f'{len(self.added)} added')
         if self.written:
-            s.append(f'{len(self.written)} archive file(s) written')
+            s.append(f'{len(self.written)} archives written')
         if self.warnings:
-            s.append(f'{len(self.warnings)} warning(s)')
+            s.append(f'{len(self.warnings)} notes')
         return '; '.join(s)
 
 
@@ -625,7 +625,7 @@ def _sync_spans(arc: alar.Archive, report: ImportReport) -> None:
             if other.resource_id == e.resource_id and other.ext == '.aod' and other.attributes == old_attr:
                 other.attributes = new_attr
         e.attributes = new_attr
-        report.warnings.append(f'{e.name}: archive span updated to {span} move ids')
+        report.warnings.append(f'{e.name}: now has room for {span} animation numbers.')
 
 
 def _apply_loose(root: DataRoot, f: dict, payload: bytes, report: ImportReport) -> None:
@@ -634,7 +634,7 @@ def _apply_loose(root: DataRoot, f: dict, payload: bytes, report: ImportReport) 
     if len(parts) == 1:
         target = root.root / parts[0]
         if not target.is_file() or target.read_bytes() != payload:
-            report.warnings.append(f'{path}: loose top-level files are not written by import')
+            report.warnings.append(f'{path}: not changed. An import only changes files inside archives.')
         return
     if not root.exists(path):
         root.add(join(*parts[:-1]), alar.Entry(parts[-1], b'', _int(f.get('id', 0)),

@@ -8,24 +8,36 @@ dock/SpriteFrames, Unreal Paper2D):
 ```
 ┌ toolbar: workspace tabs · undo/redo · Apply · Save · packages · unapplied/unsaved note ┐
 ├ browser ──────┬ viewport (zoom ¼×–12×, pan) ─────────┬ layers dock (where useful) ──────┤
-│ this          │  header: tools · toggles · Frame     │ inspector (property grid +       │
-│ workspace's   │                                      │ evidence badges)                 │
+│ this          │  header: tools · toggles · Frame     │ inspector (named settings with   │
+│ workspace's   │                                      │ their own controls)              │
 │ assets,       ├──────────────────────────────────────┴──────────────────────────────────┤
-│ filter        │ bottom dock: tabs (timeline / frames / tiles / raw / problems) + tools  │
+│ filter        │ bottom dock: tabs (timeline / frames / tiles / files / problems) + tools│
 └───────────────┴──────────────────────────────────────────────────────────────────────────┘
 ```
 
-Shared pieces (`app/`): `theme.py` (colours, `EVIDENCE` grades, tool toggles),
-`widgets/viewport.py`, `widgets/inspector.py` (`evidence()` rows),
+Shared pieces (`app/`): `theme.py` (colours, tool toggles, `Flow`: toolbars that wrap),
+`widgets/viewport.py`, `widgets/inspector.py`, `widgets/number_form.py` (dialogs with named numbers),
 `widgets/filmstrip.py`, `widgets/dopesheet.py`, `widgets/tabs.py` (bottom dock),
 `widgets/layers.py` (eye-toggle layer list), `workspaces/base.py` (`SuiteWorkspace`: the
 layout, browser swap, undo snapshot hooks, Apply). Undo/redo goes through the shell's
 `History` keyed per document; Apply writes into the in-memory archive tree; Save
 rebuilds archives as before.
 
-Evidence badges, everywhere: **Direct** (traced, or byte-exact on every file),
-**Cross-checked**, **Inferred** (consistent with all data, loader not traced),
-**Unknown** (not decoded: raw / read-only / unavailable).
+**Wording (2026-12-30).** The window uses plain words only: no addresses, no names of
+file formats or stored fields, no hexadecimal numbers and no hex dumps.
+
+* The words live in `app/ui_copy.py` and the `app/*_copy.py` modules (events, hits,
+  projectiles, moves, lists, abilities, missions, stages, tutorials, screens), names of
+  animations, images, stages and Koma in `app/names.py`.
+* Reasons in error boxes come from `app/problems.py`. A message of `jus_formats` or
+  `jus_package` is never shown as it is.
+* Where a fact comes from stays in the code: `Inspector.evidence(label, grade, note)`
+  draws nothing and fills `Inspector.references`, which the tests read. Grades:
+  **Direct** (traced, or byte-exact on every file), **Cross-checked**, **Inferred**,
+  **Limited** and **Unknown**.
+* A value that is not understood is not offered for editing. It is kept unchanged.
+* `tests/test_plain_wording.py` scans the source; `tests/gui_plain_wording_smoke.py`
+  opens the workspaces and reads every visible text.
 
 ## Move Lab — Animation, Sprite (Ctrl+1 / Ctrl+2)
 
@@ -34,7 +46,7 @@ and timeline (`jus_package/spawns.py`): every keyed GenerateID (exact-tick spawn
 distinct per key and occurrence), character and common `efc/` effects, one level of
 nested spawns in the timeline and full nesting in the viewport, a front/behind layer
 choice (among themselves effects are drawn in the game's order and opacity; see
-`jus_package/draworder.py`), origin markers, an Inspector with provenance, and
+`jus_package/draworder.py`), origin markers, an Inspector, and
 double-click to open the effect's own move.
 
 Next: Authored vs Visual Playback modes (scenario-selectable branches), loop-aware
@@ -46,8 +58,8 @@ projection.
 |---|---|
 | Browser | `koma/koma.aar`, grouped by series prefix, panel counts |
 | Viewport | Card mode: panels on the card's 5×4 shape grid (5 columns × 4 rows, the deck board width) (repeated/missing labels in red); Strip mode: art order; Select/Pencil/Picker, pixel grid ≥6× |
-| Inspector | asset/panel facts; card record (series → art prefix from the ARM9 table 0x0209E840, art index, raw 12 bytes); same-size shape picker; palette; evidence |
-| Bottom | Panels strip; Shapes (66 shipped; current highlighted; edit/create/remove same-size variants); panel/card PNG export, panel PNG import, Apply; Problems |
+| Inspector | name, number and kind of the Koma; same-size shape picker; moves or ability; upgrades and their costs; colours (colour picker) |
+| Tools menu | edit/create/remove shapes of the same size; panel and Koma PNG export, panel PNG import. Problems are listed in the Inspector |
 
 Codecs: `jus_formats/koma.py` (art, 898/898 byte-exact), `jus_formats/kshape.py` (shapes +
 cards, byte-exact), `jus_package/komacards.py` (card ↔ art, Inferred). Apply writes art into `koma.aar` and stages `bin/kshape.bin` and/or `bin/koma.bin`; Save writes
@@ -66,15 +78,15 @@ rather than being silently hidden. A filter searches the whole hierarchy.
 
 | Area | Content |
 |---|---|
-| Left browser | Space nodes (J-Space etc.) > galaxy clusters (Demoniac etc.) > planets > missions. Shows original CP932 titles and mission type/definition ID. |
+| Left browser | Space nodes (J-Space etc.) > galaxy clusters (Demoniac etc.) > planets > missions. Shows the original titles. |
 | Viewport | Mission's assigned stage, background layers, tile Select/Paint/Picker tools, collision and spawn projections. |
-| Right inspector | **Mission / Rewards**: editable CP932 title, world/mission links, stage, environment gate, raw battle rule, opponent count, time value, goal codes, Koma/resource rewards, and experimental clone/delete. **Stage / Map**: stage and layer facts. |
-| Bottom dock | **Map objects**: spawners, item markers, trigger/gimmick positions and timers, collision shapes, moving platforms/paths and conveyors; **Map layers**, **Tile set**, read-only raw data, runtime diagnostics, Problems. |
+| Right inspector | **Mission**: name, world, type, stage, rule, fighters, time, goals and rewards, all as named lists or numbers; duplicate/delete. **Stage**: stage, layer and tile, and the camera of the stage selection. |
+| Bottom dock | **Layers**, **Objects** (item spawners, items, switches and hazards with timers, collision shapes, moving platforms with paths, conveyors), **Tiles**, **Tutorials**, **Problems**. |
 | Persistence | In-memory edit → Undo/Redo → Apply (reparse, validate name/reference integrity, stage codecs) → Save archive. Structural cloning modifies known binary counts and offsets but remains emulator-unverified. |
 
 **Encoding safety:** all graph and mission/battle names are displayed as strict
 CP932 (Windows Shift-JIS) with exact re-encoding; noncanonical or malformed
-original bytes are shown as hex and left untouched. Explicit title edits must
+names are left untouched. Explicit title edits must
 round-trip in CP932 and fit the existing 0x70-byte name field. The Apply path
 checks changed title fields without requiring malformed originals to be
 rewritten. `tools/verify_cp932_names.py --data <extracted data root>` produces
@@ -86,23 +98,27 @@ interchangeable for CP932 extensions.
 **Scope / known gaps:** map tree items use text/glyph labels; exact in-game
 space/galaxy/world sprites cannot be bound until the corresponding asset atlas
 and ID-to-sprite mapping are located in the game data. Stage object cloning
-is not proven safe for savegame or runtime references. The raw battle rule and
-time selectors remain numerical because their gameplay enums are incompletely
-classified. Triggers are labeled from currently understood gimmick classes;
-not every unclassified gimmick or camera field is editable. Test with a fresh
+is not proven safe for savegame or runtime references. Battle rules carry the
+game's own names and texts. Triggers are labeled from currently understood gimmick
+classes; fields that are not understood are kept and not shown. Test with a fresh
 save in melonDS.
 
 ## Screen (Ctrl+6) — `app/workspaces/screen.py`
 
-Three modes: **Scenes** (default), **Screens** (archive background previews), and **Elements** (nested DSTX source frames and DSTX 0x05/0x06 tile-panel inspection).
+Three modes: **Menus** (default; internally `Scenes`), **Backgrounds** (`Screens`) and
+**Sprites** (`Elements`; sprite frames and tile panels). The header shows only the boxes
+that have an effect: Version, Series and Frame.
 
 | Area | Content |
 |---|---|
-| Browser | Scenes: 46 original scene IDs and typed transition edges; Screens: original menu-background archives; Elements: nested sprite archives |
-| Viewport | Two 256×192 DS screens; evidence-backed widget sprite composition and source-frame alpha picking in Scenes mode |
-| Layers | original background layers plus traced UI sprite widgets; no unverified widget placement |
-| Inspector | native scene ID/overlay, source archive, selected widget origin (locked), move ID, frame, target, evidence and Edit Sprite action |
-| Bottom | archive Resources, source atlas-frame inspector, and Problems |
+| Browser | Menus: the 46 screens by name with the screens they open; Backgrounds and Sprites: the archives |
+| Viewport | Two 256×192 DS screens with the traced sprites; in Sprites mode only the chosen sprite or panel |
+| Layers | backgrounds and traced sprites; nothing is placed by guess |
+| Inspector | what is selected, its screen, position and picture; PNG export/import per background; click a tile of a panel to change it |
+| Bottom | **Files** (list; Export… / Replace… whole files, checked before they are used), **Frames**, **Problems** |
+
+**View → Demo scenes…** lists what appears in the opening and the other demo scenes, by
+name and time (`app/inspectors/mdf.py`).
 
 `jus_package/screen_metadata.json` embeds read-only metadata extracted from the original ARM9 scene table and overlays. TopMenu (8 widgets) and J-Arena (4 widgets) currently have verified per-widget origins and move IDs. Their actual sprites and initial ALMT frames are loaded from original nested AARs at runtime. Double-clicking a composed sprite (or choosing **Edit selected sprite**) opens the corresponding frame in the existing source-aware Sprite workspace; Apply Sprite/Save persist the **resource edit**, while layout metadata stays immutable. See `SCREEN_SCENE_COMPOSITION_20261107.md`.
 
@@ -127,9 +143,9 @@ Three modes: **Scenes** (default), **Screens** (archive background previews), an
 * The References workspace was dropped (2026-11-05): where-used browsing is not an edit.
   `jus_package/registry.py` stays as a library (tests, save checks) for future
   dependency-driven invalidation.
-* Level `.cam` structural s16 header/point coordinates are editable with undo/redo and Apply;
-  their runtime camera/clamp semantics remain untraced. Unclassified `.mob`/`.bin` fields
-  remain read-only; known spawner, physics, collider and gimmick fields have bounded editing.
+* Level `.cam` holds the camera of the stage selection (traced with the port: ov12
+  `021C4D40`/`021C4D68`, speeds at `021D0218`): speed, limits and points are editable with
+  undo/redo and Apply. Unclassified `.mob`/`.bin` fields are kept and not shown; known spawner, physics, collider and gimmick fields have bounded editing.
   Screen native BG instances are source-backed where the ARM9 trace proves routing;
   untraced scenes stay hidden rather than acquiring fabricated layer placements.
 * Emulator verification of ALTM rendering, effect draw order and pursuer motion.
@@ -146,9 +162,9 @@ local tilemap editing does not claim to position widgets on either physical LCD.
 ## Tutorial script editing and normal-path mission links (2026-11-07)
 
 Before other Level P0 tasks, the Level workspace now has a **Tutorial scripts**
-bottom ribbon with direct source-backed editing of all seven original script
-files: battle/tutorial0..5.bin and deckmake/tutorial.bin. The user can edit raw
-opcode/arg1/arg2, insert or remove commands, and edit original CP932 text.
+bottom tab (**Tutorials**) for all seven original script files: battle/tutorial0..5.bin
+and deckmake/tutorial.bin. Every step has a name and its own controls; steps can be
+added and removed, and texts can be edited.
 No automatic skip/bypass buttons exist. The native opcode 13 terminal cleanup
 is retained, and original files remain unchanged until Level Apply / Save.
 
@@ -293,8 +309,8 @@ New `battleinput.ENGINE_LITERAL_MOVE_DISPATCH` records exactly
 **20 original ALMT offsets**, referenced from **41 direct literal
 caller/function pairs** of ov06 `FUN_02157450`. It deliberately does not
 assign button names to those runtime internal calls or pretend to include
-indirect dispatch. The Move inspector displays native call-site addresses,
-alongside existing 16-row defender reaction selectors
+indirect dispatch. The Move inspector records native call-site addresses
+(`Inspector.references`, not shown), alongside existing 16-row defender reaction selectors
 (ov06 `021713E8`/`021721A0`), differentiating engine-driven animations
 from interactive attacks. The inspector also distinguishes grabbed-victim
 poses from attack combos.
@@ -303,7 +319,7 @@ For selected battle ALMT moves, `movecombat.collisions_for_move`
 resolves original `CollisionTypeN` track values through main
 `0207D440`: 1..255 are ROM built-ins at the native table, 0x100+
 indexes the character's `chr/ChrBin.aar|chr/col/<form>.bin` row at
-(work-0x100). The inspector displays the **native source numbers**:
+(work-0x100). The Inspector shows them by name (`hit_copy.py`):
 
 - signed byte +0x05 = contact magnitude; main `02080F14` scales this
   by 0x100 and performs further conditional runtime calculations
@@ -314,8 +330,8 @@ indexes the character's `chr/ChrBin.aar|chr/col/<form>.bin` row at
 - signed bytes +0x0E/+0x0F = effect routing (ov06 `02153CE8`)
 
 These fields are **not final HP damage**, and numeric statuses are not
-silently renamed poison/burn/etc. The Move inspector can stage a bounded
-5-byte signed-value source edit with full-row validation. The original
+silently renamed poison/burn/etc. The Move inspector stages
+a change of a hit with full-row validation. The original
 `ColRecord.replace_contact_values` preserves all other bytes (note
 +0x05/+0x07 overlap the independently interpreted +0x04 signed32
 AI scoring lane). The edits are staged in the existing ChrBin archive
@@ -335,8 +351,7 @@ Each cell includes **six u16 J-Power resource costs at +0x08**,
 tested by ov05 `02164458`.
 
 The Koma inspector now shows a source family root, exact group/slot
-and target Koma, per-cost values, unknown raw gate/placement bytes,
-and navigation to root/target cards. Edit six costs stages only their
+and target Koma, the six costs and navigation to root/target cards. Edit six costs stages only their
 12 source bytes through the Koma history; Apply stages
 `bin/jpower.bin`. Original IDs and family link structure are
 validated prior to writing. Excluded from inferred semantics:

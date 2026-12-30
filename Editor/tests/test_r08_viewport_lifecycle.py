@@ -54,10 +54,10 @@ class R08LifecycleRegression(unittest.TestCase):
     def test_animation_and_sprite_empty_source_guards(self):
         vp=SimpleNamespace(hud=FakeHud())
         EditorApp._draw_animation(SimpleNamespace(move=None,almt=None),vp)
-        self.assertEqual(vp.hud.text,'No move selected')
+        self.assertEqual(vp.hud.text,'No animation selected')
         EditorApp._draw_sprite(SimpleNamespace(sprite_d=None,frame_i=None,
                                                 sprite_g=None),vp)
-        self.assertEqual(vp.hud.text,'No sprite loaded')
+        self.assertEqual(vp.hud.text,'No sprite selected')
 
     def test_unknown_workspace_does_not_stop_playback(self):
         stop=Mock()

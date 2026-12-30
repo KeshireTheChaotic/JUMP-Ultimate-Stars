@@ -128,12 +128,18 @@ def branch_target_args(opcode: int) -> tuple[int, ...]:
     -1 means "no branch". So a target n jumps to Marker label n of the move.
     Read from each op's argument description: 'target', 'target1/2',
     'target per stick direction (8)', and 0x0013's stored label.
+    0x0012 (0x02155A84) and 0x0017 (0x02155BA0) are listed from their code:
+    +2 is the label for "not pressed" / "no direction".
     """
     info = notetrack.op_info(opcode)
     if info is None or opcode >> 8 != 0:
         return ()
     if opcode == 0x0013:
         return (0,)
+    if opcode == 0x0012:
+        return (0, 1)
+    if opcode == 0x0017:
+        return tuple(range(9))
     if opcode == 0x001D:          # 'like 0x000E': arg1, target1, arg2, target2
         return (1, 3)
     names = [n.strip() for n in re.split(r'[:(]', info.meaning, maxsplit=1)[0].split(',')]

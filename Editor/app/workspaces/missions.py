@@ -7,10 +7,9 @@ mission belongs to one stage of ``stage/stage.aar``.  The Level workspace
 lists missions next to stages and loads the mission's stage when one is
 selected.
 
-Progression nodes and mission/battle definitions support experimental fresh-save
-structural cloning/deletion with reference validation. Shared stage references,
-planet placement, known battle fields, raw goal codes and rewards can be edited.
-Unknown bytes and flags are retained; runtime validation remains required.
+Missions can be duplicated and deleted, which needs a new save file. Place, battle
+settings, goals and rewards can be edited. Unknown bytes and flags are kept.
+The wording comes from app.mission_copy.
 """
 from __future__ import annotations
 
@@ -19,18 +18,34 @@ from tkinter import ttk, messagebox
 
 from jus_formats import roster
 from jus_formats.progression import DefinitionTable, GalaxyGraph
-from jus_formats.roster import KOMA_SERIES_PREFIXES
 from jus_package import progression as prog
-from jus_package import tutorials as tutlinks
 
-from .. import theme as T
+from .. import mission_copy as copy, names, theme as T
+from app.problems import reason
 
 DOC = 'missions:galaxy'
 
 
-def _number(value):
-    value = str(value).strip()
-    return int(value, 0) if value.lower().startswith(('0x', '0b', '0o')) else int(value, 10)
+_number = copy.leading
+
+
+def _note(label, text: str) -> None:
+    """An empty explanation takes no room."""
+    label.configure(text=text)
+    if text:
+        label.grid()
+    else:
+        label.grid_remove()
+
+
+NEW_SAVE = 'Existing save files will no longer fit. Test the change in the game with a new save file.'
+
+
+def _tutorial_slot(text) -> int:
+    """'Tutorial 5' -> 4; a plain number is the slot itself."""
+    text = str(text).strip()
+    return _number(text.removeprefix('Tutorial ')) - 1 if text.startswith('Tutorial ') else _number(text)
+
 
 
 class MissionPanel:
@@ -44,6 +59,7 @@ class MissionPanel:
         self.node_id: int | None = None
         self.slot: int | None = None
         self._original: tuple[bytes, bytes, bytes] | None = None
+        self._koma_values: list[str] = []
         self.kind_var = tk.StringVar(value='Koma')
         self.koma_var = tk.StringVar()
         self.resources = [tk.StringVar(value='0') for _ in range(6)]
@@ -63,7 +79,7 @@ class MissionPanel:
 
     # ------------------------------------------------------------ layout
     def _build(self, parent):
-        """Compact scrollable right-side mission/details/reward editor."""
+        """Scrollable form in the Inspector of the Level workspace."""
         body = ttk.Frame(parent)
         body.pack(fill='both', expand=True)
         canvas = tk.Canvas(body, bg=T.PANEL, highlightthickness=0)
@@ -75,129 +91,121 @@ class MissionPanel:
         window = canvas.create_window((0, 0), window=main, anchor='nw')
         main.bind('<Configure>', lambda _e: canvas.configure(scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>', lambda e: canvas.itemconfigure(window, width=e.width))
-        self.heading = ttk.Label(main, text='Open game data to browse J-Galaxy missions.',
-                                 font=T.UI_BOLD, wraplength=int(280 * self.ws.k))
-        self.heading.pack(fill='x', padx=8, pady=(9, 5))
-        summary = ttk.LabelFrame(main, text='Selected mission')
-        summary.pack(fill='x', padx=6, pady=3)
-        self.type_label = ttk.Label(summary, text='—')
-        self.type_label.pack(fill='x', padx=6)
-        self.planet_label = ttk.Label(summary, text='—', wraplength=int(270 * self.ws.k))
-        self.planet_label.pack(fill='x', padx=6, pady=(0, 3))
-        title_row = ttk.Frame(summary)
-        title_row.pack(fill='x', padx=6, pady=3)
-        self.title_entry = ttk.Entry(title_row, textvariable=self.title_var)
+        wrap = int(280 * self.ws.k)
+        self.heading = ttk.Label(main, text='Open game data to see the missions.', font=T.UI_BOLD, wraplength=wrap)
+        self.heading.pack(fill='x', padx=8, pady=(9, 0))
+        self.planet_label = ttk.Label(main, text='', wraplength=wrap, style='Muted.TLabel')
+        self.planet_label.pack(fill='x', padx=8, pady=(0, 5))
+
+        def section(title):
+            frame = ttk.LabelFrame(main, text=title)
+            frame.pack(fill='x', padx=6, pady=4)
+            frame.columnconfigure(1, weight=1)
+            return frame
+
+        def caption(frame, row, text):
+            ttk.Label(frame, text=text).grid(row=row, column=0, sticky='w', padx=6, pady=2)
+
+        def choice(frame, row, text, var, command=None, state='readonly'):
+            caption(frame, row, text)
+            box = ttk.Combobox(frame, textvariable=var, state=state, width=16)
+            box.grid(row=row, column=1, sticky='ew', padx=(4, 6), pady=2)
+            if command:
+                box.bind('<<ComboboxSelected>>', lambda _e: command())
+            return box
+
+        def spin(frame, row, text, var, low, high):
+            caption(frame, row, text)
+            box = ttk.Spinbox(frame, textvariable=var, from_=low, to=high, width=8)
+            box.grid(row=row, column=1, sticky='w', padx=(4, 6), pady=2)
+            return box
+
+        def button(frame, row, text, command, tip=''):
+            box = ttk.Button(frame, text=text, command=command)
+            box.grid(row=row, column=0, columnspan=2, sticky='ew', padx=6, pady=(3, 6))
+            if tip:
+                T.Tooltip(box, tip)
+
+        def note(frame, row):
+            label = ttk.Label(frame, text='', wraplength=wrap, justify='left', style='Muted.TLabel')
+            label.grid(row=row, column=0, columnspan=2, sticky='w', padx=6)
+            label.grid_remove()
+            return label
+
+        place = section('Name and place')
+        caption(place, 0, 'Name')
+        title_row = ttk.Frame(place)
+        title_row.grid(row=0, column=1, sticky='ew', padx=(4, 6), pady=2)
+        self.title_entry = ttk.Entry(title_row, textvariable=self.title_var, width=12)
         self.title_entry.pack(side='left', fill='x', expand=True)
+        self.title_entry.bind('<Return>', lambda _e: self.rename_definition())
         ttk.Button(title_row, text='Rename', command=self.rename_definition).pack(side='left', padx=(4, 0))
-        ttk.Label(summary, text='CP932 / Shift-JIS · byte-exact edits only',
-                  style='Toolbar.TLabel').pack(anchor='w', padx=6, pady=(0, 4))
+        self.planet_box = choice(place, 1, 'World', self.planet_var)
+        choice(place, 2, 'Type', self.node_kind_var, self._kind_changed).configure(values=('Mission', 'Battle'))
+        self.definition_box = choice(place, 3, 'Uses settings of', self.definition_var)
+        button(place, 4, 'Change place', self.reassign_node, 'Move this entry to another world or give it other settings.')
 
-        node = ttk.LabelFrame(main, text='World / battle setup')
-        node.pack(fill='x', padx=6, pady=4)
-        for i, (label, var) in enumerate((('World ID', self.planet_var),
-                                          ('Definition ID', self.definition_var),
-                                          ('Stage ID', self.stage_var))):
-            ttk.Label(node, text=label).grid(row=i, column=0, sticky='w', padx=6, pady=2)
-            ttk.Entry(node, textvariable=var, width=8).grid(row=i, column=1, sticky='ew', padx=4, pady=2)
-        ttk.Label(node, text='Kind').grid(row=3, column=0, sticky='w', padx=6)
-        ttk.Combobox(node, textvariable=self.node_kind_var, values=('Mission', 'Battle'),
-                     state='readonly', width=12).grid(row=3, column=1, sticky='w', padx=4)
-        ttk.Checkbutton(node, text='Enable stage physics', variable=self.environment_var).grid(
-            row=4, column=0, columnspan=2, sticky='w', padx=6, pady=3)
-        ttk.Button(node, text='Update world / definition link', command=self.reassign_node).grid(
-            row=5, column=0, columnspan=2, sticky='ew', padx=6, pady=2)
-        ttk.Button(node, text='Update shared stage settings', command=self.update_stage).grid(
-            row=6, column=0, columnspan=2, sticky='ew', padx=6, pady=2)
-        for i, (label, var) in enumerate((('Battle rule (raw)', self.rule_var),
-                                          ('Opponent count', self.opponents_var),
-                                          ('Time value (raw)', self.time_var)), start=7):
-            ttk.Label(node, text=label).grid(row=i, column=0, sticky='w', padx=6, pady=2)
-            ttk.Entry(node, textvariable=var, width=8).grid(row=i, column=1, sticky='ew', padx=4, pady=2)
-        ttk.Button(node, text='Update shared battle settings', command=self.update_battle_parameters).grid(
-            row=10, column=0, columnspan=2, sticky='ew', padx=6, pady=(3, 6))
-        ttk.Label(node, text='Tutorial slot (+0x70)').grid(row=11, column=0, sticky='w', padx=6)
-        self.tutorial_slot_entry = ttk.Entry(node, textvariable=self.tutorial_slot_var, width=8)
-        self.tutorial_slot_entry.grid(row=11, column=1, sticky='ew', padx=4, pady=2)
-        self.tutorial_link_label = ttk.Label(node, text='Native battle rule 3 selects a fixed script slot 0–5.',
-              wraplength=int(285 * self.ws.k), justify='left', style='Toolbar.TLabel')
-        self.tutorial_link_label.grid(row=12, column=0, columnspan=2, sticky='ew', padx=6, pady=3)
-        node.columnconfigure(1, weight=1)
+        battle = section('Battle')
+        self.shared_label = note(battle, 0)
+        self.stage_box = choice(battle, 1, 'Stage', self.stage_var)
+        self.rule_box = choice(battle, 2, 'Rule', self.rule_var, self._rule_changed)
+        self.rule_label = note(battle, 3)
+        spin(battle, 4, 'Fighters, with player', self.opponents_var, 1, 4)
+        spin(battle, 5, 'Time limit', self.time_var, 0, 65535)
+        self.time_label = note(battle, 6)
+        self.time_var.trace_add('write', lambda *_: self._time_changed())
+        self.tutorial_slot_entry = choice(battle, 7, 'Tutorial', self.tutorial_slot_var)
+        self.tutorial_slot_entry.configure(values=[f'Tutorial {i + 1}' for i in range(6)])
+        ttk.Checkbutton(battle, text='Stage hazards and switches on', variable=self.environment_var).grid(
+            row=8, column=0, columnspan=2, sticky='w', padx=6, pady=3)
+        button(battle, 9, 'Change battle', self.update_battle)
 
-        objectives = ttk.LabelFrame(main, text='Mission objectives & rewards')
-        objectives.pack(fill='x', padx=6, pady=4)
-        table = ttk.Frame(objectives)
-        table.pack(fill='x', padx=4, pady=4)
-        self.goals = ttk.Treeview(table, columns=('code', 'kind', 'detail'),
-                                  show='tree headings', height=5, selectmode='browse')
-        for col, text, width, stretch in (('#0', 'Slot', 35, False), ('code', 'Goal', 190, True),
-                                          ('kind', 'Grant', 65, False), ('detail', 'Details', 110, True)):
-            self.goals.heading(col, text=text)
+        goals = section('Goals and rewards')
+        table = ttk.Frame(goals)
+        table.grid(row=0, column=0, columnspan=2, sticky='ew', padx=4, pady=4)
+        self.goals = ttk.Treeview(table, columns=('code', 'detail'), show='tree headings', height=5, selectmode='browse')
+        for col, text, width, stretch in (('#0', 'No.', 38, False), ('code', 'Goal', 170, True),
+                                          ('detail', 'Reward', 110, True)):
+            self.goals.heading(col, text=text, anchor='w')
             self.goals.column(col, width=int(width * self.ws.k), stretch=stretch)
         sb = ttk.Scrollbar(table, command=self.goals.yview)
         self.goals.configure(yscrollcommand=sb.set)
         self.goals.pack(side='left', fill='x', expand=True)
         sb.pack(side='right', fill='y')
         self.goals.bind('<<TreeviewSelect>>', self.select_goal)
-        row = ttk.Frame(objectives)
-        row.pack(fill='x', padx=6, pady=3)
-        ttk.Label(row, text='Reward type').pack(side='left')
-        combo = ttk.Combobox(row, textvariable=self.kind_var, values=('Koma', 'Resources'),
-                             width=12, state='readonly')
-        combo.pack(side='right')
-        combo.bind('<<ComboboxSelected>>', lambda _e: self._update_kind())
-        row = ttk.Frame(objectives)
-        row.pack(fill='x', padx=6, pady=3)
-        ttk.Label(row, text='Koma ID').pack(side='left')
-        self.koma_entry = ttk.Entry(row, textvariable=self.koma_var, width=10)
-        self.koma_entry.pack(side='right')
-        self.koma_info = ttk.Label(objectives, text='', wraplength=int(270 * self.ws.k))
-        self.koma_info.pack(fill='x', padx=6)
+        # text from bin/clearlst.bin, check from bin/clear.bin (ov06 FUN_02160A48)
+        self.goal_combo = choice(goals, 1, 'Goal', self.goal_code_var)
+        self.goal_rule = note(goals, 2)
+        row = ttk.Frame(goals)
+        row.grid(row=3, column=0, columnspan=2, sticky='ew', padx=6, pady=(3, 6))
+        ttk.Button(row, text='Change goal', command=self.update_goal_code).pack(side='left')
+        ttk.Button(row, text='Add goal', command=self.add_goal).pack(side='left', padx=4)
+        ttk.Button(row, text='Remove last', command=self.remove_goal).pack(side='left')
+        choice(goals, 4, 'Reward', self.kind_var, self._update_kind).configure(values=('Koma', 'Points'))
+        self.koma_entry = choice(goals, 5, 'Koma', self.koma_var, state='normal')
+        self.koma_entry.bind('<KeyRelease>', self._filter_koma)
+        self.koma_info = note(goals, 6)
         self.koma_var.trace_add('write', lambda *_: self._update_koma_info())
-        ttk.Label(objectives, text='Resources R0–R5', style='Toolbar.TLabel').pack(
-            anchor='w', padx=6, pady=(6, 0))
-        resource_grid = ttk.Frame(objectives)
-        resource_grid.pack(fill='x', padx=6)
+        self.resource_grid = ttk.Frame(goals)
+        self.resource_grid.grid(row=7, column=0, columnspan=2, sticky='ew', padx=6)
         self.resource_entries = []
         for i, var in enumerate(self.resources):
-            ttk.Label(resource_grid, text=f'R{i}').grid(row=i//3, column=2*(i%3), padx=(0, 2), pady=2)
-            entry = ttk.Entry(resource_grid, textvariable=var, width=5)
-            entry.grid(row=i//3, column=2*(i%3)+1, padx=(0, 5), pady=2)
+            ttk.Label(self.resource_grid, text=f'Points {i + 1}').grid(row=i // 3 * 2, column=i % 3, sticky='w', padx=(0, 6))
+            entry = ttk.Spinbox(self.resource_grid, textvariable=var, from_=0, to=65535, width=7)
+            entry.grid(row=i // 3 * 2 + 1, column=i % 3, sticky='w', padx=(0, 6), pady=(0, 4))
             self.resource_entries.append(entry)
-        ttk.Button(objectives, text='Update selected reward', command=self.update_reward).pack(
-            fill='x', padx=6, pady=4)
-        row = ttk.Frame(objectives)
-        row.pack(fill='x', padx=6, pady=3)
-        ttk.Label(row, text='Goal').pack(side='left')
-        # clear-list id: text from bin/clearlst.bin, rule from bin/clear.bin (ov06 FUN_02160A48)
-        self.goal_combo = ttk.Combobox(row, textvariable=self.goal_code_var, width=30)
-        self.goal_combo.pack(side='left', padx=4, fill='x', expand=True)
-        ttk.Button(row, text='Set', command=self.update_goal_code).pack(side='left')
-        self.goal_rule = ttk.Label(objectives, text='', wraplength=int(280 * self.ws.k),
-                                   style='Toolbar.TLabel', justify='left')
-        self.goal_rule.pack(fill='x', padx=6)
-        row = ttk.Frame(objectives)
-        row.pack(fill='x', padx=6, pady=3)
-        ttk.Button(row, text='+ Goal slot', command=self.add_goal).pack(side='left')
-        ttk.Button(row, text='− Last slot', command=self.remove_goal).pack(side='left', padx=4)
-        ttk.Label(objectives, text='Goal = clear-list id: its text is the shipped bin/clearlst.bin string and '
-                  'its rule is the bin/clear.bin predicate. Ids with the same text can have different rules. '
-                  'Only existing fixed slots can be enabled/disabled.', wraplength=int(280*self.ws.k),
-                  style='Toolbar.TLabel').pack(fill='x', padx=6, pady=4)
+        button(goals, 8, 'Change reward', self.update_reward)
 
-        structural = ttk.LabelFrame(main, text='Experimental · new saves only')
-        structural.pack(fill='x', padx=6, pady=5)
-        ttk.Button(structural, text='Clone mission + definition', command=self.duplicate_node).pack(
-            fill='x', padx=6, pady=2)
-        ttk.Button(structural, text='Delete selected node', command=self.delete_node).pack(
-            fill='x', padx=6, pady=2)
-        row = ttk.Frame(structural)
-        row.pack(fill='x', padx=6, pady=3)
-        ttk.Label(row, text='Unused definition ID').pack(side='left')
-        ttk.Entry(row, textvariable=self.prune_definition_var, width=6).pack(side='right')
-        ttk.Button(structural, text='Delete unused definition', command=self.delete_unused_definition).pack(
-            fill='x', padx=6, pady=(0, 5))
+        structural = section('Add or remove missions')
+        ttk.Label(structural, text='These changes need a new save file.', style='Muted.TLabel').grid(
+            row=0, column=0, columnspan=2, sticky='w', padx=6)
+        button(structural, 1, 'Duplicate this mission', self.duplicate_node)
+        button(structural, 2, 'Delete this mission', self.delete_node)
+        self.unused_box = choice(structural, 3, 'Unused settings', self.prune_definition_var)
+        button(structural, 4, 'Delete unused settings', self.delete_unused_definition)
         self._update_kind()
         return body
+
 
     # ------------------------------------------------------------ data
     def on_root(self):
@@ -212,9 +220,10 @@ class MissionPanel:
                 self.catalog = prog.ProgressionCatalog.load(root)
                 self._original = self._blobs()
             except (OSError, ValueError, IndexError, KeyError) as exc:
-                self.load_error = str(exc)
+                self.load_error = 'The missions could not be read.'
+                self.app.status.set(f'{self.load_error} {reason(exc)}')
         elif root:
-            self.load_error = 'jgalaxy/jgalaxy.aar (mission, battle, graph) not found in data root'
+            self.load_error = 'The game data has no missions.'
         self.refresh()
 
     def _blobs(self):
@@ -238,7 +247,7 @@ class MissionPanel:
         return out
 
     def node_label(self, i):
-        return f'{i:03d}  {self.definition(i).name}'
+        return f'{i}: {self.definition(i).name}'
 
     # ------------------------------------------------------------ view
     def select_node(self, node_id):
@@ -251,72 +260,44 @@ class MissionPanel:
         c = self.catalog
         self.goals.delete(*self.goals.get_children())
         if c is None:
-            self.heading.configure(text=self.load_error or 'Open a data root with J-Galaxy files.')
+            self.heading.configure(text=self.load_error or 'Open game data to see the missions.')
             return
+        self._fill_choices()
         if self.node_id is None:
-            self.heading.configure(text=f'{c.graph.node_count} progression nodes · {c.missions.count} missions · '
-                                        f'{c.battles.count} battles · {c.card_count} Koma records — '
-                                        'select a mission in the browser')
-            self.type_label.configure(text='—')
-            self.planet_label.configure(text='—')
-            self.title_var.set('')
-            self.planet_var.set('')
-            self.definition_var.set('')
-            self.stage_var.set('')
-            self.rule_var.set('')
-            self.tutorial_slot_var.set('')
-            self.opponents_var.set('')
-            self.time_var.set('')
-            self.goal_code_var.set('')
+            self.heading.configure(text='Choose a mission on the left.')
+            self.planet_label.configure(text='')
+            for label in (self.shared_label, self.rule_label, self.time_label, self.goal_rule):
+                _note(label, '')
+            for var in (self.title_var, self.planet_var, self.definition_var, self.stage_var, self.rule_var,
+                        self.tutorial_slot_var, self.opponents_var, self.time_var, self.goal_code_var):
+                var.set('')
             return
         n = c.graph.get(self.node_id)
         d = c.definition(n)
-        typ = 'Mission' if n.mission else 'Battle'
-        stem = roster.stage_stem(d.stage_index) or f'stage {d.stage_index} (not in table)'
-        self.heading.configure(text=f'Node {n.index:03d} — {d.name}')
-        self.type_label.configure(text=f'{typ} #{d.index} · stage {stem} · rule {d.rule} · '
-                                       f'{d.opponents} opponent(s)')
+        self.heading.configure(text=d.name)
         location = c.graph.planet_location_id(n.planet_id)
-        location_label = (c.graph.location_name(location) if location < c.graph.location_count
-                          else 'unknown')
-        self.planet_label.configure(text=f'#{n.planet_id:02d} {c.graph.planet_name(n.planet_id)} '
-                                         f'→ location #{location:02d} {location_label} · '
-                                         f'{n.goal_count}/6 goals · flags 0x{n.flags:02X}')
+        self.planet_label.configure(text=f'{"Mission" if n.mission else "Battle"} in {c.graph.planet_name(n.planet_id)}'
+                                    + (f', {c.graph.location_name(location)}' if location < c.graph.location_count else ''))
         self.title_var.set(d.name)
-        self.planet_var.set(str(n.planet_id))
-        self.node_kind_var.set(typ)
-        self.definition_var.set(str(n.definition_id))
-        self.stage_var.set(str(d.stage_index))
-        self.rule_var.set(str(d.rule))
-        native_selector = int.from_bytes(d.data[0x70:0x74], 'little')
-        self.tutorial_slot_var.set(str(native_selector))
-        source = tutlinks.script_for_definition(d, is_battle=not n.mission)
-        self.tutorial_slot_entry.configure(state='normal' if not n.mission else 'disabled')
-        if source:
-            self.tutorial_link_label.configure(text=(
-                f'Native battle rule 3 → tutorial mode 0x0C on normal launch; '
-                f'loads {source}. Other scene launch modes can override type. '
-                'Changing the slot affects every node using this shared battle definition.'))
-        elif n.mission:
-            self.tutorial_link_label.configure(text=(
-                'Mission-type progression definition: no original tutorial VM '
-                'binding proven. Its +0x70 field may have other semantics.'))
-        else:
-            self.tutorial_link_label.configure(text=(
-                f'Battle rule {d.rule}; no tutorial script required on the normal '
-                'launch path. Original rule3 + slot 0–5 enables a fixed existing script.'))
+        self.planet_var.set(f'{n.planet_id}: {c.graph.planet_name(n.planet_id)}')
+        self.node_kind_var.set('Mission' if n.mission else 'Battle')
+        self._kind_changed(n.definition_id)
+        linked = self._linked(n)
+        _note(self.shared_label, f'{linked} missions use these settings. A change applies to all of them.'
+              if linked > 1 else '')
+        self.stage_var.set(self._stage_label(d.stage_index))
+        self.rule_var.set(copy.rule(d.rule))
+        self.tutorial_slot_var.set(f'Tutorial {int.from_bytes(d.data[0x70:0x74], "little") + 1}' if d.rule == 3 else '')
         self.opponents_var.set(str(d.opponents))
         self.time_var.set(str(d.time_value))
+        self._rule_changed()
         self.environment_var.set(bool(d.data[0x7C] & 0x02))
         old_slot = self.slot
-        goals = c.goals
-        self.goal_combo.configure(values=[g.label() for g in goals.goals] if goals else [])
         for reward in n.rewards:
-            detail = (f'Koma #{reward.koma_id}' if reward.is_koma else
-                      ', '.join(f'R{i}={v}' for i, v in enumerate(reward.resources)))
-            self.goals.insert('', 'end', iid=f's:{reward.slot}', text=f'{reward.slot + 1}',
-                              values=(goals.describe(reward.goal_code) if goals else f'0x{reward.goal_code:04X}',
-                                      'Koma' if reward.is_koma else 'Resources', detail))
+            detail = (names.koma(self.app.root_data, reward.koma_id) if reward.is_koma else
+                      ', '.join(str(v) for v in reward.resources if v) + ' points')
+            goal = copy.goal(c.goals, reward.goal_code).split(': ', 1)[1]
+            self.goals.insert('', 'end', iid=f's:{reward.slot}', text=f'{reward.slot + 1}', values=(goal, detail))
         self.slot = None
         if old_slot is not None and old_slot < n.goal_count:
             self.goals.selection_set(f's:{old_slot}')
@@ -324,6 +305,72 @@ class MissionPanel:
         elif n.goal_count:
             self.goals.selection_set('s:0')
             self.select_goal()
+
+    def _fill_choices(self):
+        """Lists of worlds, stages, rules, goals, Koma and unused settings."""
+        c, root = self.catalog, self.app.root_data
+        self.planet_box.configure(values=[f'{i}: {c.graph.planet_name(i)}' for i in range(c.graph.planet_count)])
+        self.stage_box.configure(values=[self._stage_label(i) for i in range(len(roster.STAGES))])
+        self.rule_box.configure(values=[copy.rule(i) for i in range(len(copy.RULES))])
+        self.goal_combo.configure(values=[copy.goal(c.goals, g.id) for g in c.goals.goals] if c.goals else [])
+        if len(self._koma_values) != c.card_count:
+            self._koma_values = [f'{i}: {names.koma(root, i)}' for i in range(c.card_count)]
+        self.koma_entry.configure(values=self._koma_values)
+        used = {(n.mission, n.definition_id) for n in map(c.graph.get, range(c.graph.node_count))}
+        mission = self.node_kind_var.get() == 'Mission'
+        table = c.missions if mission else c.battles
+        self.unused_box.configure(values=[f'{i}: {table.get(i).name}' for i in range(table.count)
+                                          if (mission, i) not in used])
+
+    def _stage_label(self, index: int) -> str:
+        stem = roster.stage_stem(index)
+        return f'{index}: {names.stage(self.app.root_data, stem) if stem else "Unknown stage"}'
+
+    def _linked(self, node) -> int:
+        """Number of entries that use the same settings."""
+        graph = self.catalog.graph
+        return sum(1 for i in range(graph.node_count)
+                   if (other := graph.get(i)).mission == node.mission and other.definition_id == node.definition_id)
+
+    def _kind_changed(self, chosen: int | None = None):
+        """The mission and the battle settings are two lists."""
+        if self.catalog is None:
+            return
+        table = self.catalog.missions if self.node_kind_var.get() == 'Mission' else self.catalog.battles
+        values = [f'{i}: {table.get(i).name}' for i in range(table.count)]
+        self.definition_box.configure(values=values)
+        self.definition_var.set(values[chosen] if chosen is not None and chosen < len(values) else values[0])
+        self.prune_definition_var.set('')
+        self._fill_choices()
+
+    def _rule_changed(self):
+        """Explanation of the rule; only battles with the tutorial rule play a script (ov06 02171C20)."""
+        try:
+            rule = _number(self.rule_var.get())
+        except ValueError:
+            return
+        _note(self.rule_label, copy.rule_text(self.app.root_data, rule))
+        tutorial = rule == 3 and self.node_kind_var.get() == 'Battle'
+        self.tutorial_slot_entry.configure(state='readonly' if tutorial else 'disabled')
+        if tutorial and not self.tutorial_slot_var.get():
+            self.tutorial_slot_var.set('Tutorial 1')
+        elif not tutorial:
+            self.tutorial_slot_var.set('')
+        self._time_changed()
+
+    def _time_changed(self):
+        if not hasattr(self, 'time_label'):
+            return
+        try:
+            text = copy.time_text(self.app.root_data, _number(self.rule_var.get()), _number(self.time_var.get()))
+        except ValueError:
+            text = ''
+        _note(self.time_label, text)
+
+    def _filter_koma(self, _event=None):
+        """Typing part of a name shortens the list."""
+        text = self.koma_var.get().strip().lower()
+        self.koma_entry.configure(values=[v for v in self._koma_values if text in v.lower()] or self._koma_values)
 
     def select_goal(self, _event=None):
         selected = self.goals.selection()
@@ -334,11 +381,11 @@ class MissionPanel:
         reward = self.catalog.graph.get(self.node_id).rewards[slot]
         self.slot = slot
         goals = self.catalog.goals
-        self.goal_code_var.set(goals.describe(reward.goal_code) if goals else f'0x{reward.goal_code:04X}')
-        g = goals.get(reward.goal_code) if goals else None
-        self.goal_rule.configure(text=('Rule: ' + g.rule) if g else '')
-        self.kind_var.set('Koma' if reward.is_koma else 'Resources')
-        self.koma_var.set(str(max(0, reward.koma_id)))
+        self.goal_code_var.set(copy.goal(goals, reward.goal_code))
+        _note(self.goal_rule, copy.goal_check(goals.get(reward.goal_code) if goals else None))
+        self.kind_var.set('Koma' if reward.is_koma else 'Points')
+        koma = max(0, reward.koma_id)
+        self.koma_var.set(f'{koma}: {names.koma(self.app.root_data, koma)}')
         for var, quantity in zip(self.resources, reward.resources):
             var.set(str(quantity))
         self._update_kind()
@@ -346,31 +393,33 @@ class MissionPanel:
     def _update_kind(self):
         is_koma = self.kind_var.get() == 'Koma'
         self.koma_entry.configure(state='normal' if is_koma else 'disabled')
-        for entry in self.resource_entries:
-            entry.configure(state='disabled' if is_koma else 'normal')
+        if is_koma:
+            self.resource_grid.grid_remove()
+        else:
+            self.resource_grid.grid()
         self._update_koma_info()
 
     def _update_koma_info(self):
         if not hasattr(self, 'koma_info'):
             return
         if self.catalog is None or self.kind_var.get() != 'Koma':
-            self.koma_info.configure(text='')
+            _note(self.koma_info, '')
             return
         try:
             id_ = _number(self.koma_var.get())
             if not 0 <= id_ < self.catalog.card_count:
                 raise ValueError
         except ValueError:
-            self.koma_info.configure(text=f'Valid IDs: 0–{self.catalog.card_count - 1}')
+            _note(self.koma_info, 'Choose a Koma from the list.')
             return
         try:
             card = self.app.root_data.read(prog.CARD_TABLE)[id_ * 12:id_ * 12 + 12]
-            series = (KOMA_SERIES_PREFIXES[card[4]]
-                      if card[4] < len(KOMA_SERIES_PREFIXES) else f'series {card[4]}')
-            typ = ('Battle', 'Support', 'Other')[min(card[6], 2)]
-            self.koma_info.configure(text=f'{series} art {card[5]:02d} · {typ} · {card[8] + 1} panels')
+            known = roster.KOMA_SERIES_PREFIXES
+            series = names.series(self.app.root_data, known[card[4]] if card[4] < len(known) else '')
+            typ = ('Battle Koma', 'Support Koma', 'Help Koma')[min(card[6], 2)]
+            _note(self.koma_info, ', '.join(x for x in (series, typ, f'{card[8] + 1} panels') if x))
         except (OSError, KeyError, IndexError):
-            self.koma_info.configure(text='Existing Koma record')
+            _note(self.koma_info, '')
 
     # ------------------------------------------------------------ edits
     def checkpoint(self, label):
@@ -388,32 +437,31 @@ class MissionPanel:
 
     def update_reward(self):
         if self.catalog is None or self.node_id is None or self.slot is None:
-            self.app.status.set('Missions: select an objective first.')
+            self.app.status.set('Choose a goal first.')
             return
         try:
             reward = self.catalog.graph.get(self.node_id).rewards[self.slot]
             if self.kind_var.get() == 'Koma':
-                arg = _number(self.koma_var.get())
+                arg = _number(self.koma_var.get(), 'Koma')
                 if reward.koma_id == arg:
                     return
                 if not 0 <= arg < self.catalog.card_count:
-                    raise ValueError(f'Koma ID must be in 0..{self.catalog.card_count - 1}')
+                    raise copy.Problem('Choose a Koma from the list.')
                 self.checkpoint('change Koma reward')
                 self.catalog.graph.grant_koma(self.node_id, self.slot, arg, card_count=self.catalog.card_count)
             else:
-                quantities = tuple(_number(v.get()) for v in self.resources)
+                quantities = tuple(_number(v.get(), f'Points {i + 1}') for i, v in enumerate(self.resources))
                 if reward.koma_id == -1 and reward.resources == quantities:
                     return
                 if len(quantities) != 6 or any(not 0 <= x <= 0xFFFF for x in quantities):
-                    raise ValueError('Resource values must be between 0 and 65535')
-                self.checkpoint('change resource reward')
+                    raise copy.Problem('Points must be from 0 to 65535.')
+                self.checkpoint('change points reward')
                 self.catalog.graph.grant_resources(self.node_id, self.slot, quantities)
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Reward validation', str(exc))
+            messagebox.showerror('Reward', copy.problem(exc, 'This reward cannot be used.'))
             return
         self.refresh()
-        self._edited(f'Node {self.node_id} objective {self.slot + 1}: reward updated in memory; '
-                     'Apply (Ctrl+Enter), then Save (Ctrl+S).')
+        self._edited(f'Reward {self.slot + 1} changed. Apply to keep it.')
 
     def rename_definition(self):
         if self.catalog is None or self.node_id is None:
@@ -426,23 +474,22 @@ class MissionPanel:
         try:
             # Validate on a copy, so malformed titles never create an undo entry.
             DefinitionTable.parse(table.build()).rename(node.definition_id, title)
-        except ValueError as exc:
-            messagebox.showerror('Mission title', str(exc))
+        except ValueError:
+            messagebox.showerror('Name', 'The name is empty, too long, or has characters the game does not know.')
             return
-        self.checkpoint('rename mission definition')
+        self.checkpoint('rename mission')
         table.rename(node.definition_id, title)
         self.refresh()
-        self._edited(f'Renamed {"mission" if node.mission else "battle"} definition #{node.definition_id}. '
-                     'All world nodes referencing this definition share its title.')
+        self._edited(f'Renamed to {title}. Apply to keep it.')
 
-    # ------------------------------------------------------------ bounded graph authoring
+    # ------------------------------------------------------------ place and battle
     def reassign_node(self):
         if self.catalog is None or self.node_id is None:
             return
         try:
             c = self.catalog
-            planet = _number(self.planet_var.get())
-            definition = _number(self.definition_var.get())
+            planet = _number(self.planet_var.get(), 'World')
+            definition = _number(self.definition_var.get(), 'Uses settings of')
             mission = self.node_kind_var.get() == 'Mission'
             check = GalaxyGraph.parse(c.graph.build())
             check.place_node(self.node_id, planet_id=planet, definition_id=definition,
@@ -450,15 +497,14 @@ class MissionPanel:
             if check.build() == c.graph.build():
                 return
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('J-Galaxy node', str(exc))
+            messagebox.showerror('Place', copy.problem(exc, 'The world is full or these settings cannot be used here.'))
             return
-        self.checkpoint('reassign progression node')
+        self.checkpoint('change mission place')
         c.graph = check
-        self._edited('J-Galaxy node reassigned (fixed node ID preserved). Apply, then Save.')
+        self._edited('Mission moved. Apply to keep it.')
         self.ws.select_mission(self.node_id)
 
-    def _edit_shared_definition(self, mutate, *, error_title, warning,
-                                checkpoint_label, status):
+    def _edit_shared_definition(self, mutate, *, error_title, checkpoint_label, status):
         """Validate and stage an edit that retains the original definition ID.
 
         The trial table is byte-identical until mutation is validated.
@@ -480,14 +526,12 @@ class MissionPanel:
             if trial.build() == table.build():
                 return False
         except (ValueError, IndexError) as exc:
-            messagebox.showerror(error_title, str(exc))
+            messagebox.showerror(error_title, copy.problem(exc, 'The game cannot store these settings.'))
             return False
 
-        linked = sum(1 for i in range(catalog.graph.node_count)
-                     if (other := catalog.graph.get(i)).mission == node.mission
-                     and other.definition_id == node.definition_id)
+        linked = self._linked(node)
         if linked > 1 and not messagebox.askyesno(
-                'Shared definition', warning.format(linked=linked)):
+                error_title, f'{linked} missions use these settings. Change all of them?'):
             return False
         self.checkpoint(checkpoint_label)
         if node.mission:
@@ -498,37 +542,38 @@ class MissionPanel:
         self.ws.select_mission(self.node_id)
         return True
 
-    def update_stage(self):
-        def mutate(trial, node):
-            index = _number(self.stage_var.get())
-            if roster.stage_stem(index) is None:
-                raise ValueError(f'Stage ID {index} is absent from the verified stage table')
-            trial.set_stage(node.definition_id, index)
-            trial.set_environment(node.definition_id, self.environment_var.get())
+    def _set_stage(self, trial, node):
+        index = _number(self.stage_var.get(), 'Stage')
+        if roster.stage_stem(index) is None:
+            raise copy.Problem('Choose a stage from the list.')
+        trial.set_stage(node.definition_id, index)
+        trial.set_environment(node.definition_id, self.environment_var.get())
 
-        self._edit_shared_definition(
-            mutate, error_title='Stage definition',
-            warning=('This definition is referenced by {linked} J-Galaxy nodes. '
-                     'Changing its stage/gate changes all of them. Continue?'),
-            checkpoint_label='edit shared battle stage',
-            status='Shared battle definition stage/gate updated in memory. Apply, then Save.')
+    def _set_battle(self, trial, node):
+        trial.set_battle_parameters(
+            node.definition_id, rule=_number(self.rule_var.get(), 'Rule'),
+            opponents=_number(self.opponents_var.get(), 'Fighters'),
+            time_value=_number(self.time_var.get(), 'Time limit'))
+        if not node.mission and trial.get(node.definition_id).rule == 3:
+            trial.set_tutorial_slot(node.definition_id, _tutorial_slot(self.tutorial_slot_var.get()))
+
+    def update_battle(self):
+        """Stage and battle settings in one step."""
+        def mutate(trial, node):
+            self._set_stage(trial, node)
+            self._set_battle(trial, node)
+
+        self._edit_shared_definition(mutate, error_title='Battle', checkpoint_label='change battle settings',
+                                     status='Battle settings changed. Apply to keep them.')
+
+    def update_stage(self):
+        self._edit_shared_definition(self._set_stage, error_title='Stage', checkpoint_label='change battle stage',
+                                     status='Stage changed. Apply to keep it.')
 
     def update_battle_parameters(self):
-        def mutate(trial, node):
-            trial.set_battle_parameters(
-                node.definition_id, rule=_number(self.rule_var.get()),
-                opponents=_number(self.opponents_var.get()),
-                time_value=_number(self.time_var.get()))
-            if not node.mission and trial.get(node.definition_id).rule == 3:
-                trial.set_tutorial_slot(node.definition_id,
-                                        _number(self.tutorial_slot_var.get()))
+        self._edit_shared_definition(self._set_battle, error_title='Battle', checkpoint_label='change battle settings',
+                                     status='Battle settings changed. Apply to keep them.')
 
-        self._edit_shared_definition(
-            mutate, error_title='Battle settings',
-            warning=('This definition is referenced by {linked} nodes. Changing battle '
-                     'settings changes all of them. Continue?'),
-            checkpoint_label='edit battle rule/opponents/time',
-            status='Battle rule/opponents/time updated in memory. Apply, then Save.')
 
     def update_goal_code(self):
         if self.catalog is None or self.node_id is None or self.slot is None:
@@ -540,27 +585,25 @@ class MissionPanel:
             if check.build() == self.catalog.graph.build():
                 return
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Mission goal', str(exc))
+            messagebox.showerror('Goal', copy.problem(exc, 'This goal cannot be used.'))
             return
         goals = self.catalog.goals
         g = goals.get(code) if goals else None
         if g is None and not messagebox.askyesno(
-                'Unknown goal', f'0x{code & 0xFFFF:04X} has no clear-list entry; the game would show '
-                'no or wrong text and evaluate an unknown rule. Write it anyway?'):
+                'Goal', 'This goal has no text in the game. Use it anyway?'):
             return
-        self.checkpoint('edit mission goal')
+        self.checkpoint('change goal')
         self.catalog.graph = check
         self.refresh()
-        self._edited(f'Goal set to {goals.describe(code) if goals else hex(code)}. Apply, then Save.')
+        self._edited(f'Goal {self.slot + 1} changed. Apply to keep it.')
 
     def _goal_id(self) -> int:
-        """Goal id from the picker text ('0x0007 Make 1 ring-out KO!') or a plain number."""
-        text = self.goal_code_var.get().strip()
-        code = _number(text.split()[0]) if text else 0
+        """Goal id from the picker text ('7: Make 1 ring-out KO!') or a plain number."""
+        code = _number(self.goal_code_var.get(), 'Goal')
         goals = self.catalog.goals
         problem = goals.validate(code) if goals else None
         if problem:
-            raise ValueError(problem)
+            raise copy.Problem('Choose a goal from the list.')
         return code
 
     def add_goal(self):
@@ -568,23 +611,22 @@ class MissionPanel:
             return
         try:
             code = self._goal_id()
-            koma_id = _number(self.koma_var.get())
+            koma_id = _number(self.koma_var.get(), 'Koma')
             trial = GalaxyGraph.parse(self.catalog.graph.build())
             slot = trial.append_goal(self.node_id, code, koma_id=koma_id,
                                      card_count=self.catalog.card_count)
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Activate objective slot', str(exc))
+            messagebox.showerror('Add goal', copy.problem(exc, 'A mission can have at most six goals.'))
             return
         goals = self.catalog.goals
-        if not messagebox.askyesno('Activate objective slot',
-                f'Activate fixed objective slot {slot + 1} with goal '
-                f'{goals.describe(code) if goals else hex(code)}? Test in melonDS before using a save.'):
+        text = copy.goal(goals, code).split(': ', 1)[1]
+        if not messagebox.askyesno('Add goal', f'Add goal {slot + 1}: {text}\nTest the mission in the game afterwards.'):
             return
-        self.checkpoint('activate fixed objective slot')
+        self.checkpoint('add goal')
         self.catalog.graph = trial
         self.slot = slot
         self.refresh()
-        self._edited(f'Activated objective slot {slot + 1} (no node IDs shifted). Apply, then Save.')
+        self._edited(f'Goal {slot + 1} added. Apply to keep it.')
 
     def remove_goal(self):
         if self.catalog is None or self.node_id is None:
@@ -592,20 +634,18 @@ class MissionPanel:
         trial = GalaxyGraph.parse(self.catalog.graph.build())
         try:
             slot = trial.remove_last_goal(self.node_id)
-        except ValueError as exc:
-            messagebox.showerror('Deactivate objective slot', str(exc))
+        except ValueError:
+            messagebox.showerror('Remove goal', 'This mission has no goal to remove.')
             return
-        if not messagebox.askyesno('Deactivate last objective',
-                f'Deactivate objective slot {slot + 1}? Its 20 raw bytes will be retained, '
-                'and no other objective will be renumbered.'):
+        if not messagebox.askyesno('Remove goal', f'Remove goal {slot + 1} from this mission?'):
             return
-        self.checkpoint('deactivate final objective slot')
+        self.checkpoint('remove last goal')
         self.catalog.graph = trial
         self.slot = max(0, slot - 1) if slot else None
         self.refresh()
-        self._edited('Last objective deactivated without erasing its bytes. Apply, then Save.')
+        self._edited('Last goal removed. Apply to keep it.')
 
-    # ------------------------------------------------------------ fresh-save structural edits
+    # ------------------------------------------------------------ add and remove (needs a new save file)
     def duplicate_node(self):
         """Duplicate the selected J-Galaxy node and its definition atomically."""
         c = self.catalog
@@ -628,18 +668,14 @@ class MissionPanel:
             errors = trial_graph.validate_references(trial_missions, trial_battles, c.card_count)
             if errors:
                 raise ValueError('; '.join(errors[:5]))
-        except (ValueError, IndexError) as exc:
-            messagebox.showerror('Duplicate mission', str(exc))
+        except (ValueError, IndexError):
+            messagebox.showerror('Duplicate mission', 'This mission cannot be duplicated: a list of the game is full.')
             return
-        if not messagebox.askyesno('Experimental fresh-save operation',
-                f'Append a J-Galaxy node #{new_node} and {"mission" if node.mission else "battle"} '
-                f'definition #{new_definition}, cloned from this node? This changes progression '
-                'table counts. Old saves are not supported; map enumeration requires melonDS testing.'):
+        if not messagebox.askyesno('Duplicate mission', f'Add "{name}" as a new mission?\n{NEW_SAVE}'):
             return
-        self.checkpoint('duplicate mission node and definition')
+        self.checkpoint('duplicate mission')
         c.graph, c.missions, c.battles = trial_graph, trial_missions, trial_battles
-        self._edited(f'Added J-Galaxy node {new_node} and definition {new_definition}. '
-                     'Use a fresh save after Apply/Save.')
+        self._edited(f'{name} added. Apply to keep it.')
         self.ws.select_mission(new_node)
 
     def delete_node(self):
@@ -653,19 +689,16 @@ class MissionPanel:
             errors = trial.validate_references(c.missions, c.battles, c.card_count)
             if errors:
                 raise ValueError('; '.join(errors[:5]))
-        except (ValueError, IndexError) as exc:
-            messagebox.showerror('Delete J-Galaxy node', str(exc))
+        except (ValueError, IndexError):
+            messagebox.showerror('Delete mission', 'This mission cannot be deleted: other entries need it.')
             return
-        if not messagebox.askyesno('Delete progression node (NEW SAVE ONLY)',
-                f'Permanently remove node {doomed}? All higher node IDs will shift by one; '
-                'existing saves are incompatible. Back up the data and test the J-Galaxy '
-                'map in melonDS before distribution.'):
+        if not messagebox.askyesno('Delete mission', f'Delete "{self.definition(doomed).name}"?\n{NEW_SAVE}'):
             return
-        self.checkpoint('delete progression node')
+        self.checkpoint('delete mission')
         c.graph = trial
         self.node_id = None
         self.slot = None
-        self._edited('Node removed and planet table relocated. Start a fresh save.')
+        self._edited('Mission deleted. Apply to keep the change.')
         self.ws.select_mission(min(doomed, trial.node_count - 1))
 
     def delete_unused_definition(self):
@@ -674,7 +707,7 @@ class MissionPanel:
             return
         mission = self.node_kind_var.get() == 'Mission'
         try:
-            definition_id = _number(self.prune_definition_var.get())
+            definition_id = _number(self.prune_definition_var.get(), 'Unused settings')
             trial_graph = GalaxyGraph.parse(c.graph.build())
             trial_missions = DefinitionTable.parse(c.missions.build())
             trial_battles = DefinitionTable.parse(c.battles.build())
@@ -685,17 +718,16 @@ class MissionPanel:
             if errors:
                 raise ValueError('; '.join(errors[:5]))
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Delete unused definition', str(exc))
+            messagebox.showerror('Delete unused settings', copy.problem(exc, 'These settings are still in use.'))
             return
-        if not messagebox.askyesno('Delete unused definition (NEW SAVE ONLY)',
-                f'Delete unused {"mission" if mission else "battle"} definition '
-                f'#{definition_id} and compact all higher definition IDs?'):
+        if not messagebox.askyesno('Delete unused settings',
+                f'Delete "{(c.missions if mission else c.battles).get(definition_id).name}"?\n{NEW_SAVE}'):
             return
-        self.checkpoint('delete unused definition')
+        self.checkpoint('delete unused settings')
         c.graph, c.missions, c.battles = trial_graph, trial_missions, trial_battles
         self.node_id = None
         self.slot = None
-        self._edited('Unused definition deleted; references compacted. Start a fresh save.')
+        self._edited('Unused settings deleted. Apply to keep the change.')
         self.ws.select_mission(0)
 
     # ------------------------------------------------------------ undo / apply
@@ -734,7 +766,7 @@ class MissionPanel:
             if introduced:
                 raise ValueError('New broken J-Galaxy menu links: ' + '; '.join(introduced[:8]))
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('Missions', f'Cannot Apply progression edits: {exc}')
+            messagebox.showerror('Missions', f'The missions could not be saved.\n{reason(exc, "A value cannot be stored.")}')
             return None
         changed = []
         for path, current, previous in zip((prog.GRAPH, prog.MISSIONS, prog.BATTLES), blobs, self._original):

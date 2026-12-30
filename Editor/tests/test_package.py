@@ -141,7 +141,7 @@ class PackageRoundTrip(unittest.TestCase):
         canvas = (first['left'], first['top'], first['left'] + im.width, first['top'] + im.height)
         img = sprite.compose(new, sprite.SpriteSource(g), canvas=canvas)
         self.assertEqual(bytes(img.pixels), Image.open(sdir / 'frames' / 'new.png').tobytes())
-        self.assertTrue(any('layout regenerated' in w for w in rep.warnings))
+        self.assertTrue(any('new pieces' in w for w in rep.warnings))
 
 
 @unittest.skipUnless(HAVE_DATA, 'game data not available')

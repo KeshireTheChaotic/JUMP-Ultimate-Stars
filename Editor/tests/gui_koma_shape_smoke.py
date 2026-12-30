@@ -53,7 +53,7 @@ def main():
             dialogs = [w for w in window.winfo_children() if isinstance(w, tk.Toplevel)]
             assert len(dialogs) == 1
             buttons = [w for w in descendants(dialogs[0])
-                       if isinstance(w, ttk.Button) and w.cget('text') == 'Create variant']
+                       if isinstance(w, ttk.Button) and w.cget('text') == 'Create shape']
             assert len(buttons) == 1
             buttons[0].invoke()
             window.update()

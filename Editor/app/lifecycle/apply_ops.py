@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tkinter import filedialog,messagebox,simpledialog
-from app.dialogs import TextDialog
+from app import names
 from app.parsing import parse_int
+from app.problems import reason
 from jus_formats import alar,almt,dstx as dstxmod,sprite
 from jus_package import images,package,spriteedit
 from jus_package.project import join,split
@@ -21,7 +22,7 @@ def apply_almt(editor):
         data = editor.almt.build()
         almt.parse(data)
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('ALMT', f'Cannot build move table:\n{exc}')
+        messagebox.showerror('Apply animations', f'The animations could not be stored.\n{reason(exc, "A value or a part does not fit into the file.")}')
         return
     editor.root_data.write(editor.almt_path, data)
     container = join(*split(editor.almt_path)[:-1])
@@ -36,7 +37,7 @@ def apply_almt(editor):
     editor._refresh_pursuer_links()
     editor.update_dirty()
     editor.populate_archive()
-    editor.status.set(f'Applied {editor.almt_path} ({len(data)} bytes). {" ".join(rep.warnings)}')
+    editor.status.set(f'Animations of {names.stem(editor.almt_path)} applied. Save to write them.')
 
 
 def export_almt_json(editor):
@@ -57,9 +58,9 @@ def import_almt_json(editor):
     try:
         new = almt.from_dict(json.loads(Path(p).read_text(encoding='utf-8')))
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('ALMT JSON', str(exc))
+        messagebox.showerror('Import animations', f'This file could not be read.\n{reason(exc)}')
         return
-    editor.checkpoint('import JSON')
+    editor.checkpoint('import animations')
     editor.almt = new
     editor.mark_almt()
     editor.populate_moves()
@@ -70,14 +71,19 @@ def apply_move_props(editor):
     if not m:
         return
     try:
-        new = (parse_int(editor._mv['id'].get()), parse_int(editor._mv['duration'].get()),
-               (m.flags & ~1) | (1 if editor._mv['loop'].get() else 0))
+        number, duration = int(editor._mv['id'].get()), int(editor._mv['duration'].get())
+        if not 0 <= number <= 255:
+            raise ValueError('The number must be between 0 and 255.')
+        if not 0 <= duration <= 65535:
+            raise ValueError('The length must be between 0 and 65535 frames.')
+        new = (m.id & ~0xFF | number, duration, (m.flags & ~1) | (1 if editor._mv['loop'].get() else 0))
     except ValueError as exc:
-        messagebox.showerror('Move', f'Invalid number: {exc}')
+        text = str(exc)
+        messagebox.showerror('Animation', 'Enter whole numbers.' if 'invalid literal' in text else text)
         return
     if new == (m.id, m.duration, m.flags):
         return
-    editor.checkpoint('move properties')
+    editor.checkpoint('animation settings')
     m.id, m.duration, m.flags = new
     m.touch()
     editor.mark_almt()
@@ -110,9 +116,9 @@ def apply_piece(editor):
                             parse_int(editor._pv['y'].get()), attr)
         new.size
         if not (-128 <= new.x <= 127 and -128 <= new.y <= 127) or not 0 <= new.index <= 0xFFFF:
-            raise ValueError('x/y must fit in a signed byte, index in 0–65535')
+            raise ValueError('X and Y must be between -128 and 127, the image number between 0 and 65535.')
     except (ValueError, KeyError) as exc:
-        messagebox.showerror('Piece', str(exc))
+        messagebox.showerror('Piece', reason(exc, 'These values cannot be stored.'))
         return
     if new == p:
         return
@@ -137,7 +143,7 @@ def apply_sprite(editor):
             editor.root_data.write(editor.sprite_g_path, g.build())
         editor.root_data.write(editor.sprite_path, d.build())
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Sprite', f'Cannot rebuild sprite:\n{exc}')
+        messagebox.showerror('Apply sprite', f'The sprite could not be stored.\n{reason(exc, "A value or a picture does not fit into the file.")}')
         return
     editor.sprite_dirty = False
     if editor.index:
@@ -145,14 +151,14 @@ def apply_sprite(editor):
     editor._frame_cache.clear()
     editor.update_dirty()
     editor.populate_archive()
-    editor.status.set(f'Applied {editor.sprite_path}')
+    editor.status.set(f'Sprite {names.stem(editor.sprite_path)} applied. Save to write it.')
 
 
 def export_frames(editor):
     d, g = editor.sprite_d, editor.sprite_g
     if not d or not g:
         return
-    out = filedialog.askdirectory(title='Folder for PNG frames')
+    out = filedialog.askdirectory(title='Folder for the pictures')
     if not out:
         return
     src = sprite.SpriteSource(g)
@@ -164,7 +170,7 @@ def export_frames(editor):
         meta['frames'].append({'png': f'{i:03d}.png' if fr.pieces else None,
                                'pieces': [p.to_list() for p in fr.pieces]})
     (Path(out) / 'frames.json').write_text(json.dumps(meta, indent=1), encoding='utf-8')
-    editor.status.set(f'Exported {len(d.frames)} frames to {out} (canvas {canvas})')
+    editor.status.set(f'Exported {len(d.frames)} frames to {out}')
 
 
 def _ask_png_origin(editor, path):
@@ -176,12 +182,10 @@ def _ask_png_origin(editor, path):
         except (KeyError, ValueError, IndexError):
             pass
     cv = sprite.frame_extent(editor.sprite_d)
-    s = simpledialog.askstring('Image origin', 'Sprite-space position of the PNG top-left corner (x,y):',
-                               initialvalue=f'{cv[0]},{cv[1]}', parent=editor)
-    if not s:
-        return None
-    x, y = (int(v) for v in s.split(','))
-    return x, y
+    from app.widgets.number_form import ask_numbers
+    values = ask_numbers(editor, 'Picture position', [('Left edge', cv[0], -4096, 4096), ('Top edge', cv[1], -4096, 4096)],
+                         'Where the top left corner of the picture goes, in pixels from the centre of the sprite.')
+    return None if values is None else tuple(values)
 
 
 def import_frame(editor, append):
@@ -189,7 +193,7 @@ def import_frame(editor, append):
     if not d or not g:
         return
     if sprite.SpriteSource(g).is_atlas:
-        messagebox.showinfo('Atlas sprite', 'This sprite draws from a shared atlas: use Import atlas…, '
+        messagebox.showinfo('Sprite sheet', 'The frames of this sprite share one sprite sheet. Use Import sprite sheet…, '
                             'then edit the pieces.')
         return
     i = len(d.frames) if append else editor.frame_i
@@ -207,7 +211,7 @@ def import_frame(editor, append):
         img = images.load_png(Path(p), g.palettes, origin[0], origin[1], warn)
         spriteedit.set_frame_image(d, g, i, img, warn)
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Import frame', str(exc))
+        messagebox.showerror('Import frame', reason(exc, 'This picture does not fit into the sprite.'))
         return
     editor.checkpoint('import frame', kind='sprite', snap=snap)
     editor.mark_sprite()
@@ -223,16 +227,16 @@ def relayout_frame(editor):
         return
     src = sprite.SpriteSource(g)
     if src.is_atlas:
-        editor.status.set('Atlas sprites keep their texture-cell layout; edit pieces directly.')
+        editor.status.set('The frames of this sprite share one sprite sheet, so their pieces stay as they are.')
         return
-    editor.checkpoint('re-layout frame', kind='sprite')
+    editor.checkpoint('rebuild pieces', kind='sprite')
     img = sprite.compose(d.frames[i], src)
     spriteedit.set_frame_image(d, g, i, img, [], relayout=True)
     editor.mark_sprite()
     editor.piece_i = None
     editor.filmstrip.invalidate(i)
     editor.redraw_sprite()
-    editor.status.set(f'Frame {i}: {len(d.frames[i].pieces)} pieces after automatic layout')
+    editor.status.set(f'Frame {i}: {len(d.frames[i].pieces)} pieces after rebuilding')
 
 
 def delete_frame(editor):
@@ -240,8 +244,8 @@ def delete_frame(editor):
     i = editor.frame_i
     if d is None or i is None:
         return
-    if messagebox.askyesno('Delete frame', f'Delete frame {i}? Later frames shift down; '
-                                           'ALMT BoundsIndex values are not renumbered.'):
+    if messagebox.askyesno('Delete frame', f'Delete frame {i}? Later frames move down by one. '
+                                           'Animations keep their old frame numbers, so check them afterwards.'):
         editor.checkpoint('delete frame', kind='sprite')
         spriteedit.delete_frame(d, i)
         editor.mark_sprite()
@@ -251,7 +255,7 @@ def delete_frame(editor):
 def export_atlas(editor):
     g = editor.sprite_g
     if not g or not sprite.SpriteSource(g).is_atlas:
-        messagebox.showinfo('Atlas', 'This sprite does not use an atlas image.')
+        messagebox.showinfo('Sprite sheet', 'This sprite has no sprite sheet.')
         return
     p = filedialog.asksaveasfilename(defaultextension='.png', filetypes=[('PNG', '*.png')])
     if p:
@@ -261,7 +265,7 @@ def export_atlas(editor):
 def import_atlas(editor):
     g = editor.sprite_g
     if not g or not sprite.SpriteSource(g).is_atlas:
-        messagebox.showinfo('Atlas', 'This sprite does not use an atlas image.')
+        messagebox.showinfo('Sprite sheet', 'This sprite has no sprite sheet.')
         return
     p = filedialog.askopenfilename(filetypes=[('PNG', '*.png')])
     if not p:
@@ -270,9 +274,9 @@ def import_atlas(editor):
     try:
         spriteedit.set_atlas_image(g, images.load_png(Path(p), g.palettes, 0, 0))
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Atlas', str(exc))
+        messagebox.showerror('Sprite sheet', reason(exc, 'This picture does not fit into the sprite sheet.'))
         return
-    editor.checkpoint('import atlas', kind='sprite', snap=snap)
+    editor.checkpoint('import sprite sheet', kind='sprite', snap=snap)
     editor.mark_sprite()
     editor.redraw_sprite(thumbs=True)
 
@@ -281,21 +285,18 @@ def edit_palette(editor):
     g = editor.sprite_g
     if not g:
         return
-    text = '\n'.join(' '.join(f'{v:04X}' for v in bank) for bank in g.palettes)
-    TextDialog(editor, 'Palette banks (RGB555 hex, 16 per line; colour 0 is transparent)', text,
-               editor._palette_done)
+    from app.widgets.palette_editor import PaletteEditor
+    PaletteEditor(editor, g.palettes, editor._palette_done)
 
 
-def _palette_done(editor, text):
-    try:
-        banks = [[int(v, 16) & 0xFFFF for v in line.split()] for line in text.strip().splitlines() if line.strip()]
-        if not banks or any(len(b) != 16 for b in banks):
-            raise ValueError('each line needs 16 colours')
-    except ValueError as exc:
-        messagebox.showerror('Palette', str(exc))
+def _palette_done(editor, banks):
+    if not banks or any(len(b) != 16 or not all(0 <= v <= 0xFFFF for v in b) for b in banks):
+        messagebox.showerror('Palette', 'Each palette needs 16 colours.')
         return False
+    if banks == editor.sprite_g.palettes:
+        return True
     editor.checkpoint('edit palette', kind='sprite')
-    editor.sprite_g.palettes = banks
+    editor.sprite_g.palettes = [list(bank) for bank in banks]
     editor.mark_sprite()
     editor.redraw_sprite(thumbs=True)
     return True
@@ -321,31 +322,51 @@ def replace_member(editor):
     editor.after_archive_edit()
 
 
+def _new_file_number(editor, arc, name):
+    """The number of the file's partner (a sprite and its image share one), else the next free one."""
+    base = name.rsplit('.', 1)[0].rstrip('_')
+    for entry in arc.entries:
+        if entry.name.rsplit('.', 1)[0].rstrip('_') == base and entry.name != name:
+            return entry.resource_id
+    number = max((e.resource_id + max(1, e.span) for e in arc.entries), default=1)
+    used = editor.index.by_rid if editor.index else {}
+    while number in used:
+        number += 1
+    return number
+
+
 def add_member(editor):
     if not editor.container:
         return
     p = filedialog.askopenfilename(title='File to add')
     if not p:
         return
-    name = simpledialog.askstring('Member name', 'Name inside the archive:', initialvalue=Path(p).name,
+    name = simpledialog.askstring('Add file', 'Name of the file in this archive:', initialvalue=Path(p).name,
                                   parent=editor)
     if not name:
         return
-    rid = simpledialog.askstring('Resource id', 'Full 32-bit id (type byte + 24-bit id), e.g. 0x40084150 '
-                                 '(blank = automatic for ALAR3):', parent=editor)
+    arc = editor.root_data.archive(editor.container)
+    number = 0
+    if arc.version == 2:
+        from app.widgets.number_form import ask_numbers
+        answer = ask_numbers(editor, 'Add file', [('File number', _new_file_number(editor, arc, name), 0, 0xFFFFFF)],
+                             'Animations and sprites find files by their number. A sprite and its image share one.')
+        if answer is None:
+            return
+        number = alar.TYPE_BY_EXT.get(Path(name).suffix.lower(), 0) << 24 | answer[0]
     try:
-        entry = alar.Entry(name, b'', parse_int(rid) if rid else 0)
+        entry = alar.Entry(name, b'', number)
         entry.set_payload(Path(p).read_bytes(), False)
         editor.root_data.add(editor.container, entry)
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Add member', str(exc))
+        messagebox.showerror('Add file', reason(exc, 'This file cannot be added.'))
         return
     editor.after_archive_edit()
 
 
 def remove_member(editor):
     e = editor._selected_member()
-    if e and messagebox.askyesno('Remove', f'Remove {e.name} from the archive?'):
+    if e and messagebox.askyesno('Remove file', f'Remove {e.name} from this archive?'):
         editor.root_data.remove(join(editor.container, e.name))
         editor.after_archive_edit()
 

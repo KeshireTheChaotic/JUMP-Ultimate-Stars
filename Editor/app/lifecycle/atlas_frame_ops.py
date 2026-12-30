@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox
 from jus_formats import sprite
 from jus_package import images, spriteedit
 from . import apply_ops
+from app.problems import reason
 
 
 def import_frame(editor, append: bool) -> None:
@@ -17,15 +18,15 @@ def import_frame(editor, append: bool) -> None:
         return apply_ops.import_frame(editor, append)
     if append:
         messagebox.showinfo(
-            'Atlas sprite',
-            'Appending requires atlas texture-cell references. To replace '
-            'existing art, select its frame and choose Replace from PNG.')
+            'Sprite sheet',
+            'The frames of this sprite share one sprite sheet, so frames cannot be added. '
+            'To change a picture, select its frame and choose Replace.')
         return
     i = editor.frame_i
     if i is None:
         return
     filename = filedialog.askopenfilename(
-        title=f'Replace atlas frame {i}',
+        title=f'New picture for frame {i}',
         filetypes=[('PNG image', '*.png')])
     if not filename:
         return
@@ -38,18 +39,16 @@ def import_frame(editor, append: bool) -> None:
                               origin[0], origin[1], warnings)
         plan = spriteedit.plan_atlas_frame_image(d, g, i, img)
         if not plan.changed_bytes and plan.replacement_frame is None:
-            editor.status.set(f'Frame {i}: image already matches atlas')
+            editor.status.set(f'Frame {i} already looks like this picture.')
             return
         if plan.shared_frames:
             shown = ', '.join(map(str, plan.shared_frames[:15]))
             extra = (f' and {len(plan.shared_frames) - 15} more'
                      if len(plan.shared_frames) > 15 else '')
             if not messagebox.askyesno(
-                    'Shared atlas texture cells',
-                    f'The pixels for frame {i} are also referenced by frame(s) '
-                    f'{shown}{extra}.\n\n'
-                    'Those frames may change too, including alternate palette '
-                    'variants. Continue with this replacement?',
+                    'Shared picture parts',
+                    f'Frame {i} shares parts of its picture with frame(s) {shown}{extra}.\n\n'
+                    'Those frames may change too. Replace the picture?',
                     parent=editor):
                 return
         # Complete validation and consent precede any mutation.
@@ -59,16 +58,15 @@ def import_frame(editor, append: bool) -> None:
             d.frames[i] = plan.replacement_frame
             d.frame_refs = None
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Replace atlas frame', str(exc))
+        messagebox.showerror('Replace frame', reason(exc, 'This picture does not fit into the sprite sheet.'))
         return
 
-    editor.checkpoint('replace atlas frame', kind='sprite', snap=snap)
+    editor.checkpoint('replace frame', kind='sprite', snap=snap)
     editor.mark_sprite()
     editor.populate_frames(select=i)  # invalidates all affected thumbnails
     editor.status.set(
-        f'Frame {i}: patched {plan.changed_bytes} atlas bytes'
-        + ('; extended frame layout' if plan.replacement_frame is not None else '')
-        + (f'; {len(plan.shared_frames)} shared frames'
-           if plan.shared_frames else ''))
+        f'Frame {i} replaced'
+        + (f'; {len(plan.shared_frames)} other frames changed with it.'
+           if plan.shared_frames else '.'))
     if warnings:
-        messagebox.showwarning('Replace atlas frame', '\n'.join(warnings[:20]))
+        messagebox.showwarning('Replace frame', '\n'.join(warnings[:20]))

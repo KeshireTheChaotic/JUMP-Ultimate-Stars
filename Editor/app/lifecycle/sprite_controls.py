@@ -3,8 +3,8 @@ from __future__ import annotations
 import tkinter as tk
 from app import theme as T
 from jus_formats import dsig as dsigmod,sprite
-from jus_package import images,spriteedit
-from jus_package.project import split
+from app import names
+from jus_package import images
 
 def _frame_sprite_if_needed(editor):
     if getattr(editor, '_need_sframe', False) and editor.sview.canvas.winfo_width() > 100:
@@ -14,7 +14,7 @@ def _frame_sprite_if_needed(editor):
 
 def populate_frames(editor, select=None):
     d = editor.sprite_d
-    editor.sprite_info.configure(text=spriteedit.describe(d, editor.sprite_g) if d else '')
+    editor.sprite_info.configure(text='' if not d else f'{len(d.frames)} frames' if editor.sprite_g else f'{len(d.frames)} frames, picture missing')
     n = len(d.frames) if d else 0
     editor.frame_i = None if not n else max(0, min(n - 1, select if select is not None else 0))
     editor.filmstrip.set_frames(n, editor._thumb_for, editor.frame_i)
@@ -70,7 +70,7 @@ def redraw_sprite(editor, thumbs=False):
     editor.refresh_details()
     title = f'Frame {editor.frame_i}' if editor.frame_i is not None else 'Frame'
     if editor.sprite_path:
-        title += f'  —  {split(editor.sprite_path)[-1]}'
+        title += f' of {names.stem(editor.sprite_path)}'
     editor.sprite_title.set_title(title)
 
 
@@ -194,9 +194,9 @@ def _flip_step(editor):
 
 def _film_context(editor, e, i):
     menu = tk.Menu(editor, tearoff=False)
-    menu.add_command(label='Replace from PNG…', command=lambda: editor.import_frame(False))
-    menu.add_command(label='Append from PNG…', command=lambda: editor.import_frame(True))
-    menu.add_command(label='Re-layout pieces', command=editor.relayout_frame)
+    menu.add_command(label='Replace…', command=lambda: editor.import_frame(False))
+    menu.add_command(label='Add…', command=lambda: editor.import_frame(True))
+    menu.add_command(label='Rebuild pieces', command=editor.relayout_frame)
     menu.add_command(label='Delete frame', command=editor.delete_frame)
     menu.tk_popup(e.x_root, e.y_root)
 

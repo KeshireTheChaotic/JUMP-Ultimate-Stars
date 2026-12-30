@@ -75,26 +75,20 @@ class NativeControlsTkTests(unittest.TestCase):
     def tearDown(self):
         self.ins.destroy()
 
-    def test_plain_english_inspector_and_clickable_original_evidence(self):
+    def test_plain_english_inspector_keeps_evidence_out_of_the_window(self):
         self.assertEqual(ui_copy.field_label('BoundsIndex'), 'Sprite frame')
         self.assertEqual(ui_copy.field_label('CollisionRect2'), 'Hitbox area 3')
         self.assertEqual(ui_copy.field_label('GenerateID'), 'Spawn effect')
-        self.assertEqual(ui_copy.evidence_status('Direct'), 'Verified')
-        self.assertEqual(ui_copy.evidence_status('Unknown'), 'Not confirmed')
-        self.ins.section('Original move text', note='FUN_02012345 uses ROM data')
-        evidence = self.ins.evidence('Original input to ALMT', 'Direct',
-                                     'FUN_02012345 actor+0x6C')
-        self.assertEqual(evidence.cget('text'), 'Verified · Details')
-        self.assertEqual(evidence._technical_note, 'FUN_02012345 actor+0x6C')
-        self.assertIn('Details', evidence.cget('text'))
+        self.ins.section('Original move text')
+        before = len(self.ins.inner.winfo_children())
+        self.ins.evidence('Original input to ALMT', 'Direct', 'FUN_02012345 actor+0x6C')
+        self.assertEqual(len(self.ins.inner.winfo_children()), before)
+        self.assertEqual(self.ins.references[-1],
+                         ('Original input to ALMT', 'Direct', 'FUN_02012345 actor+0x6C'))
         labels = [w.cget('text') for w in self.ins.inner.winfo_children()
                   if isinstance(w, __import__('tkinter').ttk.Label)]
         self.assertIn('MOVE DETAILS', labels)
-        self.assertNotIn('FUN_02012345 uses ROM data', '\n'.join(labels))
-        with patch('app.widgets.inspector.messagebox.showinfo') as popup:
-            evidence.event_generate('<Button-1>')
-            popup.assert_called_once()
-            self.assertIn('FUN_02012345', str(popup.call_args))
+        self.assertNotIn('FUN_02012345', '\n'.join(labels))
 
     def test_all_fields_have_native_controls_and_preserve_values(self):
         for field in list(almt.FIELD_WIDTHS) + ['CollisionEnable0','CollisionType0','CollisionRect0']:
@@ -134,7 +128,7 @@ class NativeControlsTkTests(unittest.TestCase):
         self.editor.index=SimpleNamespace(by_rid={7:{0x40:'actual.dtx'}},sprite=lambda _: (SimpleNamespace(frames=[1,2]),None))
         self.editor._frame_image=lambda tid,frame: (image,0,0) if (tid,frame)==(7,1) else None
         self.editor._effect_moves={1:(move,['GN0'],'actual.amt')}
-        self.assertEqual(resource_choices(self.editor,'TextureID'),[(7,'0x000007 · actual.dtx')])
+        self.assertEqual(resource_choices(self.editor,'TextureID'),[(7,'actual')])
         for field,value in [('TextureID',7),('BoundsIndex',1),('PatternNo',1),('GenerateID',1)]:
             self.assertEqual(resource_image(self.editor,field,value).getpixel((0,0)),(255,0,0,255))
         self.assertIsNone(resource_image(self.editor,'GenerateID',99))

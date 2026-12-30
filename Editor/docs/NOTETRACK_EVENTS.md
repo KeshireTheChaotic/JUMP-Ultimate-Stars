@@ -2,6 +2,8 @@
 
 This is the **complete recognized battle-overlay NoteTrack opcode catalog** (46 opcode forms), not a claim that every game behavior is fully understood. The catalog is compiled from `jus_formats/notetrack.py`, validated against supplied game data.
 
+The column *Editor name* is the name in the code. The window shows the plain names of `app/event_copy.py`, and never the numbers.
+
 | Opcode | Category | Editor name | Argument layout | Supplied-corpus count | What the dispatcher does |
 |---|---|---|---|---:|---|
 | `0x0000` | Branch / conditional | `branch_on_input` | `bbBBB` | 89 | target, gate, input_mask_index, window, min_count: branch when the input (mask table 0x02171098) is seen min_count times within window |

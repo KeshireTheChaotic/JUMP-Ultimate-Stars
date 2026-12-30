@@ -169,14 +169,14 @@ def find_layers(root: DataRoot, archive: str) -> list[Layer]:
             if twin is not None:
                 l.image_path = twin.image_path
                 l.borrowed = twin.name
-                l.problems = [f'alternative BG0 tiles from {twin.name} (ARM9 02083FCC)']
+                l.problems = [f'Uses the picture of {twin.name}.']        # ARM9 02083FCC
             else:
                 twin = next((o for o in out if o.image_path and (o.map.width, o.map.height) ==
                              (l.map.width, l.map.height)), None)
                 if twin is not None:
                     l.image_path = twin.image_path
                     l.borrowed = twin.name
-                    l.problems = [f'tiles borrowed from {twin.name} (same map size; unverified)']
+                    l.problems = [f'Has no picture of its own, so the one of {twin.name} is shown.']   # same map size only
     return out
 
 

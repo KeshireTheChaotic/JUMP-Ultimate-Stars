@@ -60,8 +60,8 @@ class SuiteWorkspace:
             self.right_tabs.pack(fill='both', expand=True)
             self.right_mission_page = ttk.Frame(self.right_tabs)
             stage_page = ttk.Frame(self.right_tabs)
-            self.right_tabs.add(self.right_mission_page, text='Mission / Rewards')
-            self.right_tabs.add(stage_page, text='Stage / Map')
+            self.right_tabs.add(self.right_mission_page, text='Mission')
+            self.right_tabs.add(stage_page, text='Stage')
             self.inspector = Inspector(stage_page)
         else:
             self.inspector = Inspector(ins.body)
@@ -84,6 +84,10 @@ class SuiteWorkspace:
         log.pack(fill='both', expand=True, padx=4, pady=4)
         return log
 
+    def wrap_bars(self, *bars):
+        """Toolbars that continue on a further row in a narrow window (call at the end of build)."""
+        self._bars = [T.Flow(bar) for bar in (self.view_panel.header, *bars)]
+
     def init_sashes(self):
         if getattr(self.app, '_closing', False):
             return
@@ -99,6 +103,8 @@ class SuiteWorkspace:
                 self._ws.sashpos(0, int(h * self._bottom_ratio))
             if self.layers_panel is not None:
                 self._right.sashpos(0, int(self._right.winfo_height() * 0.42))
+            self.frame.update_idletasks()
+            self.frame_view()                    # the first picture was placed before the window had its size
         except tk.TclError:
             pass
 
@@ -133,6 +139,9 @@ class SuiteWorkspace:
     def on_root(self):
         """The data root changed (or was opened)."""
 
+    def frame_view(self):
+        pass
+
     def on_show(self):
         if not self._sashed:
             self._sashed = True
@@ -149,7 +158,7 @@ class SuiteWorkspace:
         pass
 
     def apply(self):
-        self.app.status.set(f'{self.title}: nothing to apply (read-only workspace).')
+        self.app.status.set(f'{self.title}: there is nothing to apply.')
 
     @property
     def dirty(self) -> bool:

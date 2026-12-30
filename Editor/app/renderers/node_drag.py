@@ -73,7 +73,7 @@ def press(editor, wx, wy, _event):
     if tr is not None and tr.opaque:
         return
     if field not in editor.almt.field_names and len(editor.almt.field_names) >= 255:
-        editor.status.set(f'Cannot add {field}: ALMT field table is full.')
+        editor.status.set('This file cannot hold more kinds of properties.')
         return
     if pos is None:
         pos = list(editor._state(editor.move, editor.tick)[ni].get('2DPos', [0, 0]))

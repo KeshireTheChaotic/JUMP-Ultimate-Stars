@@ -82,14 +82,14 @@ def render(m: altmmod.AltmFile, dsig: dsigmod.DsigFile, *, opaque_zero: bool = F
     def tile(v: int) -> Image.Image | None:
         t = altmmod.entry_tile(v)
         if t >= ntiles:
-            problems.add(f'tile {t} beyond {ntiles} tiles')
+            problems.add(f'Tile {t} does not exist. The picture has {ntiles} tiles.')
             return None
         bank = bank_override if bank_override is not None else altmmod.entry_bank(v)
         # 8bpp: with more than 16 banks (>256 colours) the entry's bank bits pick a
         # 256-colour extended palette slot (DS BG extended palettes); otherwise slot 0.
         ext = (bank * 256) if (eight and dsig.banks > 16) else 0
         if not eight and bank >= dsig.banks:
-            problems.add(f'palette bank {bank} beyond {dsig.banks} banks')
+            problems.add(f'Colours {bank} do not exist. The picture has {dsig.banks} colour groups.')
         px = bytearray(64 * 4)
         base = t * per
         for y in range(8):
@@ -104,7 +104,7 @@ def render(m: altmmod.AltmFile, dsig: dsigmod.DsigFile, *, opaque_zero: bool = F
                     elif idx < len(pal):
                         c = pal[idx]
                     else:
-                        problems.add(f'extended palette {bank} colour {ci} beyond {dsig.banks} banks')
+                        problems.add(f'Some tiles use colours that do not exist (group {bank}).')
                         c = (255, 0, 255, 255)
                 else:
                     b = data[base + y * 4 + (x >> 1)]

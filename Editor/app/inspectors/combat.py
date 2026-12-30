@@ -1,27 +1,19 @@
-"""Move inspector: source-backed collision work, contact and status, edited in place.
+"""What the hitboxes of an animation do, edited in place.
 
-No computation of final HP damage. ARM9 main 0207D440 resolves work ids
-into chr/col or original ROM rows; 02080F14 consumes signed contact fields.
+Main 0207D440 turns a hitbox type into a row of the character's hit table or a
+shared record; 02080F14 reads damage, gauge, status and knockback from it. The
+damage is the number before the game's own modifiers.
 """
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import messagebox
 
-from app import theme as T
-from jus_formats import chrbin, collisionwork
+from app import hit_copy, theme as T
+from app.ui_copy import field_label, part_name
+from app.problems import reason
+from jus_formats import chrbin
 from jus_package import movecombat
-
-
-def _choice_var(ins, choices, value):
-    """StringVar showing the label for ``value`` (or 'value — custom')."""
-    label = next((lab for v, lab in choices if v == value), f'{value} — custom (outside the traced list)')
-    return tk.StringVar(master=ins, value=label), [lab for _v, lab in choices] + (
-        [] if any(v == value for v, _ in choices) else [label])
-
-
-def _number(label: str) -> int:
-    return int(label.split(' — ', 1)[0], 0)
 
 
 def render_move_contacts(editor, inspector, form, move):
@@ -29,25 +21,21 @@ def render_move_contacts(editor, inspector, form, move):
         return
     try:
         links = movecombat.collisions_for_move(editor.root_data, form, move)
-    except (OSError, KeyError, ValueError) as exc:
-        inspector.value('Collision record lookup', f'Unavailable: {exc}', colour=T.WARN)
+    except (OSError, KeyError, ValueError):
+        inspector.value('Hits', 'The hit table of this character could not be read.', colour=T.WARN)
         return
     if not links:
         return
-    inspector.section('Collision, contact and status',
-                      note='The move\'s CollisionType values and the chr/col rows they select. '
-                           'Edits stage the chr/col table; Save writes it. Not final HP damage.')
+    inspector.section('What the hitboxes do',
+                      note='A change applies to every animation that uses the same hit.')
     rows: dict[int, list] = {}
     for item in links:
-        tick = f'tick {item.tick}' if item.tick is not None else 'constant'
-        where = f'{editor.almt.node_names[item.node]}.{item.field} ({tick})'
+        when = f'from frame {item.tick}' if item.tick is not None else 'whole animation'
+        where = f'{part_name(editor.almt.node_names[item.node])}, {field_label(item.field).lower()} ({when})'
         if item.record is None:
-            addr = (collisionwork.resolve_collision_work(item.work_id, 0).address_or_offset
-                    if item.work_id < collisionwork.AUTHORED_WORK_BASE else None)
-            inspector.value(where, f'work 0x{item.work_id:04X}: builtin ROM record 0x{addr:08X} (read-only)'
-                            if addr is not None else
-                            f'work 0x{item.work_id:04X}: chr/col row {item.record_index} does not exist',
-                            colour=T.MUTED if addr is not None else T.BAD)
+            missing = item.record_index is not None
+            inspector.value(where, 'This hit does not exist for the character.' if missing
+                            else hit_copy.hit_name(item.work_id), colour=T.BAD if missing else T.MUTED)
             continue
         rows.setdefault(item.record_index, []).append((where, item))
     for index, uses in sorted(rows.items()):
@@ -55,69 +43,75 @@ def render_move_contacts(editor, inspector, form, move):
     inspector.evidence('Source record lookup', 'Direct',
                        'ARM9 main 0207D440: builtin work <0x100, chr/col row (work-0x100) for authored ids')
     inspector.evidence('Contact and status', 'Direct',
-                       'ARM9 main 02080F14: +0x02 flash priority, +0x03 signed status lane, +0x05 contact '
-                       'magnitude, +0x07 accumulator, +0x0C/+0x0D knockback; ov06 0215AF34 +0x01 reaction')
+                       'ARM9 main 02080F14: +0x02 flash priority, +0x03 signed status lane, +0x04 damage, '
+                       '+0x05 gauge, +0x07 stun, +0x0C/+0x0D knockback; ov06 0215AF34 +0x01 reaction')
+
+
+def _combo(ins, caption, choices, value, tip=None):
+    choices, current = hit_copy.with_current(choices, value)
+    var = tk.StringVar(master=ins, value=current)
+    ins.combo(caption, var, list(choices), tip, width=30)
+    return lambda: choices[var.get()]
 
 
 def _render_record_editor(editor, ins, link, uses):
     rec = link.record
     v = rec.field_values()
-    ins.section(f'chr/col row {link.record_index}  (work 0x{link.work_id:04X})',
-                note='Used by ' + '; '.join(uses))
-    class_var, class_values = _choice_var(ins, movecombat.class_choices(), v['class'])
-    ins.combo('Class code', class_var, class_values,
-              'main 0207D440 separates zero / nonzero; 0207FBD0 compares it as a precedence code', width=30)
-    react_var, react_values = _choice_var(ins, movecombat.reaction_choices(), v['reaction'])
-    ins.combo('Reaction', react_var, react_values,
-              'Defender reaction row (ov06 table 0x021713E8, callbacks 0x021721A0)', width=30)
-    flash = tk.StringVar(master=ins, value=str(v['flash_priority']))
-    ins.spin('Flash priority', flash, 0, 255, 'Smaller nonzero value wins; indexes the impact flash table 0x0209FEE4')
-    lane_name, lane_id = movecombat.status_lane(v['status'])
-    lane = tk.StringVar(master=ins, value=lane_name)
-    ident = tk.StringVar(master=ins, value=str(lane_id or 1))
-    ins.combo('Status lane', lane, list(movecombat.STATUS_LANES),
-              'Sign of +0x03: positive → work +0x172, negative → +0x173; the smaller value wins', width=30)
-    ins.spin('Status ID', ident, 1, 128, 'Absolute value of +0x03. ID 0x17 also sets work +0x182 bits')
+    ins.section(hit_copy.hit_name(link.work_id), note='Used by ' + '; '.join(uses) + '.')
+    read = {
+        'class': _combo(ins, 'Kind', hit_copy.priorities(), v['class'],
+                        'When two attacks meet, the one with the higher strength wins.'),
+        'reaction': _combo(ins, 'Reaction', hit_copy.reactions(), v['reaction'],
+                           'What the character that is hit does.'),
+        'status': _combo(ins, 'Status', hit_copy.statuses(), v['status'],
+                         'A status the character that is hit gets.'),
+    }
     nums = {}
-    for name, label, tip in (('contact', 'Contact magnitude', 'Signed scalar used by the hit calculation'),
-                             ('accumulator', 'Accumulator', 'Added to the defender\'s work +0x171'),
-                             ('knockback_x', 'Knockback X', 'Scaled by 0x80, mirrored by facing'),
-                             ('knockback_y', 'Knockback Y', 'Scaled by −0x9E')):
+    for name, label, lo, hi, tip in (
+            ('base_damage', 'Damage', -128, 127, 'Before the game adds its own bonuses. A negative number heals.'),
+            ('contact', 'Gauge lost', -128, 127, 'Special gauge the character that is hit loses. A negative number fills it.'),
+            ('accumulator', 'Extra stun', -128, 127, 'Added to the time the character stays stunned.'),
+            ('knockback_x', 'Push away', -128, 127, 'Away from the attacker.'),
+            ('knockback_y', 'Push up', -128, 127, 'Upwards.'),
+            ('flash_priority', 'Hit flash', 0, 255, 'Colour flash of the character that is hit. 0 is none; '
+                                                    'the lowest number wins.')):
         nums[name] = tk.StringVar(master=ins, value=str(v[name]))
-        ins.spin(label, nums[name], -128, 127, tip)
+        ins.spin(label, nums[name], lo, hi, tip)
 
     def apply():
         try:
-            values = {'class': _number(class_var.get()), 'reaction': _number(react_var.get()),
-                      'flash_priority': int(flash.get(), 0),
-                      'status': movecombat.status_value(lane.get(), int(ident.get(), 0))}
-            values.update({k: int(var.get(), 0) for k, var in nums.items()})
+            values = {name: reader() for name, reader in read.items()}
+            values.update({name: int(var.get()) for name, var in nums.items()})
+        except ValueError:
+            messagebox.showerror('Hit', 'Enter whole numbers.', parent=editor)
+            return
+        try:
             apply_col_fields(editor, link, values)
         except ValueError as exc:
-            messagebox.showerror('chr/col fields', str(exc), parent=editor)
+            messagebox.showerror('Hit', reason(exc, 'These values cannot be stored.'), parent=editor)
 
-    ins.buttons(('Apply row', apply, 'Accent.TButton'))
+    ins.buttons(('Apply', apply, 'Accent.TButton'))
 
 
 def apply_col_fields(editor, link, values: dict[str, int]) -> bool:
-    """Stage new chr/col field values for one row. Returns True if anything changed."""
+    """Stage new values for one hit. Returns True if anything changed."""
     if link.record is None or editor.root_data is None or link.record_index is None:
-        raise ValueError('This collision work has no editable chr/col row')
+        raise ValueError('This hit cannot be edited.')
     member = link.source_path.rsplit('|', 1)[-1]
     table = chrbin.parse(editor.root_data.read(link.source_path), member)
     if table.stride != 20:
-        raise ValueError('Missing valid 20-byte chr/col source table')
+        raise ValueError('The hit table of this character could not be read.')
     old = table.col_record(link.record_index)
     if old.raw != link.record.raw:
-        raise ValueError('The row changed since the Inspector was drawn; select the move again')
+        raise ValueError('This hit was changed elsewhere. Select the animation again.')
     patched = old.replace_fields(**values)
     if patched.raw == old.raw:
         return False
     updated = table.replace_record(link.record_index, patched.raw)
     if chrbin.parse(updated.build(), member).col_record(link.record_index).raw != patched.raw:
-        raise ValueError('chr/col round-trip mismatch')
+        raise ValueError('The change could not be stored.')
     editor.root_data.write(link.source_path, updated.build())
     editor.update_dirty()
-    editor.status.set(f'Staged {member} row {link.record_index}; Save to write it')
+    editor.status.set(f'{hit_copy.hit_name(link.work_id)} changed. Save to write it.')
     editor.refresh_inspector()
     return True

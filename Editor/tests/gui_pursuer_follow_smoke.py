@@ -36,14 +36,15 @@ def main():
         pos = effectlinks.pursuer_position_at(events, app.tick, app._animation_origin, seed='origin')
         assert pos and pos.xy[1] > -53, pos
         hud = app.view.hud.cget('text')
-        assert 'follow (traced; seed assumed)' in hud, hud
+        assert 'Following effect (estimated)' in hud, hud
         app.pursuer_start_seed.set('First target')
         app.redraw_view()
         app.update()
         app.pursuer_motion_preview.set('Target only')
         app.redraw_view()
         app.update()
-        assert 'target only (reference)' in app.view.hud.cget('text')
+        hud = app.view.hud.cget('text')
+        assert 'Following effect' in hud and '(estimated)' not in hud, hud
         assert not errors, '\n'.join(errors)
         print('OK: real-data pursuer follow/seed/target-only modes')
     finally:

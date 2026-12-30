@@ -26,9 +26,9 @@ def var(value):
 
 
 class OriginalSourceTransferTests(unittest.TestCase):
-    def test_51_phase7_method_bodies_match_pre_extraction_sha256(self):
+    def test_50_phase7_method_bodies_match_their_locks(self):
         items=CONTRACT['original_method_body_contracts']
-        self.assertEqual(len(items),51)
+        self.assertEqual(len(items),50)  # notes_to_text went with the text editor of events
         self.assertEqual(len({x['module'] for x in items.values()}),3)
         editor_text=(ROOT/'app/editor.py').read_text('utf8')
         cls=next(x for x in ast.parse(editor_text).body
@@ -67,7 +67,7 @@ class TimelineInteractionsTests(unittest.TestCase):
         self.assertTrue(EditorApp._timeline_move_key(actor,row,3,7))
         self.assertEqual([k.tick for k in tr.keys],[7,10])
         self.assertEqual([k.value for k in tr.keys],[[1,2],[4,5]])
-        actor.checkpoint.assert_called_once_with('retime 2DPos key')
+        actor.checkpoint.assert_called_once_with('move key: Position')
         self.assertEqual((actor.sel_track,actor.sel_key),((0,0),7))
         actor._track_done.assert_called_once()
         tr.touch.assert_called_once()
@@ -104,7 +104,7 @@ class TimelineInteractionsTests(unittest.TestCase):
         parsed=notetrack.parse(tr.raw)
         self.assertEqual([k.tick for k in parsed.keys],[7])
         self.assertEqual([c.values()[0] for c in parsed.keys[0].commands],[2,1])
-        actor.checkpoint.assert_called_once_with('retime events')
+        actor.checkpoint.assert_called_once_with('move events')
         tr.touch.assert_called_once()
 
     def test_group_click_does_not_change_selection(self):
@@ -158,7 +158,7 @@ class PlaybackLifecycleTests(unittest.TestCase):
         self.assertFalse(actor.playing)
         self.assertEqual(actor._audio_request,13)
         self.assertIsNone(actor._play_job)
-        self.assertEqual(calls,['audio-stop',('cancel','frame-job'),('button',{'text':'▶'})])
+        self.assertEqual(calls,['audio-stop',('cancel','frame-job'),('button',{'text':'▶ Play'})])
 
     def test_animation_end_without_loop_stops_and_no_tick_advance(self):
         actor=SimpleNamespace(playing=True,move=SimpleNamespace(duration=5),

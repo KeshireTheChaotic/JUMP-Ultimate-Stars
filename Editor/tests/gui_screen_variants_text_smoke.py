@@ -20,12 +20,12 @@ def main(root):
   assert any(c['screen']=='Top' and c.get('native_bg') for c in w.cfg.values())
   assert any(c['screen']=='Bottom' and c.get('native_bg') for c in w.cfg.values())
   assert w._scene_text_id()==0,w._scene_text_id()
-  assert w._text_vars[0].get()=='J-Universe|Great|Adventure!'
+  assert w._text_vars[0].get()=='J-Universe Great Adventure!'
   w.selected_widget_id=1
   w.refresh_inspector()
   assert w._scene_text_id()==1
-  assert w._text_vars[0].get()=='J-Arena|mode!'
-  w.scene_series.set('bb')
+  assert w._text_vars[0].get()=='J-Arena mode!'
+  w.scene_series.set(w._series_label('bb'))
   w._scene_variant_changed()
   assert len(w.layers)>=5
   assert any('info/chr' in l.atm_path for l in w.layers)
@@ -70,7 +70,7 @@ def main(root):
   choices=list(w.variant_combo['values'])
   w.scene_variant.set(next(s for s in choices if 'comic' in s.lower()))
   w._scene_variant_changed()
-  w.scene_series.set('bb')
+  w.scene_series.set(w._series_label('bb'))
   w._scene_variant_changed()
   assert len(w.layers)==3
   assert any('database/comic' in l.atm_path for l in w.layers)

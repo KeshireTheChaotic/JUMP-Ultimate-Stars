@@ -11,6 +11,7 @@ class InspectorCapture:
     def section(self,*a,**kw):pass
     def value(self,name,value,**kw):self.values.append((name,value))
     def text(self,msg,**kw):self.messages.append(str(msg))
+    def evidence(self,*a,**kw):pass
     def buttons(self,*a,**kw):pass
 
 def main():
@@ -29,9 +30,9 @@ def main():
         app.sel_virtual=row
         ins=InspectorCapture()
         app._inspect_spawn(ins,row)
-        assert any(n=='Nominal state' and v=='within-authored-span' for n,v in ins.values),ins.values
-        assert any(n=='Authored end tick' and v=='33' for n,v in ins.values),ins.values
-        assert any(n=='Active sprite' and 'frame 5' in v for n,v in ins.values),ins.values
+        assert any(n=='Effect frame' for n,v in ins.values),ins.values
+        assert any(n=='Ends' and v=='At frame 33' for n,v in ins.values),ins.values
+        assert any(n=='Picture' and 'frame 5' in v for n,v in ins.values),ins.values
         app.isolate_selected_spawn.set(True)
         app.redraw_view();app.update()
         assert len([inst for inst in projection.instances if inst.spawn==row['spawn']])==1

@@ -2,7 +2,7 @@
 from __future__ import annotations
 import re
 from app import theme as T
-from jus_formats import eventops
+from app.ui_copy import field_label, part_name
 from jus_package import draworder,effectlinks,sounds,spawns
 from app.renderers.collider_drag import CORNERS, HANDLE_RADIUS
 
@@ -16,7 +16,7 @@ def draw_node_sprites(editor,vp,move,tick,base=(0,0),alpha=None,info=None,names=
         name = (names or editor.almt.node_names)[ni] if ni < len(names or editor.almt.node_names) else f'N{ni}'
         if fi is None:
             if info is not None:
-                info.append(f'{name}: tex {hex_id(tid, 6)} frame {frame} unavailable')
+                info.append(f'{part_name(name)}: picture not found')
             continue
         pil, l, t = fi
         if alpha is not None:
@@ -25,13 +25,13 @@ def draw_node_sprites(editor,vp,move,tick,base=(0,0),alpha=None,info=None,names=
             pil.putalpha(a)
         vp.add_image(pil, base[0] + pos[0] + l, base[1] + pos[1] + t)
         if info is not None:
-            info.append(f'{name}: tex {hex_id(tid, 6)} frame {frame} @({pos[0]},{pos[1]})')
+            info.append(f'{part_name(name)}: sprite frame {frame}')
 
 
 def draw_animation(editor,vp,short_cue):
     info = []
     if not editor.move or not editor.almt:
-        vp.hud.configure(text='No move selected')
+        vp.hud.configure(text='No animation selected')
         return
     tick = editor.tick
     shift = editor._animation_origin(tick)
@@ -40,11 +40,11 @@ def draw_animation(editor,vp,short_cue):
         editor._draw_animation_body(vp, tick, info, shift)
     editor._draw_motion(vp, tick, info)
     for c, played in sounds.dedupe_same_frame(editor._cues):
-        if c.tick == tick:
-            info.append('♪ ' + short_cue(c) + (' (duplicate)' if c.ssar is not None and not played else ''))
+        if c.tick == tick and played:
+            info.append('♪ ' + short_cue(c))
     if editor._effect_table_error:
-        info.append('Effect table: ' + editor._effect_table_error)
-    vp.hud.configure(text=f'tick {tick}/{editor.move.duration}   ' + '   '.join(info))
+        info.append('The effects that follow a target could not be read')
+    vp.hud.configure(text=f'Frame {tick} of {editor.move.duration}   ' + '   '.join(info))
 
 
 def draw_animation_body(editor,vp,tick,info,shift,hex_id):
@@ -53,7 +53,7 @@ def draw_animation_body(editor,vp,tick,info,shift,hex_id):
     if behind:
         editor._draw_spawns(vp, tick, info, marks=False)
     if editor.show_onion.get():
-        prev_t = max([t for r in editor.timeline.rows if r.get('label') == 'BoundsIndex'
+        prev_t = max([t for r in editor.timeline.rows if r.get('field') == 'BoundsIndex'
                       for t, _ in r.get('keys', []) if t < tick], default=None)
         if prev_t is not None:
             editor._draw_node_sprites(vp, editor.move, prev_t,
@@ -84,7 +84,7 @@ def draw_animation_body(editor,vp,tick,info,shift,hex_id):
                                                outline=col, fill=T.ACCENT if hot else T.CANVAS_BG,
                                                width=2 if hot else 1)
                 if hot:
-                    vp.text(pos[0] + x0, pos[1] + y0 - 2, f'{f} ({x0},{y0})-({x1},{y1})', anchor='sw',
+                    vp.text(pos[0] + x0, pos[1] + y0 - 2, field_label(f), anchor='sw',
                             fill=col, font=T.MONO_SMALL)
     if editor.show_ai_profile.get():
         draw_ai_profile(editor, vp, tick, info)
@@ -93,12 +93,8 @@ def draw_animation_body(editor,vp,tick,info,shift,hex_id):
         pos = st.get('2DPos', [0, 0])
         hot = sel is not None and sel[0] == ni
         vp.text(pos[0], pos[1], '+', fill=T.ACCENT if hot else T.WARN, font=T.UI_BOLD)
-        vp.text(pos[0] + 2, pos[1] + 2, name, anchor='nw',
+        vp.text(pos[0] + 2, pos[1] + 2, part_name(name), anchor='nw',
                 fill=T.ACCENT if hot else T.MUTED, font=T.MONO_SMALL)
-        if st.get('GenerateID'):
-            info.append(f'{name}: GenerateID {hex_id(st["GenerateID"])}')
-        if 'Marker' in st and st['Marker']:
-            info.append(f'{name}: {eventops.marker_label(st["Marker"])}')
     editor._draw_spawns(vp, tick, info, sprites=not behind)
     editor._draw_shot_source_sprites(vp, tick, info)
     editor._draw_pursuer(vp, tick, info)
@@ -112,8 +108,7 @@ def draw_ai_profile(editor, vp, tick, info):
     """
     block = editor._ai_block()
     if block is None or not block.records:
-        info.append('AI: ' + ('no attack data for this animation' if block is None
-                              else 'no attack areas stored for this animation'))
+        info.append('AI: nothing for this animation')
         return
     for k, rec in enumerate(block.records):
         first, last = rec.active
@@ -121,7 +116,7 @@ def draw_ai_profile(editor, vp, tick, info):
         live = first <= tick <= last
         vp.rect(x0, y0, x1, y1, outline=T.WARN, dash=() if live else (2, 4), width=2 if live else 1)
         if live:
-            vp.text(x0, y1 + 2, f'AI {k + 1}: frames {first}–{last}, power {rec.power}, {rec.reach}',
+            vp.text(x0, y1 + 2, f'AI {k + 1}: frames {first} to {last}, power {rec.power}',
                     anchor='nw', fill=T.WARN, font=T.MONO_SMALL)
 
 
@@ -147,8 +142,8 @@ def draw_motion(editor,vp,tick,info):
         if vx or vy:
             vp.canvas.create_line(x, y, x + vx * vp.zoom * 4, y + vy * vp.zoom * 4, fill='#FFFFFF',
                                   arrow='last')
-        info.append(f'phys ({f.px[0]:.0f},{f.px[1]:.0f})px v({vx:.1f},{vy:.1f})' +
-                    ('' if f.gravity else ' g-off'))
+        if f.px[0] or f.px[1]:
+            info.append(f'Moved {f.px[0]:.0f}, {f.px[1]:.0f}')
 
 
 def draw_spawns(editor,vp,tick,info,sprites=True,marks=True,hex_id=None):
@@ -174,17 +169,16 @@ def draw_spawns(editor,vp,tick,info,sprites=True,marks=True,hex_id=None):
             vp.canvas.create_polygon(sx, sy - 5, sx + 5, sy, sx, sy + 5, sx - 5, sy, outline=col, fill='',
                                      width=2 if inst.spawn == hot else 1)
             vp.canvas.create_text(sx + 7, sy - 7, anchor='sw', fill=col, font=T.MONO_SMALL,
-                                  text=f'{inst.spawn.effect_id:06X} t{inst.sub_tick}' +
-                                       (' ⚑' if inst.flags & spawns.FLAG_SCREEN_REFERENCE else ''))
+                                  text=f'Effect #{inst.spawn.effect_id & 0xFF}')
     if not marks:
         return
     if proj.instances:
-        info.append(f'effects: {len(proj.instances)} nominal / {len(displayed)} displayed'
-                    + (' (isolated)' if editor.isolate_selected_spawn.get() else ' (combat state unknown)'))
+        info.append(f'Effects: {len(displayed)}' + (f' of {len(proj.instances)}' if len(displayed) != len(proj.instances)
+                                                    else ''))
     if editor.isolate_selected_spawn.get() and hot is None:
-        info.append('Select an effect row to isolate it')
+        info.append('Select an effect in the timeline to show only that one')
     for sp in proj.missing[:3]:
-        info.append(f'⚠ GenerateID {hex_id(sp.effect_id, 6)} has no move')
+        info.append(f'⚠ Effect #{sp.effect_id & 0xFF} not found')
 
 
 def draw_pursuer(editor,vp,tick,info,hex_id):
@@ -194,7 +188,7 @@ def draw_pursuer(editor,vp,tick,info,hex_id):
     if ev is None or not ev.animation_ids:
         return
     if ev.target_xy is None:
-        info.append('Pursuer: target unknown (set by an earlier move)')
+        info.append('The following effect gets its target from an earlier animation')
         return
     # FUN_021618E4 resolves the target against the live actor and facing,
     # then performs a capped quarter-distance follow in 24.8 units. The
@@ -219,7 +213,7 @@ def draw_pursuer(editor,vp,tick,info,hex_id):
     rid = ev.move_a if editor.pursuer_choice.get() == 'A' else ev.move_b
     if rid is None or rid not in editor._effect_moves:
         if rid is not None:
-            info.append(f'Pursuer {hex_id(rid)}: ALMT unavailable')
+            info.append(f'⚠ Effect #{rid & 0xFF} not found')
         return
     effect, names, _ = editor._effect_moves[rid]
     sub_tick = effectlinks.effect_frame_tick(effect, tick - ev.tick)
@@ -227,7 +221,5 @@ def draw_pursuer(editor,vp,tick,info,hex_id):
         return
     editor._draw_node_sprites(vp, effect, sub_tick,
                             base=(px - shift_x, py - shift_y), names=names)
-    mode = ('follow (traced; seed assumed)' if editor.pursuer_motion_preview.get() != 'Target only'
-            else 'target only (reference)')
-    info.append(f'Pursuer {hex_id(rid, 6)} t{sub_tick} @({px:.1f},{py:.1f}) [{mode}]')
+    info.append('Following effect' + ('' if editor.pursuer_motion_preview.get() == 'Target only' else ' (estimated)'))
 

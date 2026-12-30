@@ -93,7 +93,7 @@ class ApplyTransactionTests(TestCase):
         actor=SimpleNamespace(sprite_g=SimpleNamespace(palettes=[bank[:]]),
                               checkpoint=Mock(),mark_sprite=Mock(),redraw_sprite=Mock())
         with patch.object(apply_ops.messagebox,'showerror') as show:
-            result=EditorApp._palette_done(actor,'01 02')
+            result=EditorApp._palette_done(actor,[[1,2]])
         self.assertFalse(result)
         show.assert_called_once()
         actor.checkpoint.assert_not_called()
@@ -106,8 +106,7 @@ class ApplyTransactionTests(TestCase):
                               checkpoint=lambda label,**kw:events.append(('checkpoint',label)),
                               mark_sprite=lambda:events.append(('mark',)),
                               redraw_sprite=lambda **kw:events.append(('redraw',kw)))
-        value=' '.join(f'{i:04X}' for i in range(16))
-        result=EditorApp._palette_done(actor,value)
+        result=EditorApp._palette_done(actor,[list(range(16))])
         self.assertTrue(result)
         self.assertEqual(actor.sprite_g.palettes,[list(range(16))])
         self.assertEqual(events[0],('checkpoint','edit palette'))

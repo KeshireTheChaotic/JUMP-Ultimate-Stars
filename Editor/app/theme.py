@@ -93,14 +93,16 @@ def apply_styles(root: tk.Misc) -> None:
     s.configure('TButton', background=PANEL3, foreground=FG, borderwidth=0, focusthickness=0,
                 padding=(8, 3))
     s.map('TButton', background=[('pressed', SELECT), ('active', '#424A53')])
-    s.configure('Tool.TButton', background=PANEL2, padding=(6, 2))
+    s.configure('Tool.TButton', background=PANEL2, padding=(8, 2), width=0)
     s.map('Tool.TButton', background=[('pressed', SELECT), ('active', PANEL3)])
     s.configure('Accent.TButton', background=SELECT, foreground='#FFFFFF')
     s.map('Accent.TButton', background=[('active', '#3B6EA8')])
-    s.configure('Tab.TButton', background=PANEL2, foreground=MUTED, padding=(14, 5), font=UI_BOLD)
+    s.configure('Tab.TButton', background=PANEL2, foreground=MUTED, padding=(14, 5), font=UI_BOLD, width=0)
     s.map('Tab.TButton', background=[('active', PANEL3)])
-    s.configure('TabOn.TButton', background=PANEL, foreground=FG, padding=(14, 5), font=UI_BOLD)
-    s.configure('TCheckbutton', background=PANEL, foreground=FG)
+    s.configure('TabOn.TButton', background=PANEL, foreground=FG, padding=(14, 5), font=UI_BOLD, width=0)
+    s.configure('TCheckbutton', background=PANEL, foreground=FG, indicatorbackground=PANEL3,
+                indicatorforeground=FG, upperbordercolor=LINE, lowerbordercolor=LINE)
+    s.map('TCheckbutton', indicatorbackground=[('selected', SELECT)])
     s.map('TCheckbutton', background=[('active', PANEL)])
     s.configure('Toolbar.TCheckbutton', background=PANEL2, foreground=FG)
     s.map('Toolbar.TCheckbutton', background=[('active', PANEL2)])
@@ -128,10 +130,19 @@ def apply_styles(root: tk.Misc) -> None:
     s.configure('Treeview.Heading', background=PANEL2, foreground=MUTED, font=UI_BOLD, relief='flat')
     s.map('Treeview', background=[('selected', SELECT)], foreground=[('selected', '#FFFFFF')])
     s.configure('Mono.Treeview', font=MONO)
-    s.configure('TScrollbar', background=PANEL2, troughcolor=PANEL, arrowcolor=MUTED, borderwidth=0)
+    s.configure('TScrollbar', background=PANEL3, troughcolor=PANEL, arrowcolor=MUTED, borderwidth=0,
+                bordercolor=PANEL, lightcolor=PANEL3, darkcolor=PANEL3, gripcount=0)
+    s.map('TScrollbar', background=[('disabled', PANEL), ('active', LINE)], arrowcolor=[('disabled', PANEL3)],
+          lightcolor=[('disabled', PANEL)], darkcolor=[('disabled', PANEL)])
     s.configure('TPanedwindow', background=BG)
     s.configure('Sash', sashthickness=int(5 * k), background=BG)
-    s.configure('Horizontal.TScale', background=PANEL2, troughcolor=PANEL)
+    s.configure('Horizontal.TScale', background=PANEL3, troughcolor=PANEL2, bordercolor=LINE,
+                lightcolor=PANEL3, darkcolor=PANEL3)
+    s.map('Horizontal.TScale', background=[('disabled', PANEL2), ('active', SELECT)])
+    s.configure('TNotebook', background=PANEL, borderwidth=0, tabmargins=0)
+    s.configure('TNotebook.Tab', background=PANEL2, foreground=MUTED, padding=(12, 4), font=UI_BOLD, borderwidth=0)
+    s.map('TNotebook.Tab', background=[('selected', PANEL), ('active', PANEL3)], foreground=[('selected', FG)],
+          padding=[('selected', (12, 4))], expand=[('selected', (0, 0, 0, 0))])
     s.configure('TLabelframe', background=PANEL, foreground=MUTED, bordercolor=LINE)
     s.configure('TLabelframe.Label', background=PANEL, foreground=ACCENT, font=UI_BOLD)
 
@@ -144,6 +155,67 @@ def tool_button(parent, text, cmd, tip=None, style='Tool.TButton', width=None):
     if tip:
         Tooltip(b, tip)
     return b
+
+
+class Flow:
+    """Lets the packed children of a bar continue on a further row when the bar is too narrow.
+
+    Call it once, after the children are packed. Children packed to the right stay
+    on the right while everything fits in one row.
+    """
+
+    def __init__(self, bar, gap: int = 4):
+        self.bar, self.gap = bar, gap
+        packed = [(child, child.pack_info()) for child in bar.pack_slaves()]
+        self.right = [child for child, info in packed if info['side'] == 'right'][::-1]
+        self.items = [child for child, info in packed if info['side'] != 'right'] + self.right
+        self.full = {child for child, info in packed if info['fill'] in ('y', 'both')}
+        self._shape = None
+        self.hidden = set()
+        for child in self.items:
+            child.pack_forget()
+            child.bind('<Configure>', self._changed, add='+')
+        bar.bind('<Configure>', self._changed, add='+')
+        self.arrange()
+
+    def show(self, child, on=True):
+        """Take a control off the bar, or put it back in its place."""
+        (self.hidden.discard if on else self.hidden.add)(child)
+        if not on:
+            child.place_forget()
+        self.arrange()
+
+    def _changed(self, _event=None):
+        shape = (self.bar.winfo_width(), tuple(child.winfo_reqwidth() for child in self.items))
+        if shape != self._shape:
+            self._shape = shape
+            self.arrange()
+
+    def arrange(self):
+        width = self.bar.winfo_width()
+        width = width if width > 1 else 100000                 # not on screen yet: one row
+        rows, x = [[]], self.gap
+        for child in self.items:
+            if child in self.hidden:
+                continue
+            need = child.winfo_reqwidth()
+            if rows[-1] and x + need > width:
+                rows.append([])
+                x = self.gap
+            rows[-1].append((child, x, need))
+            x += need + self.gap
+        spare = width - x if len(rows) == 1 and width < 100000 else 0
+        top = 0
+        for row in rows:
+            height = max((child.winfo_reqheight() for child, _x, _w in row), default=1) + 4
+            for child, left, need in row:
+                left += spare if child in self.right else 0
+                if child in self.full:
+                    child.place(x=left, y=top + 4, width=need, height=height - 8)
+                else:
+                    child.place(x=left, y=top + (height - child.winfo_reqheight()) // 2)
+            top += height
+        self.bar.configure(height=top)
 
 
 def separator(parent):

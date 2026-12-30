@@ -4,6 +4,8 @@ import struct
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog,messagebox
+from app import names, table_copy
+from app.problems import reason
 from jus_formats import gametables,almt,dsig as dsigmod,dstx as dstxmod
 from jus_package import sounds
 from jus_package.audio_preview import AudioPreview
@@ -11,7 +13,7 @@ from jus_package.project import DataRoot,join,split
 from jus_package.resources import ResourceIndex
 
 def choose_root(editor):
-    d = filedialog.askdirectory(title='Select the JUS data root (folder containing chr/, efc/, …)')
+    d = filedialog.askdirectory(title='Choose the game folder (it contains the folders chr and efc)')
     if d:
         editor.open_root(d)
 
@@ -31,8 +33,8 @@ def open_root(editor, path, quiet=False):
     except Exception as exc:  # noqa: BLE001
         editor.root_data = None
         if not quiet:
-            messagebox.showerror('Data root', f'Cannot open {path}:\n{exc}')
-        editor.status.set(f'No data root loaded ({exc}). Use File › Open data root…')
+            messagebox.showerror('Open game folder', f'{path} could not be opened.\n{reason(exc, "It is not a complete game folder.")}')
+        editor.status.set('No game folder is open. Choose File › Open game folder…')
         return
     editor._sounds =sounds.SoundResolver(editor.root_data.root)
     editor._audio = AudioPreview(editor.root_data.root)
@@ -60,19 +62,20 @@ def populate_tree(editor):
             continue
         node = t.insert(chars, 'end', f'char:{cid}', text=f'👤 {cid}')
         t.insert(node, 'end', f'lazy:{cid}', text='…')
-    effs = t.insert('', 'end', 'effects', text='Effect archives', open=True)
+    effs = t.insert('', 'end', 'effects', text='Shared effects', open=True)
     for p in editor.root_data.effect_archives():
         if flt and flt not in p.lower():
             continue
         t.insert(effs, 'end', f'arc:{p}', text=f'✦ {Path(p).name}')
-    other = t.insert('', 'end', 'other', text='Other archives', open=False)
-    for p in ('battle/ChrWin.aar', 'chr/ChrBin.aar'):
+    other = t.insert('', 'end', 'other', text='Shared character files', open=False)
+    for p, label in (('battle/ChrWin.aar', 'Battle windows'), ('chr/ChrBin.aar', 'Hits and projectiles')):
         if (editor.root_data.root / p).is_file():
-            t.insert(other, 'end', f'arc:{p}', text=f'▣ {p}')
-    tables = t.insert('', 'end', 'tables', text='Game tables', open=False)
-    for p in gametables.LOOSE_TABLES:
-        if (editor.root_data.root / p).is_file() and (not flt or flt in p.lower()):
-            t.insert(tables, 'end', f'tbl:{p}', text=f'▤ {p}')
+            t.insert(other, 'end', f'arc:{p}', text=f'▣ {label}')
+    tables = t.insert('', 'end', 'tables', text='Game lists', open=False)
+    for p in table_copy.LISTS:
+        title = table_copy.title(p)
+        if (editor.root_data.root / p).is_file() and (not flt or flt in title.lower()):
+            t.insert(tables, 'end', f'tbl:{p}', text=f'▤ {title}')
 
 
 def on_resource_open(editor, _e=None):
@@ -131,16 +134,16 @@ def open_table(editor, path):
     """Show a loose game table (bin/*.bin) record by record in the Archive workspace."""
     try:
         tv = gametables.view(path, editor.root_data.read(path))
-    except (ValueError, OSError, struct.error) as exc:
-        messagebox.showerror('Game table', f'{path}:\n{exc}')
+    except (ValueError, OSError, struct.error):
+        messagebox.showerror('Game list', f'“{table_copy.title(path)}” could not be read.')
         return
     editor._table = (path, tv)
     t = editor.member_tree
     t.delete(*t.get_children())
     for i, r in enumerate(tv.records):
-        t.insert('', 'end', f't{i}', values=(r.label, 'record', '', '', '', '', ''))
-    editor.archive_info.configure(text=f'{path}   {tv.title} · {len(tv.records)} records')
-    editor.status.set(f'{path}: {tv.title}, {len(tv.records)} records (read-only)')
+        t.insert('', 'end', f't{i}', values=(table_copy.label(r), 'Entry', ''))
+    editor.archive_info.configure(text=f'{table_copy.title(path, tv)}: {len(tv.records)} entries')
+    editor.status.set(f'{table_copy.title(path, tv)}: {len(tv.records)} entries, view only.')
     editor.show_workspace('archive')
     editor._member_details()
 
@@ -161,12 +164,12 @@ def select_container(editor, path, char_id=None):
         editor.index = ResourceIndex(editor.root_data, editor.scope + common)
         arc = editor.root_data.archive(path)
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Archive', f'{path}:\n{exc}')
+        messagebox.showerror('Open archive', f'{names.stem(path)} could not be read.\n{reason(exc)}')
         return
     editor._frame_cache.clear()
     editor._need_frame = True
-    editor.status.set(f'{path}: ALAR v{arc.version}, {len(arc.entries)} members')
-    editor.title(f'JUS Editor — {path}')
+    editor.status.set(f'{names.stem(path)} opened.')
+    editor.title(f'JUS Editor — {names.stem(path)}')
     editor.populate_archive()
     amts = [e.name for e in arc.entries if e.ext == '.amt']
     editor.almt_combo['values'] = amts
@@ -207,7 +210,7 @@ def load_almt(editor, name):
     try:
         editor.almt = almt.parse(editor.root_data.read(editor.almt_path))
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('ALMT', str(exc))
+        messagebox.showerror('Open animations', f'{names.stem(editor.almt_path)} could not be read.\n{reason(exc)}')
         editor.almt = None
     editor.almt_dirty = False
     if editor.container.startswith('efc/'):
@@ -252,7 +255,7 @@ def load_sprite(editor, label, force=False):
             if editor.sprite_g_path:
                 editor.sprite_g = dsigmod.parse(editor.root_data.read(editor.sprite_g_path))
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror('Sprite', f'{path}:\n{exc}')
+        messagebox.showerror('Open sprite', f'{names.stem(path)} could not be read.\n{reason(exc)}')
         editor.sprite_d = editor.sprite_g = None
     editor.populate_frames()
     editor.update_dirty()

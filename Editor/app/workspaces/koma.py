@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import tkinter as tk
 from pathlib import Path
-from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
 from PIL import Image
 
@@ -28,8 +28,10 @@ from jus_formats import bintables, dsig as dsigmod, jpower, koma, kshape
 from jus_package import images, komacards, passivekoma
 from jus_package.project import join
 
-from .. import theme as T
+from .. import ability_copy, move_copy, names, theme as T
+from ..widgets.number_form import ask_numbers
 from .base import SuiteWorkspace
+from app.problems import reason
 
 ARCHIVE = 'koma/koma.aar'
 GAP = 8          # strip mode
@@ -40,7 +42,7 @@ CELL = 48
 class KomaWorkspace(SuiteWorkspace):
     key = 'koma'
     title = 'Koma'
-    browser_title = 'Koma assets'
+    browser_title = 'Koma'
 
     def __init__(self, app, host, browser_host, k):
         self.path: str | None = None
@@ -74,22 +76,22 @@ class KomaWorkspace(SuiteWorkspace):
     def build(self, host):
         ws = self.standard_layout(host, right_title='Koma Info', with_bottom=False)
         h = self.view_panel.header
-        for key, label, tip in (('picker', 'Picker', 'Pick a palette index from the panel (I)'),
-                                ('pencil', 'Pencil', 'Paint the current palette index (B)'),
-                                ('select', 'Select', 'Select a panel (V)')):
+        for key, label, tip in (('picker', 'Picker', 'Pick a colour from the picture (I)'),
+                                ('pencil', 'Pencil', 'Paint with the chosen colour (B)'),
+                                ('select', 'Select', 'Select a panel, or drag it to another place (V)')):
             b = ttk.Radiobutton(h, text=label, value=key, variable=self.tool, style='ToolToggle.TRadiobutton',
                                 command=lambda: self.view.redraw())
             b.pack(side='right', padx=1)
             T.Tooltip(b, tip)
         ttk.Checkbutton(h, text='Grid', variable=self.show_grid, style='Toolbar.TCheckbutton',
                         command=lambda: self.view.redraw()).pack(side='right', padx=8)
-        for key, tip in (('Strip', 'Panels in a row (art order)'),
-                         ('Card', 'Panels placed on the card shape (bin/kshape.bin 5×4 grid)')):
+        for key, tip in (('Strip', 'All panels in a row'),
+                         ('Card', 'The panels as they lie in a deck')):
             b = ttk.Radiobutton(h, text=key, value=key, variable=self.layout_mode, style='ToolToggle.TRadiobutton',
                                 command=self.frame_view)
             b.pack(side='right', padx=1)
             T.Tooltip(b, tip)
-        ttk.Button(h, text='Frame', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=4)
+        ttk.Button(h, text='Fit', style='Tool.TButton', command=self.frame_view).pack(side='right', padx=4)
         self.view = self.make_viewport(on_draw=self._draw, on_press=self._press, on_drag=self._drag,
                                        on_release=self._release, origin_frac=(0.1, 0.1), zoom=3)
         # Roster Koma view is full height; controls formerly in the bottom
@@ -97,22 +99,23 @@ class KomaWorkspace(SuiteWorkspace):
         t = self.view_panel.header
         # Keep the viewport usable at the minimum window width: all former
         # bottom-dock actions remain available through one compact menu.
-        tools = ttk.Menubutton(t, text='Koma Tools', style='Tool.TButton')
+        tools = ttk.Menubutton(t, text='Tools ▾', style='Tool.TButton')
         actions = tk.Menu(tools, tearoff=False)
         for caption, action in (
-            ('Import selected panel PNG…', self.import_panel),
-            ('Export selected panel PNG…', self.export_panel),
+            ('Replace selected panel…', self.import_panel),
+            ('Export selected panel…', self.export_panel),
             ('Export all panels…', self.export_all),
-            ('Export composed Koma…', self.export_card),
-            ('Edit selected shape…', self.edit_shape_variant),
-            ('New shape variant…', self.add_shape_variant),
-            ('Remove shape variant…', self.remove_shape_variant)):
+            ('Export whole Koma…', self.export_card),
+            ('Edit this shape…', self.edit_shape_variant),
+            ('New shape…', self.add_shape_variant),
+            ('Remove this shape…', self.remove_shape_variant)):
             actions.add_command(label=caption, command=action)
         tools.configure(menu=actions)
         tools.pack(side='right', padx=2)
         T.tool_button(t, 'Apply', self.apply,
-                      'Stage Koma edits in original data archives (Ctrl+Enter)',
+                      'Keep the changes. Save writes them (Ctrl+Enter)',
                       style='Accent.TButton')
+        self.wrap_bars()
         return ws
 
     def build_browser(self, parent):
@@ -144,7 +147,7 @@ class KomaWorkspace(SuiteWorkspace):
                 self._names = [(e.name, e.payload()[6] | (e.payload()[7] << 8))
                                for e in arc.entries if e.ext == '.dtx']
             except (OSError, ValueError, KeyError) as exc:
-                self.app.status.set(f'koma.aar: {exc}')
+                self.app.status.set(f'The Koma pictures could not be read. {reason(exc)}')
             try:
                 self.cat = komacards.load(root)
             except (OSError, ValueError, KeyError) as exc:
@@ -176,8 +179,7 @@ class KomaWorkspace(SuiteWorkspace):
     def load(self, name):
         if self.dirty and self.kf is not None:
             answer = messagebox.askyesnocancel(
-                'Koma edits', 'Apply the current Koma art/shape edits before switching?\n'
-                'Yes: stage them in the data archive. No: discard. Cancel: stay here.')
+                'Changes not applied', 'Keep the changes of this Koma?')
             if answer is None:
                 return
             if answer:
@@ -191,7 +193,7 @@ class KomaWorkspace(SuiteWorkspace):
             self.kf = koma.parse(self.app.root_data.read(self.path))
         except (ValueError, KeyError) as exc:
             self.kf = None
-            messagebox.showerror('Koma', f'{name}: {exc}')
+            messagebox.showerror('Koma', f'This Koma could not be opened.\n{reason(exc)}')
             return
         self._orig = self.app.root_data.read(self.path)
         self._source_art_unillustrated = komacards.is_unillustrated_original_dt_art(
@@ -204,8 +206,8 @@ class KomaWorkspace(SuiteWorkspace):
         self.card = self.card_choices[0][0] if self.card_choices else None
         self.layout_mode.set('Card' if self._shape() else 'Strip')
         self.refresh(frame=True)
-        self.app.status.set(f'{self.path}: {len(self.kf.panels)} panels, {self.kf.tile_count} tiles' +
-                            (f' · card {self.card.index}' if self.card else ' · no card record'))
+        self.app.status.set(f'{names.stem(self.path)}: {len(self.kf.panels)} panels' +
+                            ('' if self.card else ', not used by any Koma'))
         self.app._update_undo_label()
 
     # ------------------------------------------------------------ card shape
@@ -246,28 +248,26 @@ class KomaWorkspace(SuiteWorkspace):
     # ------------------------------------------------------------ view
     def refresh(self, frame=False):
         n = len(self.kf.panels) if self.kf else 0
-        self.view_panel.set_title(f'Viewport — {self.path.split("|")[-1]}' if self.path else 'Viewport')
-        probs = [(p, 'warn') for p in self.kf.problems()] if self.kf else []
+        self.view_panel.set_title(self._title())
+        probs = [('A panel is damaged or incomplete.', 'warn')] if self.kf and self.kf.problems() else []
         self._source_art_unillustrated = bool(
             self.kf and self.path and
             komacards.is_unillustrated_original_dt_art(self.path, self.kf.build()))
         if self._source_art_unillustrated:
             probs.append((
-                'ROM artwork placeholder: both panels have only one visible '
-                'flat colour; no original character illustration exists in this asset.',
+                'The game has no picture for this Koma, only plain colours.',
                 'warn'))
         shape = self._shape()
         if shape:
-            probs += [(p, 'warn') for p in shape.problems()]
+            probs += [(p, 'warn') for p in shape_problems(shape)]
             if shape.size != n:
-                probs.append((f'card shape has {shape.size} cells but the art has {n} panels', 'bad'))
+                probs.append((f'The shape has room for {shape.size} panels, but the picture has {n}.', 'bad'))
         if self.kf and not self.card_choices:
-            probs.append(('no koma.bin card uses this art (dt_20..dt_27 are extra art with no card)', 'muted'))
+            probs.append(('No Koma uses this picture.', 'muted'))
         if len({c.index for c, _ in self.card_choices}) > 1:
-            probs.append((f'ambiguous series: cards {", ".join(str(c.index) for c, _ in self.card_choices)} may '
-                          'use this art; pick one in the Inspector', 'warn'))
+            probs.append(('More than one Koma may use this picture. Choose one above.', 'warn'))
         if self.cat_error:
-            probs.append((f'card tables unavailable: {self.cat_error}', 'bad'))
+            probs.append(('The Koma list could not be read.', 'bad'))
         self._problems = probs
         self.refresh_inspector()
         if frame:
@@ -311,7 +311,7 @@ class KomaWorkspace(SuiteWorkspace):
 
     def _draw(self, vp):
         if not self.kf:
-            vp.hud.configure(text='Select a koma asset in the browser.')
+            vp.hud.configure(text='Choose a Koma on the left.')
             return
         card = self._card_mode()
         if card:                                   # the 5×4 card grid underneath
@@ -325,11 +325,11 @@ class KomaWorkspace(SuiteWorkspace):
             sel = i == self.panel
             col = T.BAD if kind in ('dup', 'unplaced') else (T.ACCENT if sel else T.LINE)
             vp.rect(x, y, x + p.size[0], y + p.size[1], outline=col, width=2 if sel or kind != 'cell' else 1)
-            tag = f'{i + 1}' if card else f'{i}'
+            tag = f'{i + 1}'
             if kind == 'dup':
-                tag += ' dup'
+                tag += ' twice'
             elif kind == 'unplaced':
-                tag += ' unplaced'
+                tag += ' not placed'
             vp.text(x, y - 2, tag, anchor='sw', fill=T.BAD if kind != 'cell' else (T.FG if sel else T.MUTED),
                     font=T.MONO_SMALL)
         if self._drag_target is not None and card:
@@ -345,46 +345,43 @@ class KomaWorkspace(SuiteWorkspace):
             for j in range(1, h):
                 sx, sy = vp.to_screen(x0, y0 + j)
                 vp.canvas.create_line(sx, sy, sx + w * vp.zoom, sy, fill='#202020' if j % 8 else '#3A6EA5')
-        s = self._shape()
-        where = (f'card {self.card.index} · shape {s.index} (size {s.size}, variant {s.variant})'
-                 if card else 'strip (art order)' + ('' if self.card else ' · no card record'))
-        vp.hud.configure(text=f'{len(self.kf.panels)} panels · {where} · tool {self.tool.get()} · '
-                              f'colour {self.colour}')
+        tool = self.tool.get()
+        vp.hud.configure(text=f'{len(self.kf.panels)} panels · panel {self.panel + 1} selected' +
+                              (f' · colour {self.colour}' if tool != 'select' else ''))
 
     # Shared shape variants are selected in the right-side Koma Inspector.
     def set_shape(self, size, variant):
         if not (self.cat and self.card and self.kf):
-            self.app.status.set('No card record for this art: nothing to reshape.')
+            self.app.status.set('No Koma uses this picture, so it has no shape.')
             return
         if size != len(self.kf.panels):
-            self.app.status.set(f'This art has {len(self.kf.panels)} panels; pick a {len(self.kf.panels)}-cell shape.')
+            self.app.status.set(f'Choose a shape with {len(self.kf.panels)} panels.')
             return
         if (size, variant) == (self.card.size, self.card.variant):
             return
-        self.checkpoint('change card shape')
+        self.checkpoint('change Koma shape')
         self.cat.cards.set_shape(self.card.index, size, variant, self.cat.shapes)
         self._cards_dirty = self.cat.cards.build() != self.app.root_data.read(komacards.CARDS)
         self.layout_mode.set('Card')
         self.refresh(frame=True)
         self.app.update_dirty()
-        self.app.status.set(f'Card {self.card.index}: shape → size {size}, variant {variant} '
-                            '(bytes +8/+9 only; Apply to stage bin/koma.bin)')
+        self.app.status.set(f'Shape changed to {variant + 1}. Apply to keep it.')
 
     def _pick_card(self, label):
         for c, _ in self.card_choices:
-            if label.startswith(f'{c.index} '):
+            if label == self._card_label(c):
                 self.card = c
         self.refresh(frame=True)
 
     def open_card_by_id(self, card_index: int) -> bool:
         """Navigate a text-linked ALMT resource back to its owning Koma art/card."""
         if self.cat is None or not 0 <= card_index < len(self.cat.cards.cards):
-            self.app.status.set(f'Koma card #{card_index} unavailable')
+            self.app.status.set(f'Koma #{card_index} does not exist')
             return False
         card = self.cat.cards.cards[card_index]
         candidates = self.cat.art_for_card(card)
         if len(candidates) != 1:
-            self.app.status.set(f'Koma card #{card_index} has {len(candidates)} matching art sources')
+            self.app.status.set(f'The picture of Koma #{card_index} could not be found')
             return False
         target = candidates[0]
         if self.path != target or self.kf is None:
@@ -393,11 +390,11 @@ class KomaWorkspace(SuiteWorkspace):
                 return False
         linked = next((c for c, _ in self.card_choices if c.index == card_index), None)
         if linked is None:
-            self.app.status.set(f'Koma #{card_index} is not present for {target}')
+            self.app.status.set(f'Koma #{card_index} could not be opened')
             return False
         self.card = linked
         self.refresh(frame=True)
-        self.app.status.set(f'Koma card #{card_index}: {self.koma_name(card_index)}')
+        self.app.status.set(f'Koma #{card_index}: {self.koma_name(card_index)}')
         return True
 
     # ------------------------------------------------------------ authored shape variants
@@ -408,7 +405,7 @@ class KomaWorkspace(SuiteWorkspace):
 
     def _shape_dialog(self, *, create=False):
         if not (self.cat and self.card and self.kf):
-            self.app.status.set('Select a koma card before editing shape variants.')
+            self.app.status.set('Choose a Koma first.')
             return
         size = self.card.size
         original = self._shape()
@@ -420,7 +417,7 @@ class KomaWorkspace(SuiteWorkspace):
         dlg.resizable(False, False)
         f = ttk.Frame(dlg, padding=14)
         f.pack(fill='both', expand=True)
-        ttk.Label(f, text='5 × 4 shape · 0 = empty · each numbered art panel appears once').grid(
+        ttk.Label(f, text='Where each panel lies. 0 is empty, and every panel is used once.').grid(
             row=0, column=0, columnspan=5, sticky='w', pady=(0, 10))
         vars_ = []
         for y in range(kshape.ROWS):
@@ -438,7 +435,7 @@ class KomaWorkspace(SuiteWorkspace):
             try:
                 kshape.ShapeTable._validated_cells(size, values)
             except ValueError as exc:
-                status.config(text=str(exc))
+                status.config(text='Use every panel exactly once, and keep them next to each other.')
                 return
             if not create and values == original.cells:
                 dlg.destroy()
@@ -449,7 +446,7 @@ class KomaWorkspace(SuiteWorkspace):
             if not create and len(users) > 1 and not messagebox.askyesno(
                     'Shared shape', f'This shape is used by {len(users)} Komas. Change all of them?', parent=dlg):
                 return
-            self.checkpoint('add shape variant' if create else 'edit shape variant')
+            self.checkpoint('add shape' if create else 'edit shape')
             if create:
                 new = self.cat.shapes.append_variant(size, values)
                 self.cat.cards.set_shape(self.card.index, size, new.variant, self.cat.shapes)
@@ -460,13 +457,13 @@ class KomaWorkspace(SuiteWorkspace):
             dlg.destroy()
             self.refresh(frame=True)
             self.app.update_dirty()
-            self.app.status.set(f'Shape {new.index} ({size} panels, variant {new.variant}) staged; '
-                                'Apply, then Save. New variants require in-game validation.')
+            self.app.status.set(f'Shape {new.variant + 1} with {size} panels ' + (
+                'added. Test it in the game: new shapes are not proven to work.' if create else 'changed.'))
 
         controls = ttk.Frame(f)
         controls.grid(row=6, column=0, columnspan=5, sticky='e', pady=(8, 0))
         ttk.Button(controls, text='Cancel', command=dlg.destroy).pack(side='right', padx=(6, 0))
-        ttk.Button(controls, text='Create variant' if create else 'Update shape',
+        ttk.Button(controls, text='Create shape' if create else 'Change shape',
                    command=commit).pack(side='right')
         dlg.grab_set()
         dlg.focus_set()
@@ -479,41 +476,33 @@ class KomaWorkspace(SuiteWorkspace):
 
     def remove_shape_variant(self):
         if not (self.cat and self.card and self.kf):
-            self.app.status.set('Select a koma card before removing a shape variant.')
+            self.app.status.set('Choose a Koma first.')
             return
-        from tkinter import simpledialog
         size, variant = self.card.size, self.card.variant
         group = self.cat.shapes.groups[size - 1]
         if len(group) <= 1:
-            messagebox.showerror('Remove shape', 'A size group must retain at least one variant.')
+            messagebox.showerror('Remove shape', 'This is the last shape with this number of panels.')
             return
         refs = [c.index for c in self.cat.cards.cards
                 if c.size == size and c.variant == variant]
         options = [n for n in range(len(group)) if n != variant]
         replacement = None
         if refs:
-            replacement = simpledialog.askinteger(
-                'Reassign shape references',
-                f'Variant {variant} is used by {len(refs)} Komas.\n'
-                f'Choose a replacement variant from {options}.\n'
-                'All those cards will be reassigned, and later variant IDs renumbered.',
-                parent=self.frame)
-            if replacement is None:
+            answer = ask_numbers(self.frame, 'Remove shape', [
+                ('Use instead', options[0], 0, len(group) - 1, {f'Shape {n + 1}': n for n in options})],
+                f'{len(refs)} Koma use this shape. Choose the shape they get instead.')
+            if answer is None:
                 return
-            if replacement not in options:
-                messagebox.showerror('Invalid replacement', f'Choose one of {options}.')
-                return
-        if not messagebox.askyesno('Remove shape',
-                                  f'Remove size {size} variant {variant}?\n'
-                                  f'{len(refs)} cards will be reassigned; later variants will shift.',
+            replacement = answer[0]
+        if not messagebox.askyesno('Remove shape', f'Remove shape {variant + 1} with {size} panels?',
                                   parent=self.frame):
             return
-        self.checkpoint('remove shape variant')
+        self.checkpoint('remove shape')
         self.cat.shapes.delete_variant(size, variant, self.cat.cards, replacement)
         self._update_shape_dirty()
         self.refresh(frame=True)
         self.app.update_dirty()
-        self.app.status.set('Shape variant removed; Apply, then Save. Verify against the game.')
+        self.app.status.set('Shape removed. Test the Koma in the game.')
 
     # ------------------------------------------------------------ tools
     def _pixel(self, wx, wy):
@@ -575,7 +564,7 @@ class KomaWorkspace(SuiteWorkspace):
             return False
         cells = list(shape.cells)
         if cells.count(panel + 1) != 1:
-            raise ValueError('Original shape contains a duplicate/missing panel label; edit it explicitly.')
+            raise ValueError('A panel of this shape is missing or used twice. Correct it with Tools, Edit this shape.')
         source = cells.index(panel + 1)
         if source == destination:
             return False
@@ -586,11 +575,10 @@ class KomaWorkspace(SuiteWorkspace):
                  if c.size == shape.size and c.variant == shape.variant]
         if shared is None and len(users) > 1:
             choice = messagebox.askyesnocancel(
-                'Shared Koma shape',
-                f'{len(users)} Koma share shape #{shape.index}.\n\n'
-                'Yes: create a separate variant for this card (new variant game capacity unverified).\n'
-                'No: edit the shared shape for every Koma using it.\n'
-                'Cancel: make no change.')
+                'Shared shape',
+                f'{len(users)} Koma use this shape.\n\n'
+                'Yes: make a new shape for this Koma only. New shapes are not proven to work in the game.\n'
+                'No: change all of these Koma.')
             if choice is None:
                 return False
             shared = not choice
@@ -603,7 +591,7 @@ class KomaWorkspace(SuiteWorkspace):
         self._update_shape_dirty()
         self.refresh()
         self.app.update_dirty()
-        self.app.status.set(f'Koma {self.card.index}: moved panel {panel + 1} on original 5×4 grid; Apply to stage.')
+        self.app.status.set(f'Panel {panel + 1} moved. Apply to keep it.')
         return True
 
     def _paint(self, px, py):
@@ -627,7 +615,8 @@ class KomaWorkspace(SuiteWorkspace):
                 try:
                     self.rearrange_panel(panel, target)
                 except ValueError as exc:
-                    messagebox.showwarning('Koma layout', str(exc))
+                    messagebox.showwarning('Koma shape', 'The panels have to stay next to each other.'
+                                           if 'Correct it' not in str(exc) else str(exc))
             self.view.redraw()
             return
         if self._stroke is None:
@@ -645,6 +634,15 @@ class KomaWorkspace(SuiteWorkspace):
         self.view.redraw()
 
     # ------------------------------------------------------------ inspector
+    def _title(self) -> str:
+        if not self.path:
+            return 'Koma'
+        name = self.koma_name(self.card.index) if self.card else ''
+        return name or names.stem(self.path)
+
+    def _card_label(self, card) -> str:
+        return f'{self.koma_name(card.index) or "Koma"} (#{card.index})'
+
     def koma_name(self, index: int) -> str:
         """Card name from bin/komatxt.bin ('|' is the game's word separator)."""
         if getattr(self, '_koma_names', None) is None:
@@ -652,319 +650,184 @@ class KomaWorkspace(SuiteWorkspace):
                 self._koma_names = bintables.koma_names(self.app.root_data) if self.app.root_data else []
             except (ValueError, KeyError, OSError):
                 self._koma_names = []
-        names = self._koma_names
-        return names[index].replace('|', ' ').strip() if 0 <= index < len(names) else ''
+        titles = self._koma_names
+        return titles[index].replace('|', ' ').strip() if 0 <= index < len(titles) else ''
 
     def refresh_inspector(self):
+        """Evidence: DSTX v1 pictures, kshape.bin, koma.bin and jpower.bin rebuild byte-exactly
+        (898/898 pictures); art prefix table 0x0209E840 with FUN_020790F0."""
         ins = self.inspector
         ins.clear()
         if not self.kf:
             ins.section('Koma')
-            ins.text('Choose a Koma from the list to edit its artwork, shape, '
-                     'upgrades, and available moves.')
-            ins.section('Evidence')
-            ins.evidence('Panel art', 'Direct', 'DSTX v1 flags 0x04 rebuilds byte-exactly on 898/898 files')
-            ins.evidence('Card shapes', 'Direct', 'kshape.bin 66 shapes / koma.bin 890 cards rebuild byte-exactly')
-            ins.evidence('Mission rewards', 'Direct', 'J-Galaxy mission reward grant IDs')
-            ins.evidence('Koma evolution / purchase', 'Direct',
-                         'J-Power type-1 cells, ov05 021653AC/021646F4; '
-                         'full prerequisites and physical UI positions remain unproven')
+            ins.text('Choose a Koma on the left to edit its picture, shape, upgrades and moves.')
             return
         k = self.kf
-        ins.section('Asset', note=self.path.split('|')[-1])
-        ins.value('Panels', str(len(k.panels)))
-        ins.value('Tiles', str(k.tile_count), tip='The first tile is reserved.')
-        ins.value('Palette', f'{k.image.banks} color group(s), 16 colors each')
-        state = []
-        if self._dirty:
-            state.append('art edited')
-        if self._cards_dirty:
-            state.append('Koma shape changed')
-        if self._shape_dirty:
-            state.append('shared shape changed')
-        if self._jpower_dirty:
-            state.append('upgrade costs changed')
-        ins.value('Changes', ('● ' + ', '.join(state) + ', ready to apply') if state else 'No changes',
-                  colour=T.WARN if state else T.MUTED)
+        state = [text for on, text in ((self._dirty, 'picture'), (self._cards_dirty, 'shape of this Koma'),
+                                       (self._shape_dirty, 'shared shape'), (self._jpower_dirty, 'upgrade costs')) if on]
         self._inspect_card(ins)
+        if state:
+            ins.value('Changed', ', '.join(state), colour=T.WARN)
         if self._source_art_unillustrated:
-            ins.section('Artwork not provided',
-                        note='This Koma uses a blank placeholder in the original game.')
-            ins.value('Original source', self.path.split('|')[-1], colour=T.WARN)
-            ins.value('Visible artwork', 'Flat-fill placeholder; neither panel contains an illustration',
-                      colour=T.WARN)
-            ins.text('The game does not include finished artwork for this Koma. '
-                     'You can import new artwork or edit the existing placeholder.')
+            ins.section('No picture')
+            ins.text('The game has no finished picture for this Koma. You can add one with Tools, Replace selected panel.')
             if self.card is not None and self.card.index == 889:
-                ins.value('Other source', 'Dr. Mashirito card #428: ds_09.dtx (different support Koma)')
-                ins.buttons(('View different Mashirito 2-Koma (#428)',
-                             lambda: self.app.open_koma_card(428)))
-        if k.panels:
-            p = k.panels[self.panel]
-            ins.section(f'Panel {self.panel}' + (f'  (label {self.panel + 1})' if self._card_mode() else ''))
-            ins.value('Size', f'{p.size[0]}×{p.size[1]} px ({p.width_tiles}×{p.height_tiles} tiles)')
-            ins.value('Tiles', f'{p.first_tile}..{p.first_tile + p.tile_count - 1}')
-        ins.section('Palette', note='Click: paint colour. Double-click: edit colour. Index 0 is transparent.')
-        ins.widget(self._swatches)
-        ins.value('Colour', f'{self.colour}  {hx4(k.image.palettes[0][self.colour])}')
+                ins.buttons(('Open the other Mashirito Koma (#428)', lambda: self.app.open_koma_card(428)))
         if self._problems:
             ins.section('Problems')
             for problem, level in self._problems:
-                ins.value('Warning' if level == 'warn' else 'Issue', problem,
+                ins.value('Error' if level == 'bad' else 'Note', problem,
                           colour=T.BAD if level == 'bad' else T.WARN if level == 'warn' else T.MUTED)
-        ins.section('Evidence')
-        ins.evidence('Panel art', 'Direct', 'byte-exact rebuild 898/898; panel edits leave neighbours intact')
-        ins.evidence('Card shape', 'Direct', 'kshape.bin / koma.bin byte-exact; occupancy masks match all 66 shapes')
-        ins.evidence('Card ↔ art', 'Direct', 'prefix table 0x0209E840 + art index (FUN_020790F0); '
-                                              'art index = file number')
-        ins.evidence('J-Power card unlocks', 'Direct',
-                     'bin/jpower.bin type-1 target at cell+4, ov05 021646F4; '
-                     'source family records read below')
+        ins.section('Colours', note='Click a colour to paint with it. Double-click to change it. The first one is transparent.')
+        ins.widget(self._swatches)
 
     def _inspect_card(self, ins):
         if self.cat is None:
-            ins.section('Card')
-            ins.value('Tables', self.cat_error or 'bin/kshape.bin / bin/koma.bin not found', colour=T.BAD)
+            ins.section('Koma')
+            ins.value('Koma list', 'Could not be read', colour=T.BAD)
             return
-        ins.section('Card (bin/koma.bin)', note='Selecting a variant changes this card; editing a shared variant affects its users.')
+        ins.section('Koma')
         if not self.card_choices:
-            ins.text('This artwork is not assigned to a Koma. You can still edit or export it.')
+            ins.text('No Koma uses this picture. You can still edit and export it.')
             return
-        if len({c.index for c, _ in self.card_choices}) > 1:
-            labels = [f'{c.index}  (series {c.series_id})' for c, _ in self.card_choices]
-            self._card_var = tk.StringVar(value=next(l for l in labels if l.startswith(f'{self.card.index} ')))
-            ins.combo('Card', self._card_var, labels, 'Series ids with identical panel counts cannot be told apart '
-                      'yet; every candidate is listed', on_change=lambda: self._pick_card(self._card_var.get()),
-                      width=18)
-        else:
-            ins.value('Card', str(self.card.index))
         c = self.card
-        name = self.koma_name(c.index)
-        if name:
-            ins.value('Name', name, tip='bin/komatxt.bin word 0 of record ' + str(c.index))
-        cands = self.cat.series.get(c.series_id, [])
-        ins.value('Series id', f'{c.series_id}  → ' + (' / '.join(cands) if cands else '?'),
-                  colour=T.WARN if len(cands) != 1 else None,
-                  tip='byte +4; prefix inferred from panel-count sequences')
-        ins.value('Art index', str(c.art_index))
+        if len({choice.index for choice, _ in self.card_choices}) > 1:
+            self._card_var = tk.StringVar(value=self._card_label(c))
+            ins.combo('Koma', self._card_var, [self._card_label(choice) for choice, _ in self.card_choices],
+                      'More than one Koma may use this picture.',
+                      on_change=lambda: self._pick_card(self._card_var.get()), width=18)
+        else:
+            ins.value('Name', self.koma_name(c.index) or '–')
+            ins.value('Number', str(c.index))
         s = self._shape()
+        ins.value('Kind', {0: 'Battle Koma', 1: 'Support Koma', 2: 'Help Koma'}.get(c.raw[6], '–'))
+        ins.value('Panels', str(len(self.kf.panels)))
+        # koma.bin fields the research has not named stay as they are
+        ins.evidence('Koma record', 'Direct', bytes(c.raw).hex(' '))
         if s:
-            ins.value('Shape', f'#{s.index}: size {s.size}, variant {s.variant}  ({s.bounds[0]}×{s.bounds[1]} cells)')
-            for p in s.problems():
-                ins.value('Anomaly', p, colour=T.BAD)
-        ins.evidence('Additional Koma data', 'Limited',
-                     'Original 12-byte Koma entry: ' + bytes(c.raw).hex(' ') +
-                     '. Unidentified fields are preserved unchanged.')
+            ins.section('Shape', note='Click a shape to use it for this Koma.')
+            ins.widget(self._picker)
         if c.raw[6] == passivekoma.PASSIVE_KIND:
             self._inspect_passive_ability(ins, c)
         else:
             self._inspect_linked_moves(ins, c)
         self._inspect_jpower(ins, c)
-        if s:
-            ins.section(f'Shape picker ({s.size} cells)', note='Click a shape. The Shapes tab below lists all 66.')
-            ins.widget(self._picker)
 
     def _inspect_jpower(self, ins, card):
-        """Show the original J-Power family and type-1 Koma purchase links."""
+        """Upgrades of the Koma family. ov05 021653AC (0x130 rows, 0x14 cells), 02164234 (kind),
+        021646F4 (kind 1 grants the Koma at +4), 02164458 (six costs at +8)."""
         if self._jpower is None:
-            ins.value('J-Power', self._jpower_error or 'No source table', colour=T.WARN)
             return
         family = self._jpower.family(card.index)
         if family is None:
-            ins.section('J-Power evolution / purchase')
-            ins.value('Upgrades', 'No known upgrade path for this Koma')
             return
         root_id = family.root_card
         unlocks = family.koma_targets
-        ins.section('Koma upgrades and costs',
-                    note='Choose an upgrade to see what it unlocks and costs.')
-        ins.value('Family root', f'#{root_id}: {self.koma_name(root_id)}')
-        ins.value('Known Koma unlocks', str(len(unlocks)))
-        ins.value('Other unlock kinds', str(sum(c.active and c.kind != 1 for c in family.cells)))
+        ins.section('Upgrades')
         if card.index != root_id:
-            ins.buttons(('View base Koma', lambda idx=root_id: self.app.open_koma_card(idx)))
+            ins.value('Starts from', self.koma_name(root_id) or f'Koma #{root_id}')
+            ins.buttons(('Open the first Koma', lambda idx=root_id: self.app.open_koma_card(idx)))
         if not unlocks:
+            ins.text('This Koma has no upgrades to other Koma.')
             return
-        choices = [f'{self.koma_name(c.target_id) or "Koma"} (#{c.target_id})'
-                   for c in unlocks]
+        choices = [f'{self.koma_name(c.target_id) or "Koma"} (#{c.target_id})' for c in unlocks]
         lookup = dict(zip(choices, unlocks))
         prior = getattr(self, '_jpower_selected', '')
         initial = next((k for k, c in lookup.items() if c.target_id == card.index), None)
         chosen = prior if prior in lookup and card.index == root_id else (initial or choices[0])
         self._jpower_selected = chosen
         self._jpower_choice_var = tk.StringVar(value=chosen)
+
         def select():
             self._jpower_selected = self._jpower_choice_var.get()
             self.refresh_inspector()
-        ins.combo('Unlock link', self._jpower_choice_var, choices,
-                  'Choose the Koma that becomes available after this upgrade.', on_change=select, width=40)
+        ins.combo('Upgrade', self._jpower_choice_var, choices, on_change=select, width=30)
         cell = lookup[chosen]
-        ins.value('Selected target', f'#{cell.target_id} · {self.koma_name(cell.target_id)}')
-        ins.value('Upgrade costs', ', '.join(map(str, cell.prices)),
-                  tip='Six resource amounts. The game data does not identify their names yet.')
-        ins.evidence('Other unlock requirements', 'Unknown',
-                     f'Original group {cell.group}, slot {cell.slot}; '
-                     f'gate 0x{cell.gate_raw:02X}; placement 0x{cell.placement_raw:02X}; '
-                     f'file position 0x{cell.offset:05X} in bin/jpower.bin')
-        ins.buttons(('View upgraded Koma', lambda idx=cell.target_id: self.app.open_koma_card(idx)),
-                    ('Change upgrade costs…', lambda c=cell: self._edit_jpower_costs(c)))
-        ins.evidence('J-Power Koma link', 'Direct',
-                     'ov05 021653AC indexes 0x130 rows / 0x14 cells; '
-                     '02164234 tests kind, 021646F4 grants kind=1 target at +4 via 02075F98')
-        ins.evidence('Six resource costs', 'Direct',
-                     'ov05 02164458 reads six consecutive u16 costs from cell +8; '
-                     'resource name/meaning not inferred')
-        ins.evidence('Upgrade dependencies', 'Unknown',
-                     'ov05 0216458C traverses previous rows and placement modifiers; '
-                     'family grouping does not prove a linear prerequisites chain')
+        ins.value('Costs', ', '.join(map(str, cell.prices)), tip='The game has six kinds of points.')
+        ins.buttons(('Change costs…', lambda c=cell: self._edit_jpower_costs(c)),
+                    ('Open this Koma', lambda idx=cell.target_id: self.app.open_koma_card(idx)))
 
     def _edit_jpower_costs(self, cell):
         if self._jpower is None:
             return
-        initial = ', '.join(map(str, cell.prices))
-        raw = simpledialog.askstring('Upgrade costs',
-                                     'Enter six costs (0–65535), separated by commas.\n'
-                                     'Resource names are not confirmed. Only these costs will change.',
-                                     initialvalue=initial, parent=self.app)
-        if raw is None:
+        values = ask_numbers(self.app, 'Upgrade costs', [
+            (f'Points of kind {i + 1}', price, 0, 65535) for i, price in enumerate(cell.prices)],
+            'The game shows each kind of points with its own icon.')
+        if values is None:
             return
         try:
-            values = [int(v.strip()) for v in raw.replace(',', ' ').split()]
             updated = self._jpower.replace_costs(cell.row, cell.group, cell.slot, values)
         except (ValueError, IndexError) as exc:
-            messagebox.showerror('J-Power costs', str(exc), parent=self.app)
+            messagebox.showerror('Upgrade costs', reason(exc, 'These costs cannot be stored.'), parent=self.app)
             return
         if updated.raw == self._jpower.raw:
             return
-        self.checkpoint('edit J-Power resource costs')
+        self.checkpoint('change upgrade costs')
         self._jpower = updated
         self._jpower_dirty = updated.raw != self.app.root_data.read(jpower.PATH)
         self.refresh_inspector()
         self.app.update_dirty()
-        self.app.status.set('Upgrade costs changed. Select Apply, then Save to keep your changes.')
+        self.app.status.set('Upgrade costs changed. Apply to keep them.')
 
     def _inspect_passive_ability(self, ins, card):
-        """Decoded original ability text and numeric descriptor, never invented bonuses."""
-        ins.section('Passive Koma ability')
+        ins.section('Ability')
         if self._passive_catalog is None:
-            ins.value('Source', self._passive_error or 'ability tables unavailable',
-                      colour=T.BAD)
+            ins.value('Ability', 'Could not be read', colour=T.BAD)
             return
         try:
             ability = self._passive_catalog.for_card(card)
-        except ValueError as exc:
-            ins.value('Ability', str(exc), colour=T.BAD)
+        except ValueError:
+            ins.value('Ability', 'Not in the game data', colour=T.BAD)
             return
         if ability is None:
             return
-        ins.value('Ability ID', str(ability.id))
-        ins.value('Name', ability.display_name or '(blank source text)',
-                  tip=f'bin/ability_t.bin record {ability.id}, string 0; raw: {ability.name!r}')
-        for index, line in enumerate(ability.description_lines, 1):
-            if line:
-                ins.value(f'Description {index}', line.replace('|', ' '),
-                          tip=f'bin/ability_t.bin record {ability.id}, string {index}; raw: {line!r}')
         meta = self._passive_catalog.semantics[ability.id]
-        ins.section('What this ability does',
-                    note='ROM-backed descriptions; precise behavior is labeled by verification status.')
-        ins.value('Readable name', meta['name'])
-        ins.value('Gameplay effect', meta['mechanic'])
-        ins.value('Affects', ', '.join(meta['domains']))
-        ins.value('Verification', meta['verification'],
-                  colour=T.WARN if meta['verification'] != 'direct native runtime path' else None)
-        ins.value('Koma using it', str(meta['assigned_count']),
-                  tip='Original project Koma IDs: ' + ', '.join(map(str, meta['used_by_koma'])))
-        if meta['notes']:
-            ins.value('Research caution', meta['notes'], colour=T.WARN)
-        if meta['raw_hex'] != ability.raw.hex(' '):
-            ins.value('Changed descriptor', 'Raw ability bytes differ from the researched catalog.',
-                      colour=T.WARN)
-        ins.evidence('Gameplay mechanic', 'Direct' if meta['verification'] == 'direct native runtime path' else 'Limited',
-                     'Code: ' + ', '.join(meta['code_addresses']) +
-                     '. Full evidence: docs/Research/PASSIVE_ABILITY_57_ENUMERATION_2026-11-23.md')
-        ins.section('Native ability descriptor',
-                    note='Original 4-byte record; unchanged to preserve native behavior.')
-        ins.value('Category +0', str(ability.category),
-                  tip='Original dispatch family: FUN_02077768, byte[0]. Numeric identity retained.')
-        ins.value('Subtype +1', str(ability.subtype),
-                  tip='Original dispatch subtype; category2 uses PTR_FUN_0209F544[subtype].')
-        ins.value('Parameter +2', f'{ability.parameter_raw} (signed {ability.parameter_signed})',
-                  tip='Native raw byte. The effect unit/scale is not uniformly established.')
-        ins.value('Reserved +3', str(ability.raw[3]))
-        ins.evidence('Additional ability data', 'Limited',
-                     f'Original ability bytes: {ability.raw.hex(" ")}; '
-                     f'bin/ability.bin, bytes [{ability.id*4}:{ability.id*4+4}]')
-        ins.evidence('Ability ID', 'Direct',
-                     'bin/koma.bin type2 +0x07; main FUN_02077768 indexes ability.bin by card+0x41')
-        ins.evidence('Descriptions', 'Direct',
-                     'bin/ability_t.bin: 57 groups × 3 original CP932 strings')
-        ins.evidence('Stat magnitude', 'Limited',
-                     'Only raw parameter bytes shown; no fabricated percent, HP, SP or duration units')
+        ins.value('Name', ability.display_name if ability.display_name.isascii() and ability.display_name
+                  else meta['name'] or '–')
+        text = ability_copy.description(ability)
+        if text:
+            ins.value('Description', text)
+        # The amounts belong to the original descriptor; a changed one may differ.
+        detail = ability_copy.detail(ability) if meta['raw_hex'] == ability.raw.hex(' ') else ''
+        if detail:
+            ins.value('In detail', detail)
+        ins.evidence('Ability', meta['verification'], 'bin/ability.bin, main FUN_02077768; ' +
+                     ', '.join(meta['code_addresses']))
 
     def _inspect_linked_moves(self, ins, card):
-        """Read-only, original game source links; no inferred attack names."""
-        ins.section('Moves (BIN / ALMT)', note='Card size determines Special A/B or support action')
-        if card.raw[6] == 2:
-            ins.text('Passive Koma provide abilities rather than battle or support moves.')
-            return
+        """Moves of the card. koma.bin +6 kind, +7 roster, +8 size; texts from chr_b_t.bin and chr_s_t.bin."""
+        ins.section('Moves')
         svc = self.app._move_xref() if hasattr(self.app, '_move_xref') else None
         if svc is None:
-            msg = getattr(self.app, '_move_xrefs_error', '') or 'Move lookup unavailable'
-            ins.value('Cross-reference', msg, colour=T.WARN)
+            ins.value('Moves', 'Could not be read', colour=T.WARN)
             return
         try:
             linked = svc.card_moves(card)
-        except (ValueError, KeyError, OSError) as exc:
-            ins.value('Cross-reference', str(exc), colour=T.BAD)
+        except (ValueError, KeyError, OSError):
+            ins.value('Moves', 'The animations of this Koma are missing', colour=T.BAD)
             return
-        self._move_link_choices = {}
-        ins.value('Character', f'{svc.character_name(linked[0].form)} ({linked[0].form})')
-        ins.value('Animation file', linked[0].almt_member)
-        if card.raw[6] == 0:
-            specs = {x.variant: x for x in linked if x.category == 'battle-special'}
-            for variant in ('A', 'B'):
-                x = specs.get(variant)
-                if x is not None:
-                    title = x.text.display_title if x.text else ''
-                    ins.value(f'Special {variant}', f'{title or "(blank source title)"}  '
-                              f'[0x{x.resource_id:08X}]',
-                              tip=f'{x.text.source} / record {x.text.record}, '
-                                  f'title slot {x.text.title_slot}' if x.text else '')
-                    if x.text:
-                        ins.value(f'Type {variant}', x.text.type_label or '(blank BIN type)')
-                        ins.value(f'Description {variant}',
-                                  x.text.display_description or '(none in BIN)')
-            if len(specs) == 2:
-                ins.buttons(('Open Special A', lambda x=specs['A']:
-                             self.app.open_move_resource(x.form, x.resource_id, x.almt_member, card_index=card.index)),
-                            ('Open Special B', lambda x=specs['B']:
-                             self.app.open_move_resource(x.form, x.resource_id, x.almt_member, card_index=card.index)))
-            ins.value('Shared moves', f'{len(linked)-len(specs)} moves available to this character', colour=T.MUTED)
-        else:
-            x = linked[0]
-            title = x.text.display_title if x.text else ''
-            ins.value('Support action', f'{title or "(blank source title)"}  [0x{x.resource_id:08X}]')
-            if x.text:
-                ins.value('Type', x.text.type_label or '(blank BIN type)')
-                ins.value('Description', x.text.display_description or '(none in BIN)')
-                ins.value('Text source', f'{x.text.source} row {x.text.record} / '
-                          f'title slot {x.text.title_slot}')
-            ins.buttons(('Open support move', lambda x=x:
-                         self.app.open_move_resource(x.form, x.resource_id, x.almt_member, card_index=card.index)))
-        for x in linked:
-            label = f'0x{x.offset:02X}  {x.display_name}  [{x.duration} ticks]'
-            self._move_link_choices[label] = x
+        ins.value('Character', svc.character_name(linked[0].form) or linked[0].form)
+
+        def open_move(x):
+            return self.app.open_move_resource(x.form, x.resource_id, x.almt_member, card_index=card.index)
+        named = [x for x in linked if x.category in ('battle-special', 'support-action')]
+        for x in named:
+            caption = {'A': 'Special A', 'B': 'Special B'}.get(x.variant, 'Support move')
+            ins.value(caption, x.text.display_title if x.text and x.text.display_title else '–')
+            if x.text and x.text.type_label:
+                ins.value('', x.text.type_label.replace('|', ' '))
+            if x.text and x.text.display_description:
+                ins.value('', x.text.display_description)
+        ins.buttons(*(({'A': 'Open special A', 'B': 'Open special B'}.get(x.variant, 'Open support move'),
+                       lambda x=x: open_move(x)) for x in named))
+        if card.raw[6] != 0:
+            self._move_link_choices = {}
+            return
+        self._move_link_choices = {f'{move_copy.button(x.resource_id)}, {x.duration} frames': x for x in linked}
         options = list(self._move_link_choices)
-        if options:
-            self._move_link_var = tk.StringVar(value=options[-1] if card.raw[6] == 0 else options[0])
-            ins.combo('Go to move', self._move_link_var, options,
-                      'Source move identity and authored ticks, not observed runtime duration',
-                      width=34)
-            ins.buttons(('Open selected ALMT move', self._open_linked_move))
-        ins.evidence('Card ? ALMT', 'Direct',
-                     'koma.bin +6 kind, +7 roster, +8 size; ROM resource offsets and actual AMT IDs')
-        ins.evidence('Move ? BIN', 'Direct',
-                     'chr_b_t.bin 53-slot or chr_s_t.bin 9-slot self-relative text definitions')
+        self._move_link_var = tk.StringVar(value=options[0])
+        ins.combo('All moves', self._move_link_var, options, width=30)
+        ins.buttons(('Open this move', self._open_linked_move))
 
     def _open_linked_move(self):
         x = getattr(self, '_move_link_choices', {}).get(self._move_link_var.get())
@@ -986,7 +849,7 @@ class KomaWorkspace(SuiteWorkspace):
                                     fill=T.BAD if s.problems() else T.GOOD, outline='')
             cv.grid(row=i // 7, column=i % 7, padx=2, pady=2)
             cv.bind('<Button-1>', lambda e, ss=s: self.set_shape(ss.size, ss.variant))
-            T.Tooltip(cv, f'shape {s.index}: variant {s.variant}' + (' — ' + s.problems()[0] if s.problems() else ''))
+            T.Tooltip(cv, ' '.join([f'Shape {s.variant + 1}'] + [f'· {p}' for p in shape_problems(s)]))
         return f
 
     def _swatches(self, parent):
@@ -1002,7 +865,7 @@ class KomaWorkspace(SuiteWorkspace):
             c.grid(row=i // 8, column=i % 8, padx=1, pady=1)
             c.bind('<Button-1>', lambda e, n=i: self._pick_colour(n))
             c.bind('<Double-Button-1>', lambda e, n=i: self._edit_colour(n))
-            T.Tooltip(c, f'{i}: {hx4(v)}')
+            T.Tooltip(c, 'Transparent' if i == 0 else f'Colour {i}')
         return f
 
     def _pick_colour(self, n):
@@ -1014,7 +877,7 @@ class KomaWorkspace(SuiteWorkspace):
 
     def _edit_colour(self, n):
         r, g, b = dsigmod.rgb555_to_rgb(self.kf.image.palettes[0][n])
-        res = colorchooser.askcolor(f'#{r:02X}{g:02X}{b:02X}', title=f'Palette index {n}')
+        res = colorchooser.askcolor(f'#{r:02X}{g:02X}{b:02X}', title=f'Colour {n}')
         if not res or not res[0]:
             return
         self.checkpoint('edit palette')
@@ -1030,23 +893,23 @@ class KomaWorkspace(SuiteWorkspace):
         if not self.kf:
             return
         stem = self.path.split('/')[-1].rsplit('.', 1)[0]
-        out = filedialog.asksaveasfilename(defaultextension='.png', initialfile=f'{stem}_p{self.panel}.png',
+        out = filedialog.asksaveasfilename(defaultextension='.png', initialfile=f'{stem}_panel{self.panel + 1}.png',
                                            filetypes=[('PNG', '*.png')])
         if out:
             img = self.kf.panel_image(self.panel)
             images.save_png(img, self.kf.image.palettes, Path(out))
-            self.app.status.set(f'Exported panel {self.panel} → {out}')
+            self.app.status.set(f'Panel {self.panel + 1} exported to {out}')
 
     def export_all(self):
         if not self.kf:
             return
-        d = filedialog.askdirectory(title='Folder for the panel PNGs')
+        d = filedialog.askdirectory(title='Folder for the pictures')
         if not d:
             return
         stem = self.path.split('/')[-1].rsplit('.', 1)[0]
         for i in range(len(self.kf.panels)):
-            images.save_png(self.kf.panel_image(i), self.kf.image.palettes, Path(d) / f'{stem}_p{i}.png')
-        self.app.status.set(f'Exported {len(self.kf.panels)} panels → {d}')
+            images.save_png(self.kf.panel_image(i), self.kf.image.palettes, Path(d) / f'{stem}_panel{i + 1}.png')
+        self.app.status.set(f'{len(self.kf.panels)} panels exported to {d}')
 
     def card_image(self) -> Image.Image | None:
         """RGBA picture of the art laid out on its card shape (cells touching, no gaps)."""
@@ -1063,14 +926,14 @@ class KomaWorkspace(SuiteWorkspace):
     def export_card(self):
         img = self.card_image() if self.kf else None
         if img is None:
-            self.app.status.set('No card shape for this art.')
+            self.app.status.set('No Koma uses this picture, so it has no shape.')
             return
         stem = self.path.split('/')[-1].rsplit('.', 1)[0]
-        out = filedialog.asksaveasfilename(defaultextension='.png', initialfile=f'{stem}_card.png',
+        out = filedialog.asksaveasfilename(defaultextension='.png', initialfile=f'{stem}.png',
                                            filetypes=[('PNG', '*.png')])
         if out:
             img.save(out)
-            self.app.status.set(f'Exported card layout → {out}')
+            self.app.status.set(f'Koma exported to {out}')
 
     def import_panel(self):
         if not self.kf:
@@ -1083,18 +946,18 @@ class KomaWorkspace(SuiteWorkspace):
         try:
             img = images.load_png(Path(src), self.kf.image.palettes, 0, 0, warn)
         except (OSError, ValueError) as exc:
-            messagebox.showerror('Import panel', str(exc))
+            messagebox.showerror('Replace panel', reason(exc, 'The file is not a picture that the Editor can read.'))
             return
         if (img.width, img.height) != (w, h):
-            messagebox.showerror('Import panel', f'The PNG is {img.width}×{img.height}; panels are {w}×{h}.')
+            messagebox.showerror('Replace panel', f'The picture has to be {w}×{h} pixels. This one is {img.width}×{img.height}.')
             return
-        self.checkpoint('import panel')
+        self.checkpoint('replace panel')
         self.kf.set_panel_colours(self.panel, [v & 15 for v in img.pixels])
         self._dirty = True
         self._cache.pop(self.panel, None)
         self.refresh()
         self.app.update_dirty()
-        self.app.status.set(f'Imported panel {self.panel} from {src}' + (f' ({warn[0]})' if warn else ''))
+        self.app.status.set(f'Panel {self.panel + 1} replaced' + (f' ({warn[0]})' if warn else ''))
 
     # ------------------------------------------------------------ undo / apply
     def doc(self):
@@ -1148,29 +1011,25 @@ class KomaWorkspace(SuiteWorkspace):
 
     def apply(self):
         if not self.kf or not self.dirty:
-            self.app.status.set('Koma: nothing to apply.')
+            self.app.status.set('There are no changes to apply.')
             return
-        done = []
         if self._dirty:
             blob = self.kf.build()
             koma.parse(blob)                       # validate before writing
             self.app.root_data.write(self.path, blob)
             self._orig = blob
             self._dirty = False
-            done.append('koma.aar')
         if self._shape_dirty and self.cat:
             blob = self.cat.shapes.build()
             checked = kshape.ShapeTable.parse(blob)
             kshape.CardTable.parse(self.cat.cards.build(), checked)
             self.app.root_data.write_file(komacards.SHAPES, blob)
             self._shape_dirty = False
-            done.append('bin/kshape.bin')
         if self._cards_dirty and self.cat:
             blob = self.cat.cards.build()
             kshape.CardTable.parse(blob, self.cat.shapes)
             self.app.root_data.write_file(komacards.CARDS, blob)
             self._cards_dirty = False
-            done.append('bin/koma.bin')
             # Rebuild reverse card?move references from staged source bytes.
             if hasattr(self.app, '_move_xrefs'):
                 self.app._move_xrefs = None
@@ -1179,17 +1038,19 @@ class KomaWorkspace(SuiteWorkspace):
             if self.cat is not None:
                 problems = self._jpower.validate_cards(self.cat.cards.cards)
                 if problems:
-                    messagebox.showerror('J-Power', '; '.join(problems[:5]), parent=self.app)
+                    messagebox.showerror('Koma upgrades', '\n'.join(problems[:5]), parent=self.app)
                     return
             self.app.root_data.write_file(jpower.PATH, self._jpower.build())
             self._jpower_dirty = False
-            done.append(jpower.PATH)
         self.refresh()
         if hasattr(self.app, 'roster_browser'):
             self.app.roster_browser.refresh_from_staged()
         self.app.update_dirty()
-        self.app.status.set(f'Applied {self.path} → {" + ".join(done)} — Save (Ctrl+S) to write the files.')
+        self.app.status.set('Koma applied. Save (Ctrl+S) writes it.')
 
 
-def hx4(v):
-    return f'0x{v:04X}'
+def shape_problems(shape) -> list[str]:
+    """Panels a shape uses twice or not at all."""
+    used = [n for n in shape.cells if n]
+    return [f'Panel {n} is used twice.' for n in sorted(set(used)) if used.count(n) > 1] + [
+        f'Panel {n} is not used.' for n in range(1, shape.size + 1) if n not in used]

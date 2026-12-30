@@ -19,11 +19,11 @@ def main(root):
         assert w.scene_id==3
         assert w._variant_options.get(w.scene_variant.get())=='menu'
         w.scene_variant.set(next(s for s in w.variant_combo['values']
-                                 if 'Captured melonDS' in s))
+                                 if s=='Example with a deck'))
         w._scene_variant_changed()
         app.update()
         assert w._variant_options.get(w.scene_variant.get())=='captured'
-        assert w.scene_series.get()=='jp',w.scene_series.get()
+        assert w._series_code()=='jp',w.scene_series.get()
         assert len(w._scene_widgets)==8,len(w._scene_widgets)
         assert len(w._scene_extras)==12,len(w._scene_extras)
         assert len(w.layers)==5,len(w.layers)
@@ -55,14 +55,12 @@ def main(root):
         w._select_layer({'id':'widget:label:1'})
         assert w.selected_widget_id=='label:1'
         assert w._scene_text_id()==1
-        w._select_layer({'id':'runtime-chara:0'})
-        assert w._selected_runtime_character==0
-        assert w.selected_widget_id is None
-        # The art is linked but the original ALMT motion is not faked.
+        # The characters of the example deck are not shown; their files are in the file list.
         ch=screenextras.load_metadata()['snapshot']['characters'][0]
         assert ch['roster_name']=='op_b_01' and ch['character_index']==12
         assert app.root_data.exists(ch['resource_archive'])
         assert app.root_data.exists(ch['source_texture_archive'])
+        assert any(p.startswith(ch['resource_archive']) for p in w._scene_source_paths())
         # Return to selecting a genuine top-screen sprite and hand it to the
         # existing source-aware Sprite workspace (no in-memory file changes).
         w._select_layer({'id':'widget:info-icon'})
@@ -75,7 +73,7 @@ def main(root):
         app.update()
         assert len(w._scene_extras)==12
         w.scene_variant.set(next(x for x in w.variant_combo['values']
-                                 if 'TopMenu' in x and 'original constructor' in x))
+                                 if x=='Normal'))
         w._scene_variant_changed()
         app.update()
         assert len(w._scene_extras)==12,len(w._scene_extras)

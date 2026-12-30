@@ -57,8 +57,8 @@ def main():
         # The legacy Moves Tree is hidden under Roster mode to avoid repeated
         # archive decompression. Original BIN titles remain visible in Inspector.
         assert any('Clenched Fists Shot' in item for item in labels(app.inspector)), labels(app.inspector)
-        assert any('bin/chr_b_t.bin' in item for item in labels(app.inspector)), labels(app.inspector)
-        assert any('Open Koma card' in item for item in labels(app.inspector))
+        assert not any('.bin' in item for item in labels(app.inspector)), labels(app.inspector)
+        assert any('Open Koma' in item for item in labels(app.inspector))
         assert app.open_koma_card(59)
         tick(app)
 
@@ -70,7 +70,6 @@ def main():
         tick(app)
         assert app.move.id == s.resource_id and app.workspace == 'animation'
         assert any('Devil Bat Ghost' in item for item in labels(app.inspector)), labels(app.inspector)
-        assert any('bin/chr_s_t.bin' in item for item in labels(app.inspector))
         assert not app.root_data.dirty_files(), app.root_data.dirty_files()
         assert not app.almt_dirty and not ws.dirty
         assert not errors, '\n'.join(errors)

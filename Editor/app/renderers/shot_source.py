@@ -30,27 +30,17 @@ def draw_original_shot_sources(editor, vp, tick, info, hex_id):
             instances = tuple((i.animation_id, i.current_dx_q8,
                                i.current_dy_q8, i.age_updates, i.source_field)
                               for i in model.sprites)
-            if model.body_emissions:
-                info.append(f'shot #{ev.record_index}: {model.body_emissions} '
-                            '+0x10 repeat launches (source spacing; XY modeled)')
         else:
             layout = dynamicgeometry.handler1_child_placement_q8(
                 ev.record, editor.facing_left.get())
             if layout is None:
                 layout = tuple((rid, 0, 0) for rid in ev.directly_constructed_animations)
-                if ev.handler not in (0, 5):
-                    info.append(f'shot {ev.record_index}: angular child spacing '
-                                '(native DS floating-point math unavailable)')
-                if ev.handler == 0:
-                    info.append('handler00: original +0x0C launch ALMT; '
-                                'child XY held at authored shot anchor, native motion unavailable')
             instances = tuple((rid, x, y, age, 'birth source')
                               for rid, x, y in layout)
         for animation_id, dx_raw, dy_raw, child_age, field_role in instances:
             entry = editor._effect_moves.get(animation_id)
             if entry is None:
-                info.append(f'shot {ev.record_index}: ALMT {hex_id(animation_id, 6)} '
-                            f'{field_role} unavailable')
+                info.append(f'⚠ Projectile {ev.record_index + 1}: picture not found')
                 continue
             child, names, _path = entry
             shot_tick = effectlinks.effect_frame_tick(child, child_age)
@@ -89,11 +79,7 @@ def draw_original_shot_sources(editor, vp, tick, info, hex_id):
                         base=(source_base[0] + local[0], source_base[1] + local[1]),
                         names=nest_names)
                     count += 1
-        if ev.handler == 5:
-            info.append('handler05: original head ALMT only; '
-                        'live D-pad / 128-sample curved path NOT simulated')
         if editor.show_effect_marks.get():
             vp.text(launch_x, launch_y, '+', fill=T.WARN, font=T.MONO_SMALL)
     if count:
-        info.append(f'shot ALMT instances: {count} '
-                    '(original source visuals; NO contact/terrain/GX physics)')
+        info.append('Projectile at its starting point')

@@ -102,7 +102,7 @@ class SaveTransactionTests(unittest.TestCase):
         info.assert_called_once()
         self.assertEqual(calls[0],('save',None))
         self.assertEqual(calls[1],('dirty',))
-        self.assertTrue(calls[2][1].startswith('Saved 1 archive'))
+        self.assertTrue(calls[2][1].startswith('Saved 1 file'))
 
     def test_save_failure_does_not_mark_edits_saved(self):
         actor=fake_save_state()
@@ -178,7 +178,7 @@ class ResourceNavigationTests(unittest.TestCase):
         self.assertIsNone(actor.root_data)
         show.assert_not_called()
         actor.status.set.assert_called_once()
-        self.assertIn('No data root loaded',actor.status.set.call_args.args[0])
+        self.assertIn('No game folder is open',actor.status.set.call_args.args[0])
 
     def test_invalid_almt_does_not_activate_move_table(self):
         actor=SimpleNamespace(

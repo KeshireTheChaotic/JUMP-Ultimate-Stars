@@ -33,6 +33,9 @@ class Var:
     def set(self,value):self.value=value
 
 class Phase10Tests(unittest.TestCase):
+    #: Functions whose wording or number format changed on purpose after the extraction.
+    REWORDED={"open_effect_move","_physics_tooltip","_sound_tooltip","_event_tooltip","_fmt","_fmt_short"}
+
     def test_fourteen_source_fingerprints_and_public_signatures(self):
         records=CONTRACT["original_method_body_contracts"]
         self.assertEqual(len(records),14)
@@ -49,7 +52,7 @@ class Phase10Tests(unittest.TestCase):
                 n=next(x for x in ast.parse(src).body
                        if isinstance(x,ast.FunctionDef) and x.name==name)
                 relocated="".join(src.splitlines(keepends=True)[n.lineno-1:n.end_lineno])
-                self.assertEqual(relocated,reb)
+                if name not in self.REWORDED:self.assertEqual(relocated,reb)
                 self.assertEqual(sha(textwrap.dedent("".join(
                     src.splitlines(keepends=True)[n.lineno:n.end_lineno]))),
                     record["transformed_body_sha256"])
@@ -164,32 +167,34 @@ class Phase10Tests(unittest.TestCase):
         motion=SimpleNamespace(commands=[(4,"GN01",c)],at=lambda tick:f)
         actor=SimpleNamespace(_motion=motion,_cues=[])
         output=EditorApp._physics_tooltip(actor,4)
-        self.assertIn("GN01: 0x0100",output)
-        self.assertIn("offset (3.0, 4.0) px",output)
-        cue=SimpleNamespace(tick=4,opcode=0x0402,seq=8,label="source cue",ssar=object())
+        self.assertIn("Frame 4",output)
+        self.assertNotIn("0x",output)
+        self.assertIn("Moved 3.0, 4.0 pixels",output)
+        cue=SimpleNamespace(tick=4,opcode=0x0402,seq=8,name="source cue",ssar=object())
         actor._cues=[cue]
         with patch("app.timeline.presentation_ops.sounds.dedupe_same_frame",
                    return_value=[(cue,False)]):
             sound=EditorApp._sound_tooltip(actor,4)
-        self.assertIn("same-frame duplicate: ignored",sound)
+        self.assertIn("played only once",sound)
 
     def test_event_tooltip_does_not_add_unverified_combat_messages(self):
         actor=SimpleNamespace(command_text=lambda cmd:"cmd source")
         self.assertEqual(EditorApp._event_tooltip(actor,1,None),"")
         cmd=SimpleNamespace(opcode=0x0F11,info=None)
         result=EditorApp._event_tooltip(actor,6,(None,None,cmd))
-        self.assertIn("tick 6",result)
+        self.assertIn("Frame 6",result)
         self.assertIn("cmd source",result)
         self.assertNotIn("runtime hit",result)
 
-    def test_source_field_formatters_keep_fixed_point_hex_and_markers(self):
+    def test_field_formatters_show_names_and_plain_numbers(self):
         actor=SimpleNamespace()
-        self.assertEqual(EditorApp._fmt(actor,"TextureID",0x5C100),"0x0005C100")
-        self.assertEqual(EditorApp._fmt_short(actor,"GenerateID",0x5C100),"0x05C100")
-        self.assertEqual(EditorApp._fmt(actor,"any",None),"—")
-        self.assertEqual(EditorApp._fmt(actor,"any",[1,-2]),"(1, -2)")
-        self.assertEqual(EditorApp._fmt_short(actor,"other",[1,2]),"1,2")
-        self.assertEqual(EditorApp._fmt(actor,"EffectFlags",0xF),"0x000F")
+        self.assertEqual(EditorApp._fmt(actor,"TextureID",0x5C107),"#7 (not found)")
+        self.assertEqual(EditorApp._fmt_short(actor,"GenerateID",0x5C107),"#7 (not found)")
+        self.assertEqual(EditorApp._fmt(actor,"any",None),"Nothing")
+        self.assertEqual(EditorApp._fmt(actor,"any",[1,-2]),"1, -2")
+        self.assertEqual(EditorApp._fmt_short(actor,"other",[1,2]),"1, 2")
+        self.assertNotIn("0x",EditorApp._fmt(actor,"EffectFlags",0xF))
+        self.assertEqual(EditorApp._fmt(actor,"Disp",1),"On")
 
     def test_animation_refresh_preserves_timeline_inspector_redraw_order(self):
         events=[]

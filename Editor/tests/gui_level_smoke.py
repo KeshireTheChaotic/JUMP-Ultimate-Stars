@@ -67,14 +67,15 @@ def main():
             assert w.stage.members.get('cam')
             path = w.stage.members['cam']
             original = app.root_data.read(path)
-            w.sel_overlay = 'cam'
             w.refresh_inspector()
-            with patch('app.workspaces.level.simpledialog.askstring',
-                       return_value='1, -200, -250'):
-                w._edit_camera_point()
+            # speed, four limits, then the screen centre of each point (stored negated)
+            with patch('app.workspaces.level.ask_numbers',
+                       return_value=[1, 255, 288, 768, 799, 432, 400, 200, 250, 592, 656, 592, 400]):
+                w._edit_camera()
             assert w.camera_dirty
             self_cam = StageCamera.parse(w._camera_bytes)
             assert self_cam.vertices[1] == (-200, -250)
+            assert self_cam.header_pairs == StageCamera.parse(original).header_pairs
             app.undo()
             assert w._camera_bytes == original and not w.camera_dirty
             app.redo()
@@ -88,7 +89,7 @@ def main():
                 new = DataRoot(Path(out_tmp)).read(w.sel_layer.atm_path)
                 assert altm.parse(new).get(0, 0) == w.brush
             assert app.root_data.read(path) != original
-            print('OK: Level ALTM + camera source edit → undo/redo → Apply → Save → reload')
+            print('OK: Level tiles + camera edit → undo/redo → Apply → Save → reload')
         finally:
             app.destroy()
 

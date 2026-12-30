@@ -23,9 +23,9 @@ def rebind(s,static=False):
             lines[i]=lines[i][:a]+"editor"+lines[i][b:]
     return "".join(lines)
 class Phase11Tests(unittest.TestCase):
-    def test_six_exact_source_fingerprints_and_static_descriptor_compatibility(self):
+    def test_four_exact_source_fingerprints_and_static_descriptor_compatibility(self):
         records=CONTRACT["original_method_body_contracts"]
-        self.assertEqual(len(records),6)
+        self.assertEqual(len(records),4)  # the two helpers of the text editors are gone
         src=(ROOT/"app/editor.py").read_text("utf8")
         cls=next(n for n in ast.parse(src).body if isinstance(n,ast.ClassDef) and n.name=="EditorApp")
         curr={n.name:n for n in cls.body if isinstance(n,ast.FunctionDef)}
@@ -133,35 +133,5 @@ class Phase11Tests(unittest.TestCase):
         self.assertEqual(EditorApp._int("not-integer",7),7)
         self.assertEqual(EditorApp._int("08",7),7)
         self.assertEqual(EditorApp._int("",7),7)
-
-    def test_notetrack_original_binary_roundtrip_and_edit(self):
-        key=notetrack.NoteKey(4,[notetrack.Command.from_values(0x0100,[1])])
-        original=notetrack.NoteTrack([key],b"\xAA\xBB").build()
-        unchanged=EditorApp.text_to_notes("4 0x0100 1 # original command",original)
-        self.assertEqual(unchanged,original)
-        changed=EditorApp.text_to_notes("4 0x0100 0",original)
-        self.assertNotEqual(changed,original)
-        parsed=notetrack.parse(changed)
-        self.assertEqual(parsed.keys[0].commands[0].values(),[0])
-        # Source parser intentionally drops pre-existing padding for modified text.
-        self.assertEqual(parsed.tail,b"")
-
-    def test_notetrack_preserves_unknown_opcode_raw_args(self):
-        orig=notetrack.NoteTrack([]).build()
-        text="2 0x7F7F hex:ABCD\n3 -\n4 0x0402 3"
-        result=EditorApp.text_to_notes(text,orig)
-        parsed=notetrack.parse(result)
-        self.assertEqual([k.tick for k in parsed.keys],[2,3,4])
-        self.assertEqual(parsed.keys[0].commands[0].args,b"\xAB\xCD")
-        self.assertEqual(parsed.keys[1].commands,[])
-        self.assertEqual(parsed.keys[2].commands[0].opcode,0x0402)
-
-    def test_almt_hint_source_kinds_remain_readable_and_type_exact(self):
-        with patch("app.inspectors.value_hint.almt.value_kind",side_effect=
-                   ["s16x2","s16x4","u32x3","int"]):
-            self.assertEqual(EditorApp._value_hint("first"),"JSON list [x, y]")
-            self.assertEqual(EditorApp._value_hint("second"),"JSON list [x0, y0, x1, y1]")
-            self.assertEqual(EditorApp._value_hint("third"),"JSON list of 3 u32 values")
-            self.assertIn("hex allowed",EditorApp._value_hint("last"))
 
 if __name__=="__main__":unittest.main()

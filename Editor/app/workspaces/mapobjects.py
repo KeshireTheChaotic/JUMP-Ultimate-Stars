@@ -1,24 +1,28 @@
-"""Bottom-ribbon object editor for verified stage .mob/.bin field offsets."""
+"""Editor for the objects of a stage (fields and offsets: jus_formats.stageauthoring)."""
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 
 from jus_formats.stageauthoring import StageObjects
-from jus_formats.stagephysics import COLLIDER_TYPES
-from .. import theme as T
+from .. import stage_copy, theme as T
+
+class _Entry(ValueError):
+    """A typing error, worded for the user."""
+
 
 GROUPS = (
-    ('spawns', 'Spawners & item settings', ('spawner', 'itemweights', 'itemjpower', 'itemcategory', 'item', 'symbol')),
-    ('triggers', 'Triggers & gimmicks', ('trigger', 'gimmick', 'gimmick-visual')),
-    ('collisions', 'Colliders & wall records', ('stage-tail', 'collider', 'wallhp')),
-    ('physics', 'Moving platforms & paths', ('floor', 'floor-shape', 'path', 'conveyor')),
+    ('spawns', 'Items and J-Symbols', ('spawner', 'itemweights', 'itemjpower', 'itemcategory', 'item', 'symbol')),
+    ('triggers', 'Switches and hazards', ('trigger', 'gimmick', 'gimmick-visual')),
+    ('collisions', 'Collision areas and walls', ('collider', 'wallhp')),
+    ('physics', 'Moving platforms', ('floor', 'floor-shape', 'path', 'conveyor')),
     ('grips', 'Grip points', ('grip',)),
 )
 
 
 class MapObjectsPanel(ttk.Frame):
-    """Editors modify staged bytes, never the game data root until Apply."""
+    """Changes stay in the Editor until Apply and Save."""
+    EMPTY = 'Choose an object in the list or in the stage.'
 
     def __init__(self, workspace, parent):
         super().__init__(parent)
@@ -26,17 +30,7 @@ class MapObjectsPanel(ttk.Frame):
         self.model = StageObjects()
         self.selected: tuple[str, int] | None = None
         self.fields: dict[str, tk.StringVar] = {}
-        controls = ttk.Frame(self)
-        controls.pack(side='top', fill='x', padx=6, pady=(4, 0))
-        for title, var in (('Markers', workspace.preview_markers),
-                           ('Dotted paths', workspace.preview_paths),
-                           ('Colliders', workspace.preview_collisions)):
-            ttk.Checkbutton(controls, text=title, variable=var,
-                            command=lambda: workspace.view.redraw()).pack(side='left', padx=5)
-        ttk.Checkbutton(controls, text='AI routes', variable=workspace.show_ai_nav,
-                        command=workspace.ai_nav_changed).pack(side='left', padx=5)
-        ttk.Button(controls, text='Frame all objects', command=workspace.frame_all_objects).pack(
-            side='right', padx=(8, 0))
+        self._shown: dict[str, str] = {}
         listing = ttk.Frame(self)
         listing.pack(side='left', fill='both', expand=True, padx=6, pady=5)
         self.tree = ttk.Treeview(listing, columns=('position',), show='tree headings', height=7)
@@ -51,17 +45,16 @@ class MapObjectsPanel(ttk.Frame):
         self.tree.bind('<<TreeviewSelect>>', self._selected)
         side = ttk.Frame(self, width=int(260 * workspace.k))
         side.pack(side='right', fill='y', padx=6, pady=5)
-        self.header = ttk.Label(side, text='Select an object in the map ribbon.', font=T.UI_BOLD)
+        self.header = ttk.Label(side, text=self.EMPTY, font=T.UI_BOLD, wraplength=int(240 * workspace.k))
         self.header.pack(fill='x', pady=3)
         self.detail = ttk.Frame(side)
         self.detail.pack(fill='x', expand=False)
         actions = ttk.Frame(side)
         actions.pack(fill='x', pady=4)
-        ttk.Button(actions, text='Update object', command=self.commit).pack(side='left', padx=(0, 6))
-        ttk.Button(actions, text='Clone record', command=self.clone).pack(side='left')
-        ttk.Label(side, text='Editing uses verified byte offsets. Cloning is experimental: '
-                  'test on a fresh save in melonDS before relying on new objects.',
-                  wraplength=int(235 * workspace.k), style='Toolbar.TLabel').pack(fill='x', pady=6)
+        ttk.Button(actions, text='Change', command=self.commit).pack(side='left', padx=(0, 6))
+        copy = ttk.Button(actions, text='Duplicate', command=self.clone)
+        copy.pack(side='left')
+        T.Tooltip(copy, 'Add a copy of this object to the stage. Test it in the game: added objects are not proven to work.')
         self.pack(fill='both', expand=True)
 
     def load(self, mob: bytes | None, geo: bytes | None):
@@ -72,14 +65,16 @@ class MapObjectsPanel(ttk.Frame):
     def refresh(self, select=None):
         sel = select if select is not None else self.selected
         self.tree.delete(*self.tree.get_children())
+        records = [r for r in self.model.records() if r.kind not in stage_copy.HIDDEN_KINDS]
         for group, title, kinds in GROUPS:
-            entries = [rec for rec in self.model.records() if rec.kind in kinds]
+            entries = [rec for rec in records if rec.kind in kinds]
             parent = self.tree.insert('', 'end', f'group:{group}', text=f'{title} ({len(entries)})', open=True)
             for item in entries:
                 iid = f'{item.kind}:{item.index}'
                 fields = self.model.fields(item.kind, item.index)
-                xy = f'({fields["x"]}, {fields["y"]})' if 'x' in fields and 'y' in fields else '—'
-                self.tree.insert(parent, 'end', iid, text=item.label, values=(xy,))
+                xy = (f'{stage_copy.number(fields["x"])}, {stage_copy.number(fields["y"])}'
+                      if 'x' in fields and 'y' in fields else '')
+                self.tree.insert(parent, 'end', iid, text=stage_copy.title(self.model, item.kind, item.index), values=(xy,))
         if sel and self.tree.exists(f'{sel[0]}:{sel[1]}'):
             self.tree.selection_set(f'{sel[0]}:{sel[1]}')
             self.tree.see(f'{sel[0]}:{sel[1]}')
@@ -104,70 +99,91 @@ class MapObjectsPanel(ttk.Frame):
         for child in self.detail.winfo_children():
             child.destroy()
         self.fields = {}
+        self._shown = {}
         if not self.selected:
-            self.header.configure(text='Select an object in the map ribbon.')
+            self.header.configure(text=self.EMPTY)
             return
         kind, i = self.selected
-        self.header.configure(text=f'{kind.capitalize()} #{i}')
-        for row, (name, value) in enumerate(self.model.fields(kind, i).items()):
-            ttk.Label(self.detail, text=name.replace('_', ' ').title()).grid(
-                row=row, column=0, sticky='w', pady=2, padx=(0, 6))
-            if kind == 'collider' and name == 'type_id':
-                # Traced collider types (stagephysics.COLLIDER_TYPES, overlay-6 grid sweep)
-                choices = [f'{t} {v[0]}' for t, v in COLLIDER_TYPES.items()]
-                var = tk.StringVar(value=next((c for c in choices if c.split()[0] == str(value)), str(value)))
-                entry = ttk.Combobox(self.detail, textvariable=var, values=choices, state='readonly', width=26)
+        self.header.configure(text=stage_copy.title(self.model, kind, i))
+        gimmick = self.model.m.gimmicks[i].type_id if kind in ('trigger', 'gimmick', 'gimmick-visual') else None
+        row = 0
+        for name, value in self.model.fields(kind, i).items():
+            caption = stage_copy.field(name, gimmick)
+            if caption is None:
+                continue
+            ttk.Label(self.detail, text=caption).grid(row=row, column=0, sticky='w', pady=2, padx=(0, 6))
+            choices = stage_copy.choices(name)
+            text = choices.get(value, str(value)) if choices else stage_copy.number(value)
+            var = tk.StringVar(value=text)
+            if choices:
+                entry = ttk.Combobox(self.detail, textvariable=var, values=list(choices.values()), state='readonly', width=26)
                 entry.bind('<<ComboboxSelected>>', lambda _e: self.commit())
             else:
-                var = tk.StringVar(value=str(value))
                 entry = ttk.Entry(self.detail, textvariable=var, width=13)
                 entry.bind('<Return>', lambda _e: self.commit())
             entry.grid(row=row, column=1, sticky='ew', pady=2)
             self.fields[name] = var
-        if kind in ('stage-tail', 'itemcategory', 'gimmick-visual'):
-            r = len(self.model.fields(kind, i))
-            ttk.Label(self.detail, text=(
-                'These are source-preserved raw fields. Byte offsets are verified, but the '
-                'native effect of every value is not established; edit deliberately and '
-                'test the resulting game data.'),
-                wraplength=int(240 * self.ws.k), justify='left',
-                style='Toolbar.TLabel').grid(row=r, column=0, columnspan=2, sticky='w', pady=(4, 0))
+            self._shown[name] = text
+            row += 1
+        text = self._note(kind, i, gimmick)
+        if text:
+            ttk.Label(self.detail, text=text, wraplength=int(240 * self.ws.k), justify='left',
+                      style='Muted.TLabel').grid(row=row, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        what = {'floor': 'Stand on it now', 'trigger': 'Hit it now', 'gimmick': 'Hit it now', 'wallhp': 'Hit it now'}.get(kind)
+        if what:
+            tests = ttk.Frame(self.detail)
+            tests.grid(row=row + 1, column=0, columnspan=2, sticky='w', pady=(6, 0))
+            ttk.Button(tests, text=what, command=lambda: self.ws.preview_hit(kind, i)).pack(side='left')
+            ttk.Button(tests, text='Clear', command=self.ws.clear_preview_hits).pack(side='left', padx=4)
+            T.Tooltip(tests.winfo_children()[0], 'Show in the preview what happens from this frame on. The stage does not change.')
+        self.detail.columnconfigure(1, weight=1)
+
+    def _note(self, kind, i, gimmick):
         if kind == 'collider':
             box = self.model.g.collision_boxes[i]
-            t = COLLIDER_TYPES.get(box.type_id)
-            r = len(self.model.fields(kind, i))
-            if t:
-                solid = ', '.join(n for n, on in zip(('sides', 'top', 'below'), t[1:4]) if on) or 'none'
-                text = (f'{t[0]}: {t[6]}\nSolid: {solid}' + (' · one-way' if t[4] else '') +
-                        ('' if t[5] else ' · not in grid') + f' · evidence {t[7]}')
-            else:
-                text = f'Type {box.type_id} is not used by the game.'
+            text = stage_copy.COLLIDERS.get(box.type_id, ('', ''))[1]
             if box.wall_index >= 0:
-                text += (f'\nMoving platform #{box.wall_index}' if box.type_id == 12 else
-                         f'\nWall record #{box.wall_index}')
-            if box.flag_names:
-                text += '\nFlags: ' + '; '.join(box.flag_names)
-            text += '\nEdits rewrite the 16 px movement grid cells this collider owns.'
-            ttk.Label(self.detail, text=text, wraplength=int(240 * self.ws.k), justify='left',
-                      style='Toolbar.TLabel').grid(row=r, column=0, columnspan=2, sticky='w', pady=(4, 0))
-        self.detail.columnconfigure(1, weight=1)
+                text += (f' It belongs to moving platform {box.wall_index + 1}.' if box.type_id == 12 else
+                         f' It belongs to wall {box.wall_index + 1}.')
+            return text
+        if kind in ('trigger', 'gimmick'):
+            return stage_copy.GIMMICKS.get(gimmick, ('', ''))[1]
+        return stage_copy.UNSURE if kind in ('itemcategory', 'itemweights', 'itemjpower', 'gimmick-visual') else ''
+
+    def _values(self, kind, i):
+        """All stored values, with the changed ones read from the form."""
+        values = dict(self.model.fields(kind, i))
+        for name, var in self.fields.items():
+            text = var.get().strip()
+            if text == self._shown[name]:
+                continue
+            choices = stage_copy.choices(name)
+            if choices:
+                values[name] = next((n for n, caption in choices.items() if caption == text), values[name])
+                continue
+            try:                                   # positions are kept in steps of 1/256 pixel
+                values[name] = round(float(text) * 256) / 256 if isinstance(values[name], float) else int(text)
+            except ValueError:
+                raise _Entry(f'{stage_copy.field(name)}: enter a number.') from None
+        return values
 
     def commit(self):
         if not self.selected:
             return
         kind, i = self.selected
-        values = {key: var.get() for key, var in self.fields.items()}
         try:
+            values = self._values(kind, i)
             trial = StageObjects(*self.model.snapshot())
             trial.edit(kind, i, values)
         except (ValueError, IndexError, OverflowError) as exc:
-            messagebox.showerror('Stage object', str(exc))
+            messagebox.showerror('Stage object', str(exc) if isinstance(exc, _Entry) else
+                                 'A value is too large or too small for the game.')
             return
         if trial.snapshot() == self.model.snapshot():
             return
-        self.ws.checkpoint_objects('edit stage ' + kind)
+        self.ws.checkpoint_objects('change stage object')
         self.model = trial
-        self.ws.objects_changed(f'Edited {kind} #{i} (Apply, then Save).')
+        self.ws.objects_changed(f'{stage_copy.title(self.model, kind, i)} changed. Apply to keep it.')
         self.refresh(select=(kind, i))
 
     def clone(self):
@@ -175,20 +191,19 @@ class MapObjectsPanel(ttk.Frame):
             return
         kind, i = self.selected
         if kind not in ('item', 'grip', 'floor', 'trigger', 'gimmick', 'collider'):
-            self.ws.app.status.set('Cloning is supported for objects, colliders, platforms and spawn points.')
+            self.ws.app.status.set('This entry cannot be duplicated.')
             return
         try:
             trial = StageObjects(*self.model.snapshot())
             new_index = trial.clone(kind, i)
-        except (ValueError, IndexError, OverflowError) as exc:
-            messagebox.showerror('Clone stage object', str(exc))
+        except (ValueError, IndexError, OverflowError):
+            messagebox.showerror('Duplicate', 'This object cannot be duplicated.')
             return
-        if not messagebox.askyesno('Experimental structural edit',
-              'Clone the full existing record and change stage object counts/offsets? '
-              'This changes gameplay and has not been validated in an emulator. '
-              'Back up the stage archive before saving.'):
+        if not messagebox.askyesno('Duplicate',
+              f'Add a copy of {stage_copy.title(self.model, kind, i)}?\n'
+              'Added objects are not proven to work in the game, so test the stage afterwards.'):
             return
-        self.ws.checkpoint_objects('clone stage ' + kind)
+        self.ws.checkpoint_objects('duplicate stage object')
         self.model = trial
-        self.ws.objects_changed(f'Cloned {kind} #{i} as #{new_index}. Test a fresh save in melonDS.')
+        self.ws.objects_changed(f'{stage_copy.title(self.model, kind, new_index)} added. Test it in the game.')
         self.refresh(select=(kind, new_index))

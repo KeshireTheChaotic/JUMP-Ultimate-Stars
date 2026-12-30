@@ -1,19 +1,18 @@
 """Original-source R08 phase7 timeline implementation, no fabricated state."""
 from __future__ import annotations
-import json
+import copy
 import tkinter as tk
 from tkinter import messagebox
-from app.dialogs import TrackDialog
+from app import event_copy
 from app.note_event_editor import NoteEventEditor
 from app.parsing import parse_int
-from jus_formats import almt,eventops,notetrack
+from app.ui_copy import field_label, part_name
+from app.problems import reason
+from jus_formats import almt,notetrack
 
 def command_text(editor, c: notetrack.Command, short=False):
-    text = c.text()
-    if c.opcode == 0x0300:
-        v = c.values()
-        if v:
-            text += f'  — {eventops.chara_action_text(v)}'
+    labels = event_copy.marker_labels(getattr(editor, 'move', None))
+    text = event_copy.describe(c, labels)
     if c.opcode in (0x0400, 0x0401, 0x0402) and editor._sounds is not None:
         v = c.values()
         if v:
@@ -24,30 +23,14 @@ def command_text(editor, c: notetrack.Command, short=False):
                 c.opcode, v[0], editor.container, form=deployed_size,
                 card_index=editor._sound_koma_card if deployed_size is not None else None)
             if cue.ssar is not None:
-                text += f' = {cue.label}'
+                text = f'{event_copy.name(c.opcode)}: {cue.label}'
             elif cue.evidence == 'Unknown':
-                text += f'  (unresolved: {cue.note})'
+                text += ' (depends on the deployed Koma)' if c.opcode == 0x0402 else ' (sound not found)'
             else:
-                text += f'  (silent: {cue.note})'
+                text += ' (silent)'
     if short and len(text) > 48:
         text = text[:46] + '…'
     return text
-
-
-def notes_to_text(editor, raw: bytes):
-    nt = notetrack.parse(raw)
-    lines = ['# tick opcode args...   (one command per line; same tick = same key)',
-             '# args are the decoded values; unknown opcodes take hex bytes: tick 0xNNNN hex:aabb']
-    for k in nt.keys:
-        for c in k.commands:
-            v = c.values()
-            args = ' '.join(str(x) for x in v) if v is not None else 'hex:' + c.args.hex()
-            lines.append(f'{k.tick} 0x{c.opcode:04X} {args}    # {editor.command_text(c)}')
-        if not k.commands:
-            lines.append(f'{k.tick} -')
-    if nt.tail:
-        lines.append(f'# tail {nt.tail.hex()}')
-    return '\n'.join(lines)
 
 
 def _track(editor, sel=None):
@@ -72,17 +55,39 @@ def _track_done(editor, label='edit track', snap=None):
 
 
 def edit_track(editor):
+    """Events open in their window; every other property is edited in the Inspector."""
     tr = editor._track()
     if tr is None:
-        editor.status.set('Select a track in the timeline first.')
+        editor.status.set('Select a property in the timeline first.')
         return
-    ni = editor.sel_track[0]
     if tr.field == 'NoteTrack':
-        editor._note_dialog(ni, tr, editor.tick)
+        editor._note_dialog(editor.sel_track[0], tr, editor.tick)
         return
-    snap = editor._almt_snapshot()
-    TrackDialog(editor, editor.almt, editor.move, ni, tr, lambda: editor._track_done('edit track', snap),
-                editor.notes_to_text, editor.text_to_notes)
+    editor.refresh_inspector(focus_value=True)
+
+
+def toggle_keyed(editor):
+    """Switch a property between one value for the whole animation and keys over time."""
+    tr = editor._track()
+    if tr is None or tr.opaque:
+        return
+    value = copy.deepcopy(editor._active_value(tr, editor.tick))
+    if tr.keyed and len(tr.keys) > 1 and not messagebox.askyesno(
+            'Use one value', f'Keep the value at frame {editor.tick} for the whole animation '
+                             f'and remove {len(tr.keys)} keys?'):
+        return
+    if value is None:
+        from app.inspectors.track_controls import default_value
+        value = default_value(tr.field)
+    editor.checkpoint('change over time' if not tr.keyed else 'use one value')
+    if tr.keyed:
+        tr.keyed, tr.value, tr.keys = False, value, []
+        editor.sel_key = None
+    else:
+        tr.keyed, tr.value, tr.keys = True, None, [almt.Key(0, value)]
+        editor.sel_key = 0
+    tr.touch()
+    editor._track_done()
 
 
 def add_track(editor):
@@ -97,8 +102,9 @@ def delete_track(editor):
     if tr is None:
         return
     ni, ti = editor.sel_track
-    if messagebox.askyesno('Delete track', f'Delete {editor.almt.node_names[ni]} / {tr.field}?'):
-        editor.checkpoint('delete track')
+    if messagebox.askyesno('Remove property', f'Remove "{field_label(tr.field)}" from '
+                                              f'{part_name(editor.almt.node_names[ni])}?'):
+        editor.checkpoint('remove property')
         del editor.move.nodes[ni].tracks[ti]
         if not editor.move.nodes[ni].tracks and ni != 0:
             editor.move.nodes[ni] = None
@@ -121,13 +127,14 @@ def _active_value(editor, tr, tick):
 def add_key_at_playhead(editor):
     tr = editor._track()
     if tr is None or not editor.move:
-        editor.status.set('Select a keyed track first (click its name in the timeline).')
+        editor.status.set('Select a property first: click its name in the timeline.')
         return
     if tr.field == 'NoteTrack':
         editor.add_note_event()
         return
     if tr.opaque or not tr.keyed:
-        editor.status.set(f'{tr.field} is static; edit its value in the Inspector.')
+        editor.status.set(f'{field_label(tr.field)} has one value for the whole animation. '
+                          'Change it in the Inspector, or choose Change over time.')
         return
     if any(k.tick == editor.tick for k in tr.keys):
         editor.sel_key = editor.tick
@@ -137,8 +144,8 @@ def add_key_at_playhead(editor):
     if value is None:
         kind = almt.value_kind(tr.field)
         value = [0, 0] if kind == 's16x2' else [0, 0, 0, 0] if kind == 's16x4' else 0
-    editor.checkpoint(f'add {tr.field} key')
-    tr.keys.append(almt.Key(editor.tick, json.loads(json.dumps(value))))
+    editor.checkpoint(f'add key: {field_label(tr.field)}')
+    tr.keys.append(almt.Key(editor.tick, copy.deepcopy(value)))
     tr.keys.sort(key=lambda k: k.tick)
     tr.touch()
     editor.sel_key = editor.tick
@@ -153,14 +160,14 @@ def delete_selected_key(editor):
     if tr.field == 'NoteTrack' and tr.opaque:
         nt = notetrack.parse(tr.encoded())
         n = sum(len(k.commands) for k in nt.keys if k.tick == t)
-        if n > 1 and not messagebox.askyesno('Delete events', f'Delete all {n} events at tick {t}?'):
+        if n > 1 and not messagebox.askyesno('Delete events', f'Delete all {n} events at frame {t}?'):
             return
         editor.checkpoint('delete events')
         nt.keys = [k for k in nt.keys if k.tick != t]
         tr.raw = nt.build()
         tr.touch()
     elif tr.keyed and not tr.opaque:
-        editor.checkpoint(f'delete {tr.field} key')
+        editor.checkpoint(f'delete key: {field_label(tr.field)}')
         tr.keys = [k for k in tr.keys if k.tick != t]
         tr.touch()
     else:
@@ -169,22 +176,23 @@ def delete_selected_key(editor):
     editor._track_done()
 
 
-def set_key(editor, tick_text, value_text):
+def set_key(editor, tick_text, value):
+    from app.inspectors.track_controls import validate_value
     tr = editor._track()
     if tr is None:
         return
     try:
-        value = TrackDialog.parse_value(value_text, tr.field)
+        validate_value(tr.field, value)
         if tr.keyed:
             new_tick = parse_int(tick_text)
             if not 0 <= new_tick <= 0xFFFE:
-                raise ValueError('tick must be 0–65534')
+                raise ValueError('The frame must be between 0 and 65534.')
             if new_tick != editor.sel_key and any(k.tick == new_tick for k in tr.keys):
-                raise ValueError(f'{tr.field} already has a key at tick {new_tick}')
-    except (ValueError, json.JSONDecodeError) as exc:
-        messagebox.showerror('Key', str(exc))
+                raise ValueError(f'There is already a key at frame {new_tick}.')
+    except ValueError as exc:
+        messagebox.showerror('Key', reason(exc, 'These values cannot be stored.'))
         return
-    editor.checkpoint(f'set {tr.field}')
+    editor.checkpoint(f'change {field_label(tr.field)}')
     if not tr.keyed:
         tr.value = value
     else:
@@ -229,8 +237,8 @@ def _note_dialog(editor, ni, track, tick, operation='edit'):
         if not any(existing is track for existing in node.tracks):
             editor.almt.field_index('NoteTrack')
             node.tracks.append(track)
-        editor._track_done('edit NoteTrack events', snap)
-    NoteEventEditor(editor, editor.almt.node_names[ni], track, editor.move.duration,
+        editor._track_done('edit events', snap)
+    NoteEventEditor(editor, part_name(editor.almt.node_names[ni]), track, editor.move.duration,
                     initial_tick=max(0, min(editor.move.duration, tick)),
                     operation=operation, format_command=editor.command_text, on_done=commit_changes)
 
@@ -240,7 +248,7 @@ def edit_note_events(editor):
     if track is not None:
         editor._note_dialog(ni, track, editor.tick)
     else:
-        messagebox.showinfo('NoteTrack', 'No NoteTrack on this move. Use “⚑ Event” to create one.')
+        messagebox.showinfo('Events', 'This animation has no events yet. Choose “⚑ Event” to add one.')
 
 
 def add_note_event(editor):
@@ -291,7 +299,7 @@ def _timeline_move_key(editor, row, start, end):
         moving = [k for k in nt.keys if k.tick == start]
         if not moving:
             return False
-        editor.checkpoint('retime events')
+        editor.checkpoint('move events')
         target = next((k for k in nt.keys if k.tick == end), None)
         if target is not None:
             target.commands.extend(c for k in moving for c in k.commands)
@@ -303,9 +311,9 @@ def _timeline_move_key(editor, row, start, end):
         tr.raw = nt.build()
     else:
         if any(k.tick == end for k in tr.keys):
-            editor.status.set(f'{tr.field} already has a key at tick {end}.')
+            editor.status.set(f'{field_label(tr.field)} already has a key at frame {end}.')
             return False
-        editor.checkpoint(f'retime {tr.field} key')
+        editor.checkpoint(f'move key: {field_label(tr.field)}')
         for k in tr.keys:
             if k.tick == start:
                 k.tick = end
@@ -313,7 +321,7 @@ def _timeline_move_key(editor, row, start, end):
     tr.touch()
     editor.sel_track, editor.sel_key = row['sel'], end
     editor._track_done()
-    editor.status.set(f'Moved {tr.field} key {start} → {end}')
+    editor.status.set(f'{field_label(tr.field)}: moved from frame {start} to {end}')
     return True
 
 
@@ -328,22 +336,24 @@ def _timeline_context(editor, e, row, tick, key_tick):
             editor.set_tick(min(tick, editor.move.duration))
         editor.refresh_inspector()
         if row.get('kind') == 'events':
-            menu.add_command(label=f'Add event at tick {editor.tick}', command=editor.add_note_event)
+            menu.add_command(label=f'Add event at frame {editor.tick}', command=editor.add_note_event)
             menu.add_command(label='Edit events…', command=editor.edit_note_events)
             if key_tick is not None:
-                menu.add_command(label=f'Delete events at tick {key_tick}', command=editor.delete_selected_key)
+                menu.add_command(label=f'Delete events at frame {key_tick}', command=editor.delete_selected_key)
         elif tr is not None and tr.keyed and not tr.opaque:
-            menu.add_command(label=f'Add key at tick {editor.tick}', command=editor.add_key_at_playhead)
+            menu.add_command(label=f'Add key at frame {editor.tick}', command=editor.add_key_at_playhead)
             if key_tick is not None:
-                menu.add_command(label=f'Delete key at tick {key_tick}', command=editor.delete_selected_key)
+                menu.add_command(label=f'Delete key at frame {key_tick}', command=editor.delete_selected_key)
         menu.add_separator()
-        menu.add_command(label='Edit track as text…', command=editor.edit_track)
-        menu.add_command(label='Delete track', command=editor.delete_track)
+        if tr is not None and not tr.opaque:
+            menu.add_command(label='Use one value for the whole animation' if tr.keyed else 'Change over time',
+                             command=lambda: toggle_keyed(editor))
+        menu.add_command(label='Remove property', command=editor.delete_track)
     else:
         if tick is not None:
             editor.set_tick(min(tick, editor.move.duration if editor.move else 0))
-        menu.add_command(label='Add track…', command=editor.add_track)
-        menu.add_command(label=f'Add NoteTrack event at tick {editor.tick}', command=editor.add_note_event)
+        menu.add_command(label='Add property…', command=editor.add_track)
+        menu.add_command(label=f'Add event at frame {editor.tick}', command=editor.add_note_event)
     menu.add_separator()
     menu.add_command(label='Expand all groups', command=lambda: editor._set_collapsed(set()))
     menu.add_command(label='Collapse all groups',

@@ -33,8 +33,9 @@ try:
     panel.load(mob_fixture(),bin_fixture())
     registered={k for _,_,items in GROUPS for k in items}
     expect={
-        'itemweights':6,'itemjpower':7,'itemcategory':6,
-        'floor-shape':5,'gimmick-visual':2,'stage-tail':3
+        # only values with a known meaning are shown; the others are kept unchanged
+        'itemweights':6,'itemjpower':7,'itemcategory':3,
+        'floor-shape':5,'gimmick-visual':1
     }
     for kind,fields in expect.items():
         assert kind in registered,(kind,registered)
@@ -46,12 +47,7 @@ try:
         for key,var in panel.fields.items():
             assert var.get()!='',(kind,key)
     assert any(panel.tree.exists('itemweights:0') for _ in [0])
-    panel.selected=('stage-tail',0)
-    panel._render()
-    panel.fields['raw_u16_0'].set('512')
-    panel.fields['raw_u16_2'].set('576')
-    panel.commit()
-    assert panel.model.g.trailing_source_words==(512,576,0)
+    assert not panel.tree.exists('stage-tail:0')
     panel.selected=('gimmick-visual',0)
     panel._render()
     panel.fields['variant'].set('5')

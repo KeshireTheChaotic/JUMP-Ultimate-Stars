@@ -358,8 +358,8 @@ def piece_from_image(img: IndexedImage, p: Piece, palettes, warnings: list[str] 
             cols.append(nearest_in_bank(palettes, bank, v))
             remapped += 1
     if remapped and warnings is not None:
-        warnings.append(f'piece at ({p.x},{p.y}) {w}x{h}: {remapped} pixels from other palette '
-                        f'banks mapped to bank {bank}')
+        warnings.append(f'{remapped} pixels of the piece at {p.x}, {p.y} have colours of another palette. '
+                        f'The nearest colours of palette {bank} were used.')
     newp = Piece(p.index, p.x, p.y, (p.attr & 0x00FF) | (bank << 8))
     cols = flip(cols, w, h, newp.hflip, newp.vflip)    # flip is its own inverse
     return newp, cols
@@ -445,7 +445,7 @@ def build_charstream_frame(img: IndexedImage, frame: Frame, frame_number: int, p
     if not pieces or not covered(img, pieces):
         pieces = auto_layout(img)
         if warnings is not None:
-            warnings.append(f'frame {frame_number}: piece layout regenerated ({len(pieces)} pieces)')
+            warnings.append(f'Frame {frame_number} was divided into {len(pieces)} new pieces.')
     data = bytearray()
     out_pieces = []
     for p in pieces:
@@ -474,7 +474,7 @@ def build_tile_frames(images: list[IndexedImage], frames: list[Frame], palettes,
         if pieces and not covered(img, pieces) or (not pieces and img.opaque_bounds()):
             pieces = auto_layout(img)
             if warnings is not None:
-                warnings.append(f'frame {n}: piece layout regenerated ({len(pieces)} pieces)')
+                warnings.append(f'Frame {n} was divided into {len(pieces)} new pieces.')
         new = []
         for p in pieces:
             np_, cols = piece_from_image(img, p, palettes, warnings)

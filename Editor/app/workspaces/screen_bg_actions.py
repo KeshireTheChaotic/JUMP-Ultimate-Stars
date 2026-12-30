@@ -1,4 +1,4 @@
-"""Right-click actions for source-backed Screen workspace backgrounds."""
+"""Export and import of Screen workspace backgrounds as PNG."""
 from __future__ import annotations
 
 import re
@@ -8,6 +8,27 @@ from tkinter import filedialog, messagebox
 
 from jus_package import backgroundedit, scenes
 from jus_package.project import join, split
+from app.problems import reason
+
+
+def _problem(exc: Exception) -> str:
+    """Plain text for an import that was refused (the checks are worded for developers)."""
+    text = str(exc)
+    for part, plain in (
+            ('the complete', 'The PNG must have the size of the whole background.'),
+            ('exported from', 'This PNG was exported from another background.'),
+            ('a different DSIG', 'This PNG was exported from another background.'),
+            ('override sources', 'This PNG was exported from another version of this background.'),
+            ('partial alpha', 'Every pixel must be either solid or fully transparent.'),
+            ('no unreferenced', 'The picture needs more different tiles than there is room for. '
+                                'Repeat more of the existing picture.')):
+        if part in text:
+            return plain
+    return 'This PNG cannot be used for this background. Nothing was changed.'
+
+
+def _title(ws, layer):
+    return ws._layer_title(layer.name) if hasattr(ws, '_layer_title') else layer.name
 
 
 def _layer_for_row(ws, row):
@@ -38,13 +59,13 @@ def show_background_menu(ws, row, event):
         ws.view.redraw()
     menu = tk.Menu(ws.app, tearoff=False)
     menu.add_command(
-        label=f'Export background artwork PNG… ({layer.size[0]}×{layer.size[1]})',
+        label='Export as PNG…',
         command=lambda: export_background(ws, layer.atm_path))
     menu.add_command(
-        label='Import background artwork PNG…',
+        label='Import PNG…',
         command=lambda: import_background(ws, layer.atm_path))
     menu.add_separator()
-    menu.add_command(label='Edit original source bytes…', command=ws._edit_source_assets)
+    menu.add_command(label='Files…', command=ws._edit_source_assets)
     try:
         menu.tk_popup(event.x_root, event.y_root)
     finally:
@@ -94,20 +115,22 @@ def export_background(ws, atm_path: str):
     name = re.sub(r'[^A-Za-z0-9_.-]+','_',split(layer.atm_path)[-1])
     basename = Path(name).stem + '_background.png'
     path = filedialog.asksaveasfilename(
-        parent=ws.app, title=f'Export {layer.name} — full background map',
+        parent=ws.app, title=f'Export {_title(ws, layer)}',
         initialdir=str(_translation_folder(ws)), initialfile=basename,
-        defaultextension='.png', filetypes=[('PNG artwork','*.png')])
+        defaultextension='.png', filetypes=[('PNG picture','*.png')])
     if not path:
         return
     try:
         backgroundedit.export_background_png(
             ws.app.root_data, layer, Path(path), _overrides(ws, layer))
-    except (ValueError, KeyError, OSError) as exc:
-        messagebox.showerror('Export background',str(exc),parent=ws.app)
+    except OSError as exc:
+        messagebox.showerror('Export background', reason(exc), parent=ws.app)
+        return
+    except (ValueError, KeyError):
+        messagebox.showerror('Export background', 'This background cannot be exported as a PNG.', parent=ws.app)
         return
     ws._background_png_folder = str(Path(path).parent)
-    ws.app.status.set(f'Exported {layer.name} ({layer.size[0]}×{layer.size[1]}) '
-                      f'to {path}; native source and palette unchanged.')
+    ws.app.status.set(f'{_title(ws, layer)} exported to {Path(path).name}.')
 
 
 def import_background(ws, atm_path: str):
@@ -115,8 +138,8 @@ def import_background(ws, atm_path: str):
     if not layer or not layer.image_path:
         return
     path = filedialog.askopenfilename(
-        parent=ws.app, title=f'Import PNG for {layer.name} — {layer.size[0]}×{layer.size[1]}',
-        initialdir=str(_translation_folder(ws)), filetypes=[('PNG artwork','*.png')])
+        parent=ws.app, title=f'Import {_title(ws, layer)} ({layer.size[0]} × {layer.size[1]} pixels)',
+        initialdir=str(_translation_folder(ws)), filetypes=[('PNG picture','*.png')])
     if not path:
         return
     ws._background_png_folder = str(Path(path).parent)
@@ -142,10 +165,9 @@ def import_background(ws, atm_path: str):
             if 'partial alpha' in str(exc):
                 raise
             if not messagebox.askyesno(
-                    'PNG colours outside original palette',
-                    f'{exc}\n\nSnap the unsupported colours to the nearest '
-                    'existing palette entries? The original palette, map size '
-                    'and pixel bit depth remain unchanged.',
+                    'Import background',
+                    f'{exc.count} pixels have colours that this background does not have.\n\n'
+                    'Use the closest colours instead?',
                     parent=ws.app):
                 return
             patch = backgroundedit.plan_background_import(
@@ -153,20 +175,18 @@ def import_background(ws, atm_path: str):
                 other_layers=other, allow_nearest=True)
         if (patch.atm_bytes == root.read(patch.atm_path)
                 and patch.image_bytes == root.read(patch.image_path)):
-            ws.app.status.set(f'{layer.name}: PNG already matches source artwork.')
+            ws.app.status.set(f'{_title(ws, layer)} already looks like this PNG.')
             return
-        aliases = [item.name for item in ws.layers
+        aliases = [_title(ws, item) + ' (' + ws.cfg[item.name]['screen'].lower() + ' screen)' for item in ws.layers
                    if item.atm_path == layer.atm_path and item.name != layer.name]
         if aliases and not messagebox.askyesno(
-                'Shared background artwork',
-                f'{layer.name} uses the same ALTM/DSIG source as: '
-                + ', '.join(aliases) + '.\n\n'
-                'Importing this PNG changes the source artwork for every '
-                'layer and scene using those files. Continue?', parent=ws.app):
+                'Import background',
+                'This picture is also used by ' + ', '.join(aliases) + '.\n\n'
+                'It will change everywhere. Continue?', parent=ws.app):
             return
         backgroundedit.stage_background_patch(root, patch)
     except (ValueError, KeyError, OSError) as exc:
-        messagebox.showerror('Import background',str(exc),parent=ws.app)
+        messagebox.showerror('Import background', _problem(exc), parent=ws.app)
         return
     ws.app.update_dirty()
     # Reload from the staged original resources and reselect the layer.
@@ -179,7 +199,6 @@ def import_background(ws, atm_path: str):
         ws.sel = matching.name
         ws.refresh()
     ws.app.status.set(
-        f'Imported {layer.name}: {patch.changed_tile_slots} native '
-        f'{patch.native_bpp}bpp tile slots updated, '
-        f'{patch.changed_map_cells} ALTM cells remapped, '
-        f'{patch.quantized_pixels} pixels snapped. Use Save to commit.')
+        f'{_title(ws, layer)} replaced.'
+        + (f' {patch.quantized_pixels} pixels got the closest colour.' if patch.quantized_pixels else '')
+        + ' Use Save to keep it.')

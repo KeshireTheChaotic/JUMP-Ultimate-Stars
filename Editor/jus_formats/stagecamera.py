@@ -1,8 +1,12 @@
 """Original JUS stage camera (.cam) binary records.
 
-Structural interpretation only. The 36 shipped files all encode a fixed
-16-byte header plus 4 bytes per indexed point. The underlying runtime
-camera origin/clamp/scroll semantics are NOT established here.
+The 36 shipped files all encode a fixed 16-byte header plus 4 bytes per point.
+Battles do not read them. The stage preview of the selection screens does (ov12
+StageView, 021C4D40 / 021C4D68): the camera travels from point to point and starts
+again after the last one. +4/+6 and +8/+0xA are the lowest and the highest position
+of the screen centre, +0xC is an index into the speeds 021D0218, and a point holds
+the negated screen centre. +0/+2 equal the first point in the shipped files; no
+reader was found.
 
 stage/stage.aar contains the 36 raw camera entries directly (not nested).
 """
@@ -10,6 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from struct import error as StructError, pack, unpack_from
+
+
+#: 021D0218, in 1/4096 pixel per frame
+SPEEDS = (2560, 4608, 6656)
 
 
 @dataclass(frozen=True)

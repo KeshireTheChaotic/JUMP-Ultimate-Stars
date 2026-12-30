@@ -65,7 +65,7 @@ class CuePreviewTests(unittest.TestCase):
         preview=CuePreview(Scheduler(),editor,status)
         preview.play(0x0401,0)
         editor._audio.prepare.assert_not_called()
-        self.assertIn('silent',status.set.call_args.args[0])
+        self.assertIn('No sound',status.set.call_args.args[0])
         preview.resolver=None
         preview.play(0x0400,0)
         self.assertIn('unavailable',status.set.call_args.args[0])
@@ -131,7 +131,7 @@ class NoteAudioTkTests(unittest.TestCase):
         picker.play()
         self.root.update()
         self.assertIsNotNone(self.dialog.audio_preview.job)
-        self.assertIn('Decoding Whoosh',self.dialog.audio_status.get())
+        self.assertIn('Loading Whoosh',self.dialog.audio_status.get())
         picker.destroy()
         self.assertIsNone(self.dialog.audio_preview.job)
 

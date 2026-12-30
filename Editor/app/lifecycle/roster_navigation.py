@@ -3,6 +3,7 @@ Actual ALMT/BIN authority and Tk selection behavior are unchanged.
 """
 from __future__ import annotations
 
+from app import move_copy, names
 from jus_formats import battleai, battleinput, roster
 from jus_package import movelinks
 from jus_package.project import join, split
@@ -100,7 +101,7 @@ def _move_control_and_title(editor, move):
     form, member = editor._move_source_form()
     if not form:
         return ''
-    label = (battleinput.control_for(move.id) or '') if form in roster.BATTLE_IDS else ''
+    label = move_copy.button(move.id) if form in roster.BATTLE_IDS else ''
     # The Roster tree already shows the original BIN-backed move titles.
     # This legacy Moves Treeview is deliberately hidden in Roster mode but
     # remains the selection model for Timeline/Undo. Never decompress the
@@ -108,13 +109,13 @@ def _move_control_and_title(editor, move):
     # MoveLinks.text_for_move -> _source_ids -> DataRoot.read decompresses
     # the full nested DSCP payload for every row (an observable UI freeze).
     if getattr(editor, 'roster_browser', None) is not None:
-        return label or (f'Support ({member})' if form in roster.SUPPORT_IDS else '')
+        return label or ('Support' if form in roster.SUPPORT_IDS else '')
     svc = editor._move_xref()
     if svc:
         title = svc.text_for_move(form, move.id, almt_member=member)
         if title and title.display_title:
             return f'{label} - {title.display_title}' if label else title.display_title
-    return label or (f'Support ({member})' if form in roster.SUPPORT_IDS else '')
+    return label or ('Support' if form in roster.SUPPORT_IDS else '')
 
 
 def open_move_resource(editor, form: str, resource_id: int, member: str, card_index: int | None = None, *, hx):
@@ -125,12 +126,12 @@ def open_move_resource(editor, form: str, resource_id: int, member: str, card_in
     valid = (stem == form and form in roster.BATTLE_IDS) or (
         form in roster.SUPPORT_IDS and stem in (f'{form}_2', f'{form}_3'))
     if not valid:
-        editor.status.set(f'Unverified move source: {form} / {member}')
+        editor.status.set('This Koma has no animation of its own to open.')
         return False
     archive = join('chr/ChrArc.aar', f'chr/{stem}.aar')
     target = join(archive, member)
     if not editor.root_data.exists(target):
-        editor.status.set(f'Missing ALMT: {target}')
+        editor.status.set(f'The animations of {stem} are missing from the game folder.')
         return False
     if editor.almt_path != target and not editor.confirm_discard():
         return False
@@ -143,7 +144,7 @@ def open_move_resource(editor, form: str, resource_id: int, member: str, card_in
         return False
     found = next((i for i, m in enumerate(editor.almt.moves) if m.id == resource_id), None)
     if found is None:
-        editor.status.set(f'Missing move {hx(resource_id)} in {target}')
+        editor.status.set(f'Animation {names.animation(editor, resource_id, target)} does not exist.')
         return False
     # The same battle ALMT move can be played from several deployed Koma.
     # Resolve NoteTrack 0x0402 through the explicitly chosen Koma, or the
@@ -185,7 +186,7 @@ def open_move_resource(editor, form: str, resource_id: int, member: str, card_in
     if editor.move_filter.get():
         editor.move_filter.set('')
     editor.populate_moves(select=found)
-    editor.status.set(f'Koma source: {form} / {member} / {hx(resource_id)}')
+    editor.status.set(f'Opened {names.animation(editor, resource_id, target)}.')
     return True
 
 

@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 from tkinter import filedialog,messagebox
 from app.history import History
+from app.problems import reason
 from jus_package import package
 from jus_package.project import split
 
@@ -11,7 +12,7 @@ def update_dirty(editor):
     files = editor.root_data.dirty_files() if editor.root_data else []
     parts = []
     if editor.almt_dirty:
-        parts.append('● move table not applied')
+        parts.append('● animation not applied')
     if editor.sprite_dirty:
         parts.append('● sprite not applied')
     for w in getattr(editor, 'suite', {}).values():
@@ -26,8 +27,8 @@ def update_dirty(editor):
 def confirm_discard(editor):
     if not (editor.almt_dirty or editor.sprite_dirty):
         return True
-    ans = messagebox.askyesnocancel('Unapplied edits',
-                                    'Apply the current move-table / sprite edits before switching?')
+    ans = messagebox.askyesnocancel('Changes not applied',
+                                    'Keep the changes of the open animation or sprite?')
     if ans is None:
         return False
     if ans:
@@ -59,34 +60,34 @@ def save(editor, in_place):
     for suite in editor.suite.values():
         if suite.dirty:
             if not messagebox.askokcancel(
-                'Unapplied workspace edits',
-                f'{suite.title} has unapplied edits. Apply them before Save?'):
+                'Changes not applied',
+                f'{suite.title} has changes that are not applied yet. Apply them and save?'):
                 return
             suite.apply()
             if suite.dirty:
                 return
     if not editor.root_data.dirty_files():
-        messagebox.showinfo('Save', 'Nothing to save. Apply edits first (Ctrl+Enter).')
+        messagebox.showinfo('Save', 'There are no changes to save.')
         return
     if in_place:
-        if not messagebox.askyesno('Save in place',
-                                   'Overwrite the archives in the data root?\n'
-                                   'The first overwrite of each file keeps a .orig backup.\n\n'
+        if not messagebox.askyesno('Save',
+                                   'Write these files to the game folder?\n'
+                                   'The original of each file is kept next to it, with .orig added to its name.\n\n'
                                    + '\n'.join(editor.root_data.dirty_files())):
             return
         out = None
     else:
-        out = filedialog.askdirectory(title='Output root (archives are written at their data-relative paths)')
+        out = filedialog.askdirectory(title='Folder for the changed files')
         if not out:
             return
     try:
         written = editor.root_data.save(out)
     except (OSError, ValueError) as exc:
-        messagebox.showerror('Save failed', f'No edits have been marked saved.\n{exc}')
+        messagebox.showerror('Save failed', f'Your changes are still open and not saved.\n{reason(exc, "A file could not be written.")}')
         editor.update_dirty()
         return
     editor.update_dirty()
-    editor.status.set(f'Saved {len(written)} archive file(s).')
+    editor.status.set(f'Saved {len(written)} files.' if len(written) != 1 else 'Saved 1 file.')
     messagebox.showinfo('Save', 'Wrote:\n' + '\n'.join(str(w) for w in written))
 
 
@@ -94,7 +95,7 @@ def revert(editor):
     if not editor.root_data:
         return
     if (editor.root_data.dirty_files() or editor.almt_dirty or editor.sprite_dirty) and \
-            not messagebox.askyesno('Revert', 'Discard all unsaved edits?'):
+            not messagebox.askyesno('Discard all changes', 'Discard everything that is not saved?'):
         return
     editor.almt_dirty = editor.sprite_dirty = False
     editor.history = History()
@@ -113,17 +114,15 @@ def export_package(editor):
     choice = None
     if cid:
         choice = messagebox.askyesnocancel(
-            'Export package', f'Export the full character package for {cid}?\n\n'
-                              'Yes = whole character (animations, images, tables, window) plus '
-                              'every effect its moves spawn (incl. shared efc/*.aar), with '
-                              'effects.json linking spawns → effect moves → sprites\n'
-                              'No = only the selected archive')
+            'Export', f'Export the whole character {cid}?\n\n'
+                      'Yes: animations, pictures, hits, windows and every effect the character uses.\n'
+                      'No: only the selected file.')
         if choice is None:
             return
     if not cid and not editor.container:
-        messagebox.showinfo('Export', 'Select a character or archive first.')
+        messagebox.showinfo('Export', 'Select a character or file first.')
         return
-    out = filedialog.askdirectory(title='Empty folder for the package')
+    out = filedialog.askdirectory(title='Empty folder for the export')
     if not out:
         return
     out = Path(out)
@@ -136,15 +135,15 @@ def export_package(editor):
         return package.export_package(editor.root_data, [editor.container], out,
                                       name=Path(split(editor.container)[-1]).stem,
                                       kind='effect' if editor.container.startswith('efc/') else 'archive')
-    editor.run_task('Exporting package…', work, lambda p: messagebox.showinfo('Export', f'Package written to\n{p}'))
+    editor.run_task('Exporting…', work, lambda p: messagebox.showinfo('Export', f'Exported to\n{p}'))
 
 
 def import_package(editor):
     if not editor.root_data or not editor.confirm_discard():
         return
-    p = filedialog.askdirectory(title='Package folder (contains package.json)')
+    p = filedialog.askdirectory(title='Folder of an earlier export')
     if not p:
-        zp = filedialog.askopenfilename(title='…or a package .zip', filetypes=[('Package zip', '*.zip')])
+        zp = filedialog.askopenfilename(title='…or a ZIP file of an export', filetypes=[('ZIP file', '*.zip')])
         if not zp:
             return
         p = zp
@@ -160,10 +159,10 @@ def import_package(editor):
         if rep.changed_members or rep.added:
             msg += '\n\n' + '\n'.join((rep.changed_members + rep.added)[:30])
         if rep.warnings:
-            msg += '\n\nWarnings:\n' + '\n'.join(rep.warnings[:20])
-        msg += '\n\nUse Save to write the rebuilt archives.'
-        messagebox.showinfo('Import package', msg)
-    editor.run_task('Importing package…', work, done)
+            msg += '\n\nNotes:\n' + '\n'.join(rep.warnings[:20])
+        msg += '\n\nSave to write the changes.'
+        messagebox.showinfo('Import', msg)
+    editor.run_task('Importing…', work, done)
 
 
 def run_task(editor, label, work, done):

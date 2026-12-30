@@ -99,12 +99,12 @@ class MashiritoEditorRendersOnlyRealSource(unittest.TestCase):
         index=self.app.roster_browser.index
         card=index.cards.cards[889]
         self.assertTrue(index.is_unillustrated_card_art(card))
-        self.assertIn('ROM placeholder art',index.card_label(card))
+        self.assertIn('no picture',index.card_label(card))
         self.assertIsNone(index.source_icon(card))
         # Separate #428 contains actual pixels and keeps its legitimate icon.
         other=index.cards.cards[428]
         self.assertFalse(index.is_unillustrated_card_art(other))
-        self.assertNotIn('ROM placeholder art',index.card_label(other))
+        self.assertNotIn('no picture',index.card_label(other))
         self.assertIsNotNone(index.source_icon(other))
 
     def test_koma_inspector_explains_unillustrated_original_and_reference(self):
@@ -114,7 +114,7 @@ class MashiritoEditorRendersOnlyRealSource(unittest.TestCase):
         self.assertEqual(ws.card.index,889)
         self.assertTrue(ws._source_art_unillustrated)
         self.assertEqual(len(ws.kf.panels),2)
-        self.assertTrue(any('ROM artwork placeholder' in msg for msg,_ in ws._problems))
+        self.assertTrue(any('no picture for this Koma' in msg for msg,_ in ws._problems))
         labels=[w.cget('text') for w in ws.inspector.inner.winfo_children()
                 if 'text' in w.keys()]
         # Some labels are nested under section grid; search descendant labels.
@@ -126,14 +126,14 @@ class MashiritoEditorRendersOnlyRealSource(unittest.TestCase):
                 result.extend(all_texts(child))
             return result
         texts='\n'.join(all_texts(ws.inspector.inner))
-        self.assertIn('Unillustrated original ROM asset'.upper(),texts)
-        self.assertIn('View different Mashirito 2-Koma (#428)',texts)
+        self.assertIn('only plain colours',texts)
+        self.assertIn('Open the other Mashirito Koma (#428)',texts)
         # Existing different source remains separately available, not swapped.
         self.assertTrue(a.open_koma_card(428))
         self.assertFalse(ws._source_art_unillustrated)
         self.assertEqual(ws.path,ALTERNATE_PATH)
         self.assertEqual(len(ws.kf.panels),2)
-        self.assertFalse(any('ROM artwork placeholder' in msg for msg,_ in ws._problems))
+        self.assertFalse(any('no picture for this Koma' in msg for msg,_ in ws._problems))
         self.assertFalse(a.root_data.dirty_files())
 
 

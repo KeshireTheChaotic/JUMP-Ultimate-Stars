@@ -15,16 +15,16 @@ def build_sprite(editor, host, k):
     T.separator(top)
     ttk.Checkbutton(top, text='Pieces', variable=editor.show_pieces, style='Toolbar.TCheckbutton',
                     command=editor.redraw_sprite).pack(side='left', padx=3)
-    ttk.Checkbutton(top, text='Onion', variable=editor.show_sprite_onion, style='Toolbar.TCheckbutton',
+    ttk.Checkbutton(top, text='Onion skin', variable=editor.show_sprite_onion, style='Toolbar.TCheckbutton',
                     command=editor.redraw_sprite).pack(side='left', padx=3)
-    ttk.Label(top, text='Bank', style='Toolbar.TLabel').pack(side='left', padx=(8, 2))
+    ttk.Label(top, text='Palette', style='Toolbar.TLabel').pack(side='left', padx=(8, 2))
     bc = ttk.Combobox(top, values=['Auto'] + [str(i) for i in range(16)], width=5, state='readonly',
                       textvariable=editor.bank_override)
     bc.pack(side='left')
     bc.bind('<<ComboboxSelected>>', lambda e: editor.redraw_sprite(thumbs=True))
-    T.Tooltip(bc, 'Preview every piece with one palette bank (does not change data)')
-    ttk.Button(top, text='Frame', style='Tool.TButton', command=editor.frame_sprite).pack(side='left', padx=6)
-    ttk.Button(top, text='Apply sprite', style='Accent.TButton', command=editor.apply_sprite).pack(
+    T.Tooltip(bc, 'Look at the sprite with another palette. The sprite does not change.')
+    ttk.Button(top, text='Fit', style='Tool.TButton', command=editor.frame_sprite).pack(side='left', padx=6)
+    ttk.Button(top, text='Apply', style='Accent.TButton', command=editor.apply_sprite).pack(
         side='right', padx=6, pady=3)
     editor.sprite_info = ttk.Label(top, text='', style='Toolbar.TLabel')
     editor.sprite_info.pack(side='right', padx=8)
@@ -48,15 +48,16 @@ def build_sprite(editor, host, k):
     h = strip.header
     T.separator(h)
     editor.flip_btn = T.tool_button(h, '▶', editor.toggle_flipbook, 'Play the frames as a flipbook (Space)', width=3)
-    ttk.Label(h, text='fps', style='Toolbar.TLabel').pack(side='left', padx=(4, 2))
+    ttk.Label(h, text='Frames per second', style='Toolbar.TLabel').pack(side='left', padx=(4, 2))
     ttk.Spinbox(h, from_=1, to=60, width=4, textvariable=editor.flip_fps, font=T.MONO).pack(side='left')
     T.separator(h)
-    T.tool_button(h, 'Replace…', lambda: editor.import_frame(False), 'Replace the selected frame from a PNG')
-    T.tool_button(h, 'Append…', lambda: editor.import_frame(True), 'Append a frame from a PNG')
-    T.tool_button(h, 'Re-layout', editor.relayout_frame, 'Rebuild the piece layout of the selected frame')
+    T.tool_button(h, 'Replace…', lambda: editor.import_frame(False), 'Replace the selected frame with a PNG picture')
+    T.tool_button(h, 'Add…', lambda: editor.import_frame(True), 'Add a frame from a PNG picture')
+    T.tool_button(h, 'Rebuild pieces', editor.relayout_frame, 'Divide the selected frame into pieces again')
     T.tool_button(h, 'Delete', editor.delete_frame, 'Delete the selected frame (Del)')
     T.separator(h)
-    T.tool_button(h, 'Export PNGs…', editor.export_frames, 'Export all frames as indexed PNGs')
+    T.tool_button(h, 'Export…', editor.export_frames, 'Save all frames as PNG pictures')
+    editor._sprite_bars = [T.Flow(top), T.Flow(h)]
     editor.filmstrip = Filmstrip(strip.body, on_select=editor.select_frame, on_context=editor._film_context)
     editor.filmstrip.pack(fill='x', padx=4, pady=4)
     return ws

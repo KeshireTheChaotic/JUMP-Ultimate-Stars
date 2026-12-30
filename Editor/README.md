@@ -15,6 +15,11 @@ battle-state simulation. Previews show the authored source data only.
 computer player's stored attack areas and platform routes. Both are off by default; see
 `docs/BATTLE_AI_TRACE.md`.
 
+**Wording:** the window shows plain words, never addresses, format names or hexadecimal
+numbers. Values that are not understood are kept unchanged and not offered for editing; to
+reach them, export a package, edit its JSON files and import it. See *Wording* in
+`docs/STUDIO_WORKSPACES.md`.
+
 **Standalone architecture:** The Editor must run independently of the native port.
 The port is a development reference, not a runtime or build dependency. Screen
 composition uses the Editor's Python format libraries, original game assets and
@@ -41,15 +46,15 @@ The left tree uses original koma.bin/kshape.bin, original roster BIN tables,
 and archive-qualified ALMT resources.
 
 - **Battle Characters (74)** -> character -> **Moves** and **Koma** (206 cards).
-  Input-key icons and actual original Koma art are shown. Unmapped ALMT
-  entries remain under Other / scripted animations, without invented controls.
+  Input-key icons and actual original Koma art are shown. Animations without
+  a known use are listed under Other animations, without invented controls.
 - **Support Characters (193)** -> character -> **Koma** (372 cards).
   A support Koma Inspector can open its actual ALMT support-action editor.
 - **Passive / Help Koma (312)** -> original series -> one-panel Koma.
   Original type-2 records are not assigned invented attack moves.
 
 **Move selection:** animation viewport in the center, bottom Timeline with
-Add/Remove Key and NoteTrack tools, editable Key Inspector on the right.
+tools for keys, events and properties, Inspector on the right.
 The Roster toolbar switches Animation / Sprite; Sprite uses the original
 TextureID to select the related source image where available. The established
 sprite frame/atlas editing, flipbook and controls are reused.
@@ -65,7 +70,7 @@ modify all, or cancel. Painting original 4bpp pixels remains independent.
 **Unillustrated ROM-source Koma:** Card #889 (Dr. Mashirito, ds_s_03) uses
 koma/dt_19.dtx, which has only two identical flat-fill panels in the
 original ROM; it is byte-identical to dt_09..dt_16. This is not a
-sprite-decoding failure. The Roster labels the source as a ROM placeholder
+sprite-decoding failure. The Roster says "no picture"
 and omits a misleading blank thumbnail. Koma Info keeps the actual tiles
 editable, explains the limitation, and links to the **different**
 illustrated Dr. Mashirito 2-Koma #428 (ds_09.dtx), without substituting
@@ -80,9 +85,8 @@ Ctrl+2 selects the Roster Sprite editor, Ctrl+4 selects the Roster Koma editor.
 Non-character assets remain available in Archive.
 
 **Original Koma-linked gameplay metadata:** The Passive/Help Koma Inspector
-displays the source ability name, both description lines, and exact numeric
-record bytes from bin/ability.bin and bin/ability_t.bin. Raw parameters whose
-gameplay units are not proven stay labeled raw. Opening a character action from
+shows the name and the description of the ability (bin/ability.bin and
+bin/ability_t.bin). Parameters whose meaning is not proven are not shown. Opening a character action from
 a Koma carries the selected original card into NoteTrack sound decoding:
 0x0402 resolves its source SSAR group from that Koma's original chr_b.bin or
 chr_s.bin record, while source-ambiguous shared moves remain unselected.
@@ -99,27 +103,24 @@ retirement and is deliberately not rendered as a guaranteed launch effect.
 * **Level workspace (Ctrl+5)** — left J-Galaxy hierarchy follows the in-game menu:
   **space node → galaxy cluster → world/planet → mission**, using verified child
   ID lists rather than name matching. The **right inspector** edits mission and
-  battle definition titles (strict reversible CP932), planet/definition/stage,
-  battle rule, opponent count, time value, environment gate, goal conditions,
-  Koma/resource rewards, and experimental cloned/deleted mission definitions.
-  The **bottom map ribbon** contains Map Objects (spawners, triggers, gimmick
+  battle names, world, stage, battle rule, fighters, time, goals and rewards, and
+  duplicates or deletes missions (experimental).
+  The **bottom tabs** are Layers, Objects (spawners, triggers, gimmick
   positions/timers, collision geometry, moving platforms/paths, conveyors),
-  Map Layers, Tile Set, raw stage data and runtime diagnostics. The viewport
+  Tiles, Tutorials and Problems. The viewport
   shows editable ALTM stage tiles and object overlays. All staged changes support
   undo/redo, Apply and Save. Stage-record cloning and graph structural editing
   require new-save emulator testing; original menu sprites need asset-ID mapping.
   Run `python tools/verify_cp932_names.py --data <extracted game data>` for a
   read-only original-name CP932 vs Shift-JIS byte audit.
   Details: `docs/STUDIO_WORKSPACES.md` and `docs/LEVEL_WORKSPACE_PATCH.md`.
-* **Screen workspace** — menu/scene archive browser with nested AAR expansion **and search** |
-  dual 256×192 DS screens | background layers (ALTM) with preview-only screen/scroll/order |
-  nested sprite objects (DSTX/DSIG) with selectable **Sprite frame**, auto-preview
-  for archives without ALTM backgrounds, and linked ALMT/DSIG member inspection |
-  Resources table with exact-member double-click, decoder evidence, and Problems.
-  Sprite placement is centered for inspection, **not** runtime layout; ALMT
-  animation playback remains pending. See `docs/NESTED_AAR_SCREEN_AUDIT_20261105.md`.
-* **Archive workspace** — member table and details (type, resource id, attribute bits,
-  verified name hash, size, DSCP) with extract/replace/add/remove and a rebuild check.
+* **Screen workspace** — the 46 menus by name, all backgrounds and all sprites | two DS
+  screens with the traced backgrounds and sprites | PNG export and import per background |
+  click a tile of a panel to change it | help texts of the main menu | list of the files of a
+  screen with export and replace. Sprite placement follows the traced menus; nothing is
+  placed by guess. See `docs/STUDIO_WORKSPACES.md`.
+* **Archive workspace** — list of the files with kind and size, a readable summary of the
+  selected file, extract/replace/add/remove and a check that the archive can be saved.
 * Edits stay in memory with **undo/redo** (Ctrl+Z / Ctrl+Y) until **Apply** (Ctrl+Enter)
   writes the move table or sprite into its archive; the toolbar shows what is unapplied or
   unsaved.
@@ -191,6 +192,7 @@ py -3 tests\validate_chr_textures.py --chr C:\work\chr.zip  # corpus address che
 # GUI smoke with a generated synthetic stage fixture (needs Tkinter / a desktop):
 py -3 tests\gui_level_smoke.py
 py -3 tests\gui_screen_nested_smoke.py D:\Library\Development\JUS\data
+py -3 tests\gui_plain_wording_smoke.py D:\Library\Development\JUS\data   # every visible text
 ```
 
 ## Pursuer effect timeline (NoteTrack)
@@ -218,7 +220,7 @@ to `dg_b_01_e0.amt` move 24 (`0x4C150`), **not** e0 moves 9–11.
 stage `.mob`/`.bin`/`.cam` files and controlled emulator deck-save differences.
 See [docs/TRACE_COLLECTION.md](docs/TRACE_COLLECTION.md) for exact commands,
 experiment controls and the evidence needed to decode native serialization.
-Reports and the editor use **Unknown / Inferred / Direct** labels; raw candidates
+Reports and the code use **Unknown / Inferred / Direct** labels; raw candidates
 are never advertised as native writable formats.
 
 ## Research: effect and format triage (2026-11-05)
@@ -234,7 +236,7 @@ remains unverified.
 
 ## ParentLink / DrawPrio continuation (2026-11-05)
 
-The Animation viewport's **Show → ParentLink translation follow** is now on by
+The Animation viewport's **Show → Follow parent position only** is on by
 default. It uses the linked/unlinked translation branches of ARM9
 `0x0206CA8C`, including nested effect ancestry. Uncheck to compare against the
 old spawn-snapshot preview. This preview is **not** a complete runtime transform
@@ -280,7 +282,7 @@ Use `tools/audit_spawn_lifecycle.py` to inspect move 41 at tick 55 and
 The `db_b_01` move 41 aura (`0x05C189`/`0x05C18A`) is genuinely looping,
 and its repeated keys create separate objects; do not expire or deduplicate
 these just to approximate the game's image.  Its `0x05C180` texture is a
-GX `0x50` atlas.  The Inspector now labels this image mode and warns that
+GX `0x50` atlas.  Note that
 Tk's straight RGBA compositing is not DS polygon-alpha/depth compositing.
 To verify the ARM9 vtable and call edges offline, run
 `python tools/verify_lifetime_dispatch.py reverse_engineering.zip`.

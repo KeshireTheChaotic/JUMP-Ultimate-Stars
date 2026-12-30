@@ -71,18 +71,17 @@ class FormatterTest(unittest.TestCase):
             sections=[args[0] for tag,args,_ in ins.records if tag=='section' and args]
             values=[args for tag,args,_ in ins.records if tag=='value']
             self.assertIn('Archive',sections)
-            self.assertIn('Member',sections)
-            self.assertIn('Shot work records' if kind=='shot'
-                          else 'Collision metadata - read-only',sections)
-            self.assertTrue(any(a[0]=='Count' for a in values))
+            self.assertIn('File',sections)
+            self.assertIn('Projectiles' if kind=='shot' else 'Hits',sections)
+            self.assertTrue(any(a[0]==('1' if kind=='shot' else 'Hit 1') for a in values))
 
     def test_shot_inspector_wrapper_retains_no_event_state(self):
         ins=SpyInspector()
         actor=SimpleNamespace(_shot_events_current=lambda:())
         EditorApp._inspect_shot_source(actor,ins)
-        self.assertTrue(any(tag=='section' and args[0]=='Shot source'
+        self.assertTrue(any(tag=='section' and args[0]=='Projectiles'
                             for tag,args,_ in ins.records))
-        self.assertTrue(any(tag=='text' and 'No source shot commands' in args[0]
+        self.assertTrue(any(tag=='text' and 'does not create a projectile' in args[0]
                             for tag,args,_ in ins.records))
 
 

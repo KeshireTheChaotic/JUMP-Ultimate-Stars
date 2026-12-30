@@ -32,8 +32,7 @@ def all_inspector_text(ins):
 
 
 def all_technical_notes(ins):
-    return '\n'.join(getattr(child, '_technical_note', '')
-                     for child in descendants(ins.inner))
+    return '\n'.join(' '.join(entry) for entry in ins.references)
 
 
 def main():
@@ -57,14 +56,14 @@ def main():
             notes=all_technical_notes(app.inspector)
             assert expected in notes,(offset,expected,notes[:4500])
             assert 'HOW TO USE THIS MOVE' in text,text[:500]
-            assert expected not in text  # source bytes are behind Details, not on the main panel
+            assert expected not in text  # evidence is kept for tests, not drawn
             assert app.move.id&255==offset
         idx=next(i for i,m in enumerate(app.almt.moves) if m.id&255==0x18)
         app.populate_moves(select=idx)
         for _ in range(2):app.update()
         text=all_inspector_text(app.inspector)
         notes=all_technical_notes(app.inspector)
-        assert 'Select activates the Ultimate Action.' in text,text[:4500]
+        assert 'Select (Ultimate Action)' in text,text[:4500]
         assert 'KEYINPUT 0x0004' in notes,notes[:4500]
         assert 'HwPad 0x4000' in notes,notes[:4500]
         assert 'actor+0x6C bit 0x1000' in notes,notes[:4500]
@@ -76,21 +75,21 @@ def main():
             app.populate_moves(select=idx)
             for _ in range(2):app.update()
             text=all_inspector_text(app.inspector)
-            assert 'MOVEMENT AND STANCE' in text,text[:2500]
+            assert 'WHEN THIS ANIMATION PLAYS' in text,text[:2500]
             assert witness in all_technical_notes(app.inspector),(offset,witness)
         for offset,witness in ((0x0B,'0215AF34'),(0x33,'Grabbed-victim reaction pose')):
             idx=next(i for i,m in enumerate(app.almt.moves) if m.id&255==offset)
             app.populate_moves(select=idx)
             for _ in range(2):app.update()
             text=all_inspector_text(app.inspector)
-            assert 'REACTION ANIMATION' in text,text[:2500]
+            assert 'WHEN THIS ANIMATION PLAYS' in text,text[:2500]
             assert witness in text or witness in all_technical_notes(app.inspector),(offset,witness,text[:3500])
         idx=next(i for i,m in enumerate(app.almt.moves) if m.id&255==0x09)
         app.populate_moves(select=idx)
         for _ in range(3):app.update()
         text=all_inspector_text(app.inspector)
-        assert 'OTHER ANIMATION' in text,text[:1600]
-        assert '0x09' in text,text[:1900]
+        assert 'WHEN THIS ANIMATION PLAYS' in text,text[:1600]
+        assert '#9' in text and '0x' not in text,text[:1900]
         assert not errors,'\n'.join(errors)
         assert app.root_data.dirty_files()==[]
         assert not app.almt_dirty

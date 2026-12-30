@@ -214,7 +214,7 @@ class DopeSheet(tk.Frame):
         c.create_line(self.HEADER_W, 0, self.HEADER_W, h, fill=T.LINE)
         # ruler
         c.create_rectangle(0, 0, w, self.RULER_H, fill=T.PANEL2, outline='')
-        c.create_text(10, self.RULER_H // 2, anchor='w', text=f'{self.duration} ticks', fill=T.MUTED,
+        c.create_text(10, self.RULER_H // 2, anchor='w', text=f'{self.duration} frames', fill=T.MUTED,
                       font=T.UI_FONT)
         t = first
         while True:

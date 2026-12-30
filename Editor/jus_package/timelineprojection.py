@@ -15,8 +15,9 @@ from typing import Any
 
 from jus_formats import almt,eventops,notetrack
 
-BRANCH_TARGET_ARGS={0x000E:(1,3),0x001D:(1,3),0x0012:(1,),
-                    0x0017:tuple(range(2,10)),0x0013:(),0x0014:()}
+# 0x0012: ov06 0x02155A84; 0x0017: ov06 0x02155BA0 (a direction byte of 0 = the default target).
+BRANCH_TARGET_ARGS={0x000E:(1,3),0x001D:(1,3),0x0012:(0,1),
+                    0x0017:tuple(range(9)),0x0013:(),0x0014:()}
 
 
 def editor_state_at(move:almt.Move,tick:int)->dict[int,dict]:
@@ -46,7 +47,8 @@ def branch_targets(cmd)->list:
     if not values:return []
     indexes=BRANCH_TARGET_ARGS.get(cmd.opcode,(0,))
     return [values[i] for i in indexes
-            if i<len(values) and values[i] not in (-1,255)]
+            if i<len(values) and values[i] not in (-1,255)
+            and not (cmd.opcode==0x0017 and i and not values[i])]
 
 
 def marker_tick_map(move:almt.Move)->dict[int,int]:
@@ -82,7 +84,7 @@ def note_track_view(track,marker_ticks:Mapping,
                     if label in marker_ticks:
                         arcs.append((key.tick,marker_ticks[label],'branch'))
     return {'kind':'events','keys':keys,'flags':flags,'arcs':arcs,
-            'badge':f'{len(keys)} ev'}
+            'badge':str(len(keys))}
 
 
 def marker_track_view(track,warn_colour,jump_colour='#C9A0FF')->dict:
@@ -93,8 +95,9 @@ def marker_track_view(track,warn_colour,jump_colour='#C9A0FF')->dict:
     for key in track.keys:
         value=key.value
         ev=eventops.marker_event(value)
-        caption=(f'→L{ev & 15}' if ev is not None else
-                 f'L{value:X}' if value>=0xFF00 else str(value))
+        # The automatic labels 0xFF00-0F are numbered 1-16, like in the Inspector.
+        caption=(f'→ auto {(ev & 15)+1}' if ev is not None else
+                 f'auto {(value & 15)+1}' if value>=0xFF00 else str(value))
         labels.append((key.tick,caption,warn_colour if ev is not None else jump_colour))
     return {'labels':labels,'arcs':arcs}
 

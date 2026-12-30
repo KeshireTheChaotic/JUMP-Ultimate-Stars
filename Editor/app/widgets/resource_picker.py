@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageTk
 from jus_package.spawns import state_at
-from app import ui_copy
+from app import names, ui_copy
 
 
 def selected_texture(editor):
@@ -76,7 +76,7 @@ def preview_widget(parent, editor, field, value):
     except (ValueError, IndexError, KeyError, OSError):
         source = None
     if source is None:
-        return ttk.Label(parent, text='No artwork found for this selection' if value else 'No preview')
+        return ttk.Label(parent, style='Muted.TLabel', text='No picture found' if value else 'No picture')
     photo = ImageTk.PhotoImage(thumbnail(source, (160, 100)), master=parent)
     label = ttk.Label(parent, image=photo)
     label.image = photo
@@ -85,14 +85,14 @@ def preview_widget(parent, editor, field, value):
 
 def resource_choices(editor, field):
     if field == 'GenerateID':
-        return [(0, 'None (0)')] + [(rid, f'0x{rid:08X} · {path}')
-                                  for rid, (_, _, path) in sorted(editor._effect_moves.items()) if rid]
+        return [(0, 'None')] + [(rid, names.animation(editor, rid, path))
+                                for rid, (_, _, path) in sorted(editor._effect_moves.items()) if rid]
     if field == 'TextureID':
-        return [(rid, f'0x{rid:06X} · {types[0x40]}') for rid, types in sorted(editor.index.by_rid.items())
+        return [(rid, names.stem(types[0x40])) for rid, types in sorted(editor.index.by_rid.items())
                 if 0x40 in types] if editor.index else []
     tid = selected_texture(editor)
     spr = editor.index.sprite(tid) if editor.index and tid is not None else None
-    return [(65535, 'None (65535)')] + ([(i, f'Frame {i}') for i in range(len(spr[0].frames))] if spr else [])
+    return [(65535, 'None')] + ([(i, f'Frame {i}') for i in range(len(spr[0].frames))] if spr else [])
 
 
 class ResourcePicker(tk.Toplevel):
@@ -113,7 +113,7 @@ class ResourcePicker(tk.Toplevel):
         self.query = tk.StringVar(master=self)
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill='x')
-        ttk.Label(bar, text='Search frames, images, or numbers').pack(side='left')
+        ttk.Label(bar, text='Search').pack(side='left')
         ttk.Entry(bar, textvariable=self.query).pack(side='left', fill='x', expand=True, padx=8)
         self.query.trace_add('write', lambda *_: self.refresh(reset=True))
         self.grid_frame = ttk.Frame(self, padding=8)

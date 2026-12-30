@@ -16,6 +16,8 @@ from jus_formats import almt, animroles, bintables, koma, kshape, roster
 from jus_package import komacards, movelinks
 from jus_package.project import join
 
+from .. import move_copy, names
+
 
 class RosterIndex:
     """Pure data model, computed from the active (possibly staged) DataRoot."""
@@ -46,7 +48,7 @@ class RosterIndex:
         name = self.koma_names[card.index].replace('|', ' ').strip() if card.index < len(self.koma_names) else ''
         suffix = f' · {name}' if name else ''
         if self.is_unillustrated_card_art(card):
-            suffix += ' · ROM placeholder art'
+            suffix += ' · no picture'
         return f'#{card.index} · {card.size}-Koma{suffix}'
 
     def battle_moves(self, form):
@@ -169,8 +171,8 @@ class RosterBrowser:
         if self.app.root_data is not None:
             try:
                 self.index = RosterIndex(self.app.root_data)
-            except (ValueError, KeyError, OSError) as exc:
-                self.app.status.set(f'Roster index unavailable: {exc}')
+            except (ValueError, KeyError, OSError):
+                self.app.status.set('The list of characters cannot be read from this game data.')
         self.populate()
 
     def _add(self, parent, label, action=None, *, lazy=False, image=None, open=False):
@@ -195,27 +197,28 @@ class RosterBrowser:
         self.icons.clear()
         self._seq = 0
         if self.index is None:
-            self._add('', 'Open a game data folder to browse the Roster')
+            self._add('', 'Open a game data folder first.')
             return
         filt = self.filter_var.get().strip().lower()
-        battle = self._add('', f'Battle Characters ({len(roster.BATTLE_IDS)})', open=True)
-        support = self._add('', f'Support Characters ({len(roster.SUPPORT_IDS)})', open=bool(filt))
-        passive = self._add('', f'Passive / Help Koma ({sum(map(len, self.index.passive_by_series.values()))})',
+        battle = self._add('', f'Battle characters ({len(roster.BATTLE_IDS)})', open=True)
+        support = self._add('', f'Support characters ({len(roster.SUPPORT_IDS)})', open=bool(filt))
+        passive = self._add('', f'Help Koma ({sum(map(len, self.index.passive_by_series.values()))})',
                             open=bool(filt))
-        for group, names, kind in (
+        for group, forms, kind in (
             (battle, roster.BATTLE_IDS, 'battle'), (support, roster.SUPPORT_IDS, 'support')):
-            for form in names:
+            for form in forms:
                 display = self.index.moves.character_name(form) or form
                 if filt and filt not in display.lower() and filt not in form:
                     continue
-                self._add(group, f'{display}  [{form}]', (kind, form), lazy=True)
+                self._add(group, display, (kind, form), lazy=True)
         for series, cards in sorted(self.index.passive_by_series.items()):
             prefix = roster.KOMA_SERIES_PREFIXES[series] if series < len(roster.KOMA_SERIES_PREFIXES) else str(series)
+            title = names.series(self.index.root, prefix) or prefix
             # Passive records are type2; +7 is not a battle/support roster ID.
-            matching = [c for c in cards if not filt or
+            matching = [c for c in cards if not filt or filt in title.lower() or
                         filt in prefix.lower() or filt in self.index.card_label(c).lower()]
             if matching:
-                self._add(passive, f'{prefix.upper()} · {len(matching)} Koma',
+                self._add(passive, f'{title} ({len(matching)})',
                           ('passive-series', series, matching), lazy=True)
 
     def _open_node(self, iid):
@@ -232,26 +235,26 @@ class RosterBrowser:
             form = action[1]
             for link, card in self.index.battle_moves(form):
                 icon = self._icon(card) if card else self._keycap_icon(link.offset)
-                label = (f'{link.koma_size}-Koma · {link.display_name}' if card
-                         else f'{link.control} · {link.display_name}' if link.display_name != link.control
-                         else link.control)
-                label += f'  [0x{link.resource_id:08X}]'
+                label = move_copy.button(link.resource_id) or link.control
+                if link.display_name != link.control:
+                    label = f'{link.display_name} · {label}'
                 self._add(iid, label, ('move', form, link.resource_id, link.almt_member), image=icon)
             # Source animations are grouped by verified native state routes.
             # Each unmapped ALMT entry appears in exactly one category.
             categories = self.index.battle_animation_groups(form)
             for category, title in (
-                ('movement', 'Movement / D-pad and idle'),
-                ('reaction', 'Reaction animations'),
-                ('other', 'Other / scripted animations'),
+                ('movement', 'Movement'),
+                ('reaction', 'Hit reactions'),
+                ('other', 'Other animations'),
             ):
                 if categories[category]:
                     self._add(iid, f'{title} ({len(categories[category])})',
                               ('animation-group', form, category), lazy=True)
         elif kind == 'animation-group':
             _, form, category = action
-            for mid, duration, title in self.index.battle_animation_groups(form)[category]:
-                self._add(iid, f'{title} · 0x{mid:08X} · {duration} ticks',
+            for mid, duration, _title in self.index.battle_animation_groups(form)[category]:
+                title = move_copy.role(mid) or f'Animation {names.number(mid)}'
+                self._add(iid, f'{title} ({duration} frames)',
                           ('move', form, mid, f'{form}.amt'))
         elif kind == 'koma-group':
             for card in self.index.by_form.get(action[1], ()):

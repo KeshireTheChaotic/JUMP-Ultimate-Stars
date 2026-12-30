@@ -3,6 +3,7 @@ Source/engine unknowns remain unknown; do not infer native runtime physics.
 """
 from __future__ import annotations
 
+from app import names
 from jus_formats import almt
 from jus_package import effectlinks,spawns
 from jus_package.project import join,split
@@ -69,4 +70,4 @@ def open_effect_move(editor, eid, path, *, hx):
         if idx is not None:
             editor.move_filter.set('')
             editor.populate_moves(select=idx)
-    editor.status.set(f'Opened effect {hx(eid)} in {path}')
+    editor.status.set(f'Opened effect {names.animation(editor, eid, path)}.')
