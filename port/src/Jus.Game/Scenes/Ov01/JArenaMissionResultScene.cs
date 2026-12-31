@@ -94,7 +94,14 @@ public sealed class JArenaMissionResultScene : ISceneTask
         }
         else if(_phase==2)
         {
-            if(_game.Fade.Step()) {Panel.Destroy();Finished=true;return;}
+            if(_game.Fade.Step())                                            // 0x02153DB0
+            {
+                Panel.Destroy();
+                _game.Platform.Sound.FadeOutMusic(8);
+                _game.Platform.Sound.FadeOutAuxiliary(8);
+                _game.Platform.Sound.ReleaseSceneSoundData();
+                Finished=true;return;
+            }
         }
         else if(_next)
         {
@@ -115,8 +122,9 @@ public sealed class JArenaMissionResultScene : ISceneTask
     {
         var p=_game.Platform;
         Panel.Draw(p.TopScreen);
-        _info.ScrollX=-(_frames>>2);
-        _info.ScrollY=_frames>>2;
+        // the picture node's callback (0x02153F00) counts up, and it already runs in the frame the scene is made in
+        _info.ScrollX=-(_frames + 1 >> 2);
+        _info.ScrollY=_frames + 1 >> 2;
         _info.Draw(p.BottomScreen);
         _title.Draw(p.BottomScreen);
         VsSceneArt.Draw(_buttons,0x510014,256,192,p.BottomScreen);

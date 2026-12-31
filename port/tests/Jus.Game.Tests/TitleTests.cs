@@ -61,7 +61,9 @@ public sealed class TitleTests
         var s = new TitleScene(_game);
         Assert.Equal(-1, Run(s, f => (0, f == 20 ? (128 + 89, 96) : null), limit: 100));   // just outside
         var t = new TitleScene(new JusGame(_p, new TestExternals()));
-        Assert.Equal(20 + 9, Run(t, f => (0, f == 20 ? (128 - 88, 96 + 24) : null)));       // on the edge
+        Assert.Equal(20 + 9, Run(t, f => (0, f == 20 ? (128 - 88, 96 + 23) : null)));       // on the edge
+        var u = new TitleScene(new JusGame(_p, new TestExternals()));
+        Assert.Equal(-1, Run(u, f => (0, f == 20 ? (128 - 88, 96 + 24) : null), limit: 100));   // 0x021B1398: right and bottom excluded
     }
 
     [Fact]

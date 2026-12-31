@@ -44,16 +44,15 @@ public sealed class VsCallScene : ISceneTask
         foreach(var a in new[]{"vscall/vscall.aar","vscall/obj_a.aar","vscall/obj_b.aar","Common/chr/chr.aar"})r.Mount(a);
         _bg[0]=new(DsigImage.Load(r,"vscall/vs00.dig"),AltmMap.Load(r,"vscall/vs00_a.atm"));
         _bg[1]=new(DsigImage.Load(r,"vscall/vs00.dig"),AltmMap.Load(r,"vscall/vs00_b.atm"));
-        // Palette writes by FUN_02029C68, original ov03 0215D7C8/7E6/7FE.
-        ushort[] modePalette=[20475,567,533,500,467,368,601,634,667,1691,3836,17179,13215,26559,27615];
-        ushort[] active=[1023,14175,11071,8990,6943,5919,1791,670,701,604,3543,3609];
-        ushort[] absent=[12684,11629,11629,10570,10570,9513,8456,7399,7399,13741,4228,2114];
+        var charNames=game.Tables?.BattleCharaNames??throw new InvalidDataException("VsCall requires extracted battle character names");
+        // Palette writes by FUN_02029C68: the signs of mode 2, a place in mode 2 and an empty place.
+        ushort[] modePalette=Colours(game.Tables,0x0215D7C8,15),active=Colours(game.Tables,0x0215D7E6,12),absent=Colours(game.Tables,0x0215D7FE,12);
         for(int i=0;i<4;i++)
         {
             if(i>=PlayerCount||mode==2)
                 (i>=PlayerCount?absent:active).CopyTo(_bg[i/2].Image.Palette555,(i+12)*16+4);
         }
-        var charNames=game.Tables?.BattleCharaNames??throw new InvalidDataException("VsCall requires extracted battle character names");
+        foreach(var bg in _bg)bg.Image.Refresh();
         var deck=new ComicDeck(KomaTable.Load(assets),KomaShapes.Load(assets));
         var copies=BattleDeckCopies.Of(g);var pname=r.Read("bin/pname.bin");
         int nameCount=BinaryPrimitives.ReadInt32LittleEndian(pname);
@@ -97,6 +96,12 @@ public sealed class VsCallScene : ISceneTask
             _actors[s][6].Visible=s*2<PlayerCount;_actors[s][7].Visible=s*2+1<PlayerCount;
         }
         game.PlayMusic(0x37,0);game.Fade.Start(FadeKind.FromBlack,1);
+    }
+    private static ushort[] Colours(JusTables tables,uint address,int count)
+    {
+        var bytes=tables.ReadRange(address,count*2);var c=new ushort[count];
+        for(int i=0;i<count;i++)c[i]=BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(i*2));
+        return c;
     }
     public static int[] RankMotions(int rank)
     {

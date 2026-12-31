@@ -338,6 +338,10 @@ public sealed class BattleAi
                 break;
             case 2: case 8: case 9:
                 Flags34 |= 0x10;
+                Add(new AiObstacle());
+                break;
+            default:                                                        // 0, 4, 10 and any other kind: 0x02173B08 adds the pool's
+                Add(new AiObstacle());                                      // next box as it is; FUN_021768DC zeroed it
                 break;
             case 6: case 7:
                 Add(AiObstacle.Make(o.Kind39, (short)(b[0] + px - (b[2] + 0x10)), (short)(b[1] + py - (b[3] + 0x10)),
@@ -447,17 +451,6 @@ public sealed class BattleAi
             sbyte s = _t.S8(BattleAiTables.BusyStates + (uint)i);
             if (s < 0) return false;
             if (s == _w.State(o.Index)) return true;
-        }
-    }
-
-    /// <summary>FUN_0217335C(obj, skipKnockdown): the state is in the list 0x021810EC (9/10/11 skipped when asked).</summary>
-    private bool Hurt(BattleAiPlayer o, bool skip)
-    {
-        for (int i = 0; ; i++)
-        {
-            sbyte s = _t.S8(BattleAiTables.HurtStates + (uint)i);
-            if (s < 0) return false;
-            if ((!skip || (s != 9 && s != 10 && s != 11)) && s == _w.State(o.Index)) return true;
         }
     }
 

@@ -400,9 +400,9 @@ public sealed class InputScene : ISceneTask
             else if ((rep & 0x10) == 0) Follow(leaf, rep);                   // 0x80000002, +0xA4 = 1
         }
         _follow.Update(SkinFollow);
-        foreach (var w in _controls)                                         // FUN_021B6470: +0xC0 shortcut masks on 0x80000002
+        foreach (var w in _controls)                                         // 0x021B54C4: +0xC0 shortcut masks on a new press (+0xA5 = 0: no repeat)
         {
-            if (w is null || w.Shortcut == 0 || (rep & (uint)w.Shortcut) != (uint)w.Shortcut || Locked(w)) continue;
+            if (w is null || w.Shortcut == 0 || (trg & (uint)w.Shortcut) != (uint)w.Shortcut || Locked(w)) continue;
             if (!w.Aa && !w.Focus) { SetFocus(w); FocusGroup(w.G); continue; }
             if (w.Ab) { SetFocus(w); FocusGroup(w.G); }
             Press(w);

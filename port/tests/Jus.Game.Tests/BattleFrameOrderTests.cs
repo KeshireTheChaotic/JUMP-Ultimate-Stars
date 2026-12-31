@@ -86,7 +86,7 @@ public sealed class BattleFrameOrderTests(ITestOutputHelper log)
     }
 
     [Fact]
-    public void AnEffectMadeByAMotionTakesItsFirstStepInTheNextFrame()
+    public void AnEffectMadeByAMotionTakesItsFirstStepInTheNextFrameButAGeneratorsAtOnce()
     {
         var s = Running();
         BattleEffect? made = null;
@@ -105,7 +105,8 @@ public sealed class BattleFrameOrderTests(ITestOutputHelper log)
         }
         log.WriteLine(string.Join(" ", first.Select(x => $"{x.Id:X}:{x.Time}")));
         Assert.NotEmpty(first);
-        Assert.Contains(first, x => x.Time == 0);                             // from the character's generators
+        // from the character's generators: their motions run after all others (0x0206CE0C), already in the frame they are made
+        Assert.All(first, x => Assert.Equal(1, x.Time));
     }
 
     [Fact]

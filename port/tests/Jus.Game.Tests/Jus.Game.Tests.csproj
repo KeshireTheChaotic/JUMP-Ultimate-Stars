@@ -23,6 +23,7 @@
     <Compile Include="..\..\src\Jus.Host\FileSave.cs" Link="Host\FileSave.cs" />
     <Compile Include="..\..\src\Jus.Host\RomAssets.cs" Link="Host\RomAssets.cs" />
     <Compile Include="..\Jus.Net.Tests\TestWfcServer.cs" Link="Net\TestWfcServer.cs" />
+    <None Update="OriginalBattles.txt" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="TmpSnapTests.cs" Condition="'$(IncludeLocalSnapshotTests)' != 'true'" />
   </ItemGroup>
 

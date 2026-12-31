@@ -1,5 +1,13 @@
 namespace Jus.Game.Scenes.Ov06;
 
+/// <summary>What others read from a display node: its position (+4 → +0x50 → +0xC / +0x10, here in 1/256 px) and its flip
+/// (+4 → +0x64 → +0x48).</summary>
+public sealed class BattleShownNode
+{
+    public int X, Y;
+    public bool Flipped;
+}
+
 /// <summary>
 /// A movement object of BattleMove.cpp (0x40 bytes; pool of 0x80 in Battle_MoveManCreate 0x02082A38). The
 /// collision object keeps a pointer to it at +0x5C. Units: positions in 1/256 px (24.8), velocities s16
@@ -14,9 +22,12 @@ public sealed class BattleMoveObject
     public int X, Y;                   // +0x0C, +0x10
     public int PrevX, PrevY;           // +0x14, +0x18
     /// <summary>The position of the display node (move +8 → +0x50 +0xC / +0x10, here in 1/256 px): <see cref="BattleMoveManager.CopyPositions"/>
-    /// writes it once a frame, after the move step and the contacts. What is drawn, the status icons and the effects made by a
-    /// motion use this one; a task that runs before the copy still sees the frame before.</summary>
-    public int ShownX, ShownY;
+    /// writes it once a frame, after the move step and the contacts. What is drawn, the collision boxes (FUN_0207AFDC
+    /// in FUN_0207B414), the status icons and the effects made by a motion use this one; a task that runs before the copy still sees the frame before.</summary>
+    public int ShownX { get => Node.X; set => Node.X = value; }
+    public int ShownY { get => Node.Y; set => Node.Y = value; }
+    /// <summary>+8: the display node. A character has one for every battle koma of its deck (<see cref="BattleScene.Fighter.UseNode"/>).</summary>
+    public BattleShownNode Node { get; set; } = new();
     public short Vx, Vy;               // +0x24, +0x26
     public short InVx, InVy;           // +0x2C, +0x2E: this frame's input velocity (cleared after the step)
     public short Ax, Ay;               // +0x30, +0x32: this frame's acceleration (cleared after the step)
@@ -28,6 +39,18 @@ public sealed class BattleMoveObject
 
     /// <summary>One object of FUN_0208317C.</summary>
     public void CopyPosition() { ShownX = X; ShownY = Y; }
+
+    /// <summary>A motion with a "2DPos" track on the shown node itself (<see cref="Assets.SpriteMotion.Position"/>) puts the node there:
+    /// a constant one when the motion starts (binder 0x0201F11C), a keyed one at every evaluation (0x0201F734, the step
+    /// evaluator FUN_0201E1E4). The copy at 0xA6000 puts it back, so the collision boxes of the frame in which such a motion starts
+    /// are at the track's position (seen in melonDS: jj_b_01 motion 0x3811F, one frame at (0, 0)).</summary>
+    public void MotionPosition(Assets.AlmtMotionSet set, int motionId, int frame, bool start)
+    {
+        if (set.Motion(motionId) is not { Position: { } keys } m || (!start && !m.PositionKeyed)) return;
+        (int, short X, short Y)? at = null;
+        foreach (var k in keys) if (k.Frame <= frame) at = k;
+        if (at is { } p) { ShownX = p.X << 8; ShownY = p.Y << 8; }
+    }
 
     /// <summary>One frame, FUN_02082E10 (read from the assembly; the decompiler drops its stores).</summary>
     public void Step(short gravity)

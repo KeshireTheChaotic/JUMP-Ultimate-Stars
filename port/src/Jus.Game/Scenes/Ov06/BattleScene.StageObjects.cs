@@ -69,9 +69,9 @@ public sealed partial class BattleScene
     private IEnumerable<(BattleHitObject Col, BattleColObj? Obj, List<BattleHitBox> Records, BattleBox? Body)> PassObjects()
     {
         foreach (var f in _fighters)
-            if (f?.Col is { } col) yield return (col, f.ColObj, f.Records, f.ColObj?.BodyNode?.Cur);
+            if (f?.Col is { } col) yield return (col, f.ColObj, f.Records, f.ColObj?.Body?.Cur);
         foreach (var o in OtherObjects)
-            if (o.Col is { } col) yield return (col, o.ColObj, o.Records, o.ColObj?.BodyNode?.Cur);
+            if (o.Col is { } col) yield return (col, o.ColObj, o.Records, o.ColObj?.Body?.Cur);
     }
 
     /// <summary>FUN_0207F480's floor part (list +0x98, +0x7C, the objects' +0x78 before and after the reset): before

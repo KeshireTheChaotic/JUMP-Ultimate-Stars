@@ -320,17 +320,15 @@ public sealed class EndingStaffRoll
         top.Clear(0xFF000000);
         bottom.Clear(0xFF000000);
         if (!_layersShown) return;
-        _infoTop.ScrollX = -(_infoNodeTop.X >> 12);
-        _infoTop.ScrollY = -(_infoNodeTop.Y >> 12);
+        _infoTop.ScrollFor(_infoNodeTop.X, _infoNodeTop.Y);
         _infoTop.Draw(top);
         _staffTop.DrawOver(top);
-        _backTop.Bg.ScrollX = -(_backTop.X >> 12);
+        _backTop.Bg.ScrollX = -(_backTop.X / 0x1000);
         _backTop.Bg.DrawOver(top);
-        _infoBottom.ScrollX = -(_infoNodeBottom.X >> 12);
-        _infoBottom.ScrollY = -(_infoNodeBottom.Y >> 12);
+        _infoBottom.ScrollFor(_infoNodeBottom.X, _infoNodeBottom.Y);
         _infoBottom.Draw(bottom);
         _staffBottom.DrawOver(bottom);
-        _backBottom.Bg.ScrollX = -(_backBottom.X >> 12);
+        _backBottom.Bg.ScrollX = -(_backBottom.X / 0x1000);
         _backBottom.Bg.DrawOver(bottom);
         if (!_groupShown) return;
         for (int i = 0; i < 7; i++)

@@ -227,8 +227,7 @@ public sealed class ResultRankPanel
                 Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
             return;
         }
-        _bg2.ScrollX = -(_bg2Node.X >> 12);
-        _bg2.ScrollY = -(_bg2Node.Y >> 12);
+        _bg2.ScrollFor(_bg2Node.X, _bg2Node.Y);
         _compositor.Compose(screen, 0, [new(2, 2, s => _bg2.Draw(s))], Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
     }
 }

@@ -143,7 +143,7 @@ public sealed class BattleNoteBranchTests
         for (int f = 0; f <= 20; f++)
         {
             int at = f;
-            gen.Evaluate(0x84121, 1, f, (node, id) => spawned.Add((at, id, BattleGenerators.Spawn(effects, node, id, () => (300, 200), () => true))));
+            gen.Evaluate(0x84121, 1, f, (node, id) => spawned.Add((at, id, BattleGenerators.Spawn(effects, node, id, () => (300, 200), () => true, 2))));
         }
         var hit = Assert.Single(spawned, s => s.Id == 0x230000);
         Assert.Equal(16, hit.Frame);
@@ -153,6 +153,13 @@ public sealed class BattleNoteBranchTests
         Assert.Equal((300 - node.X, 200 + node.Y), (e.X, e.Y));                    // flipped character: x mirrored
         Assert.True(e.Flipped);
         Assert.Equal(0x7F000, e.DrawPrio);
+        Assert.Equal(2u, e.Group);                                                 // the owner's group: it stands still with it
+        effects.Step();                                                            // its motion runs after the others (0x0206CE0C)
+        Assert.Equal(0, e.Time);
+        effects.StepGenerated(g => g != 2);
+        Assert.Equal(0, e.Time);
+        effects.StepGenerated();
+        Assert.Equal(1, e.Time);
         gen.Evaluate(0x84121, 1, 20, (_, _) => Assert.Fail("evaluated twice at one time"));
         gen.RemoveAll();                                                          // command 4, FUN_0206C650
         Assert.True(e.Dead);

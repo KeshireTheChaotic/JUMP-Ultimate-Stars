@@ -92,7 +92,7 @@ public sealed class OpeningScene : ISceneTask, IOwnFrameLoop
     {
         _game = game;
         var p = game.Platform;
-        p.Sound.FadeOutMusic(0);                                                   // FUN_02073410: stop sound
+        p.Sound.StopAll();                                                         // FUN_02073410: stop sound
         _movie = new MoviePlayer(p.Assets.Read("opening/opening.vx"), p.Sound);    // Movie_Create(0, "opening/opening.vx", 0)
         _movie.FrameDecoded += OnMovieFrame;
         _movie.Ended += OnMovieEnded;

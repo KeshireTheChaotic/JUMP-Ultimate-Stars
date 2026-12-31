@@ -32,7 +32,7 @@ public sealed partial class BattleScene
     /// +0x254 = 0x80000000 (ctor 0x02027034; world ctor 0x02031164), a clone its template's (0x0202716C), and vfunc 0x94
     /// sets it (recursively on node trees, FUN_020249D0). Applied since 2026-12-16 to the drawables whose group is traced
     /// (<see cref="BattleTopCompositor.Drawable.Group"/>: fighters and pursuers 1 &lt;&lt; p, status icons and +0xAC 1 &lt;&lt; p,
-    /// +0xB0 0x800, supports 0x10 &lt;&lt; p, gimmicks 0x400, effects 0x100, shots the shooter's); the rest are always drawn.
+    /// +0xB0 0x800, supports 0x10 &lt;&lt; p, gimmicks 0x400, effects 0x100, shots the shooter's, the gauge window 0x1000, demos and tutorial texts 0x800, markers 1 &lt;&lt; p); the rest are always drawn.
     /// So status 0x11 hides the player from the others and statuses 0x1C / 0x1D show only the local player's widgets
     /// (and group 0x800).</summary>
     public uint ObjectGroups14C { get; private set; } = 0x1FFF;

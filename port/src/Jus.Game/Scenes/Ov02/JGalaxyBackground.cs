@@ -54,7 +54,7 @@ public sealed class JGalaxyBackground
 
     public void Update()
     {
-        foreach (var m in _moves) m.Step();
+        foreach (var m in _moves) { if (m.TakeMadeWithScene()) m.Step(); m.Step(); }
         foreach (var a in _anims) a.Update();
     }
 

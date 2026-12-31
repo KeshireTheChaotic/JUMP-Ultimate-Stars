@@ -81,6 +81,7 @@ public sealed class BattleDeckScreenTests
     {
         var deck = MixedDeck();
         var ui = new BattleDeckUiDisplay(Assets, deck, 2, 0);
+        ui.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         var pal = ui.ChoiceBackground!.Image.Palette555;
         ushort c0 = pal[0x15];
         int r = c0 & 0x1F, g = c0 >> 5 & 0x1F, b = c0 >> 10 & 0x1F;
@@ -121,6 +122,7 @@ public sealed class BattleDeckScreenTests
         // without the visibility interface the panels are simply not drawn while hidden
         var plain = new PlainPanels();
         var ui2 = new BattleDeckUiDisplay(Assets, deck, 2, 0, panels: plain);
+        ui2.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         var s = new FakeScreen();
         ui2.Draw(s);
         Assert.Equal(1, plain.Draws);
@@ -137,6 +139,7 @@ public sealed class BattleDeckScreenTests
         foreach (var k in deck.BattleKoma) { k.MaxHp = 0x3000; k.Hp = 0x3000; }
         var panels = new FakePanels();
         var ui = new BattleDeckUiDisplay(Assets, deck, 2, 0, panels: panels);
+        ui.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         deck.BattleKoma.Last().Hp = 0x900;                                    // the gauge shows on a change
         ui.Update();
         var s = new FakeScreen();
@@ -165,6 +168,7 @@ public sealed class BattleDeckScreenTests
         var deck = MixedDeck();
         foreach (var k in deck.BattleKoma) { k.MaxHp = 0x3000; k.Hp = 0x3000; }
         var ui = new BattleDeckUiDisplay(Assets, deck, 3, 0);
+        ui.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         deck.BattleKoma.Last().Hp = 0x900;
         ui.Update();
         var normal = new FakeScreen();

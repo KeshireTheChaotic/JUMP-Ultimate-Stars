@@ -450,7 +450,7 @@ public sealed class BattleAiActions : IBattleAiMoveHooks
     {
         if (o.FAD == 0)
         {
-            if (!ListEC(o.Index)) return;                                 // FUN_0217335C(obj, 0)
+            if (!Free(o.Index)) return;                                   // FUN_0217335C(obj, 0) == 0 (0x02180758)
             if ((o.FlagsD4 & 2) != 0) o.FAD++;
             return;
         }
@@ -472,13 +472,14 @@ public sealed class BattleAiActions : IBattleAiMoveHooks
         o.FAD = 0;
     }
 
-    private bool ListEC(int p)
+    /// <summary>FUN_0217335C(obj, 0): 1 when the state is NOT in the list 0x021810EC (0x02173370 at the list end), 0 on a match.</summary>
+    private bool Free(int p)
     {
         for (uint i = 0; ; i++)
         {
             sbyte s = _t.S8(BattleAiTables.HurtStates + i);
-            if (s < 0) return false;
-            if (s == _w.State(p)) return true;
+            if (s < 0) return true;
+            if (s == _w.State(p)) return false;
         }
     }
 

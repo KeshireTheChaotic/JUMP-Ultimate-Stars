@@ -9,7 +9,7 @@ namespace Jus.Game.Scenes.Ov06;
 /// The KO / pit / koma-switch states are in BattleFighterLink.Ko.cs; the deck callback FUN_021574CC (codes 1 and 4)
 /// is <see cref="Request"/>.
 /// The states 0x11 / 0x12 (status 0x12 / 0x20 after damage), 0x14 (hit while held) and 0x15 (FUN_0215C278) are in
-/// this file. Not wired: effects, grip / wall / drop-through.
+/// this file.
 /// </summary>
 public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighterHooks, IBattleDeckHook, IBattleGuardHooks
 {
@@ -30,7 +30,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     private sbyte _held1E8;
     private byte _held1E9;
 
-    public BattleCharacter Chara { get; set; } = null!;
+    public BattleCharacter Chara { get => Combat.Chara!; set => Combat.Chara = value; }
     public BattleFighterCombat Combat { get; }
     public int Player { get; }
     /// <summary>Raised when the player is out (state 0x1B: every koma down and the rules take it out).</summary>
@@ -45,6 +45,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         Player = player;
         _f = f;
         _deck = deck;
+        _gaugeLevelSeen = (byte)(deck?.GaugeLevel ?? 0);                         // 0x021586D0 at 0x0215893C: the level it starts with is not news
         _se = se;
         Combat = new BattleFighterCombat { Col = col, Koma1CC = deck?.Current?.Index ?? 0 };   // 0x02156A38: CharaData +0x174 +0x16
         _attack = new BattleAttack(table, this);
@@ -79,8 +80,6 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         Combat.StatusA0 = c.Status1;
         Combat.Enabled = c.Active;
         Combat.StateId = c.Slot.Id;
-        Combat.AirActions = c.AirActions;
-        Combat.AirCount = c.AirCount;
         Combat.Received106 = (ushort)c.Value106;                                 // chara +0x106 (cleared by FUN_0215D53C)
         Combat.GuardGauge = c.Counter102;                                        // chara +0x102
         LinkAbility();                                                           // chara +0x130 (BattleFighterLink.Ability.cs)
@@ -88,8 +87,6 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
 
     private void SyncOut()
     {
-        Chara.AirActions = Combat.AirActions;
-        Chara.AirCount = Combat.AirCount;
         Chara.Value106 = (short)Combat.Received106;
         Chara.Counter102 = Combat.GuardGauge;
     }
@@ -102,7 +99,6 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         SyncOut();
         return started;
     }
-    public bool TryDropThrough(BattleCharacter c) => false;
     public bool TryGuard(BattleCharacter c) => GuardState.TryStart();
     public bool TryGrip(BattleCharacter c) => TryBounce();                         // FUN_0215E470 (BattleFighterLink.Grip.cs)
     public bool TryWall(BattleCharacter c) => TryHang();                           // FUN_0215E534 (BattleFighterLink.Grip.cs)
@@ -125,7 +121,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
         _reaction.Update(Combat, hitStop: false);
         SyncOut();
     }
-    /// <summary>chara +0xDF: the gauge level seen last frame (FUN_02158B20; the chara work starts zeroed).</summary>
+    /// <summary>chara +0xDF: the gauge level seen last frame (FUN_02158B20; the character's creation 0x021586D0 copies deck +0x5CD).</summary>
     private byte _gaugeLevelSeen;
 
     /// <summary>The gauge-level part of FUN_02158B20: when deck +0x5CD rose above chara +0xDF, effect 0x220008 on the
@@ -159,7 +155,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     }
     /// <summary>FUN_0215D2E4 with +0x1E6 == 3 (guard released): the motion's vfunc 0xFC (0x0201C06C) leaves the guard
     /// motion's loop for its last part.</summary>
-    public void LandingMotion3(BattleCharacter c) => _f.Sprite.NextMarker();
+    public void LandingMotion3(BattleCharacter c) { if (_f.Sprite.NextMarker()) _f.Evaluate(); }
 
     // ---- IBattleFighterHooks (called by the attack / damage code) ----
     public void RequestState(BattleFighterCombat c, byte id, BattleFighterState state)
@@ -201,16 +197,31 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     public byte NoteInputFlags(BattleFighterCombat c) => _f.Notes.Branch?.InputFlags ?? 0;   // note track +0xA1
     public bool TryFall(BattleFighterCombat c) => Chara.CheckFall();
     public void Stand(BattleFighterCombat c) => Chara.Land();
-    public void Walk(BattleFighterCombat c) => Chara.Move(Chara.CurrentWalkSpeed(), true);
+    public void Walk(BattleFighterCombat c) => Chara.Move(c.Walk, c.WalkTurns);                // 0x0215A2FC: FUN_0215EFC0(chara, +0xCC, +0xF6)
     public void SetFacing(BattleFighterCombat c, bool left) => _f.SetFacing(left);              // FUN_02083950(obj, left)
     public int Facing(BattleFighterCombat c) => _f.FacingLeft ? 1 : 0;                         // FUN_0215A864: node +0x48
     /// <summary>FUN_0215F334: shown only while CharaData +0x1C1 is set.</summary>
-    public void SetVisible(BattleFighterCombat c, bool visible) => _f.Sprite.Visible = _shown1C1 && visible;
+    public void SetVisible(BattleFighterCombat c, bool visible) => ShowNode(_shown1C1 && visible);
+    /// <summary>FUN_0215F364(CharaData entry, on): the node's vfunc 0xD8, and its task sleeps (FUN_020282F4) or wakes (FUN_02028330), with
+    /// what that does to its motion: <see cref="BattleScene.Fighter.ClockSleeps"/>.</summary>
+    private void ShowNode(bool on)
+    {
+        _f.Sprite.Visible = on;
+        _f.Paused = !on;
+    }
     public void SetShown(BattleFighterCombat c, bool shown) => SetShown(shown);
     public void SetObjectFlags(BattleFighterCombat c, uint bits, bool on)
     {
         if (on) _f.Col3C |= bits;                                                // FUN_0207CE7C
         else _f.Col3C &= ~bits;                                                  // FUN_0207CEC8
+    }
+    public void SetLandStep(BattleFighterCombat c, sbyte step) => Chara.LandStep = step;
+    public void SetUpsideDown(BattleFighterCombat c, bool on)
+    {
+        if (_f.Sprite.FlippedV == on) return;
+        _f.Sprite.FlippedV = on;
+        if (_f.Col is { } col) col.FlippedV = on;                                // node +0x49, read by the joint 0x02082780
+        _f.ColProps?.Reflip();
     }
     /// <summary>The help type: CharaData (chara +0x1A0 → +0x174 → +0) +0x8C, stored by FUN_02074728 at 0x02074758 from
     /// CharaData_Create's first argument, which FUN_0215F578 takes from CharaData entry +0x15 = the koma's +8
@@ -234,6 +245,7 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
     }
     public void DeckMark(BattleFighterCombat c, int flag) { if (_deck?.Current is { } k) k.Flags |= flag; }
     public void DeckCancelPending(BattleFighterCombat c) => _deck?.CancelPending();
+    public void DeckNextKoma(BattleFighterCombat c) => _deck?.NextBattleKoma(true, true);
     public void OthersGauge(BattleFighterCombat c, int delta) => GaugeToOthers?.Invoke(delta);
     /// <summary>Set by the scene: FUN_020781E4 on the other players' decks (battle +0x118).</summary>
     public Action<int>? GaugeToOthers { get; set; }
@@ -338,12 +350,11 @@ public sealed partial class BattleFighterLink : IBattleCharaHooks, IBattleFighte
 
     // ---- states 0x11 / 0x12 / 0x14 / 0x15 (ov06) ----
 
-    /// <summary>FUN_0215F3C0(CharaData, n): +0x1C1 = n, the character shown (1) or hidden (0) (FUN_0215F364; its node
-    /// vfunc 0xD8 and task flag are the display side).</summary>
+    /// <summary>FUN_0215F3C0(CharaData, n): +0x1C1 = n, the character shown (1) or hidden (0) (<see cref="ShowNode"/>).</summary>
     private void SetShown(bool shown)
     {
         _shown1C1 = shown;
-        _f.Sprite.Visible = shown;
+        ShowNode(shown);
     }
 
     /// <summary>FUN_021590FC(chara, 1, id) (see <see cref="ClearStatusIf"/>).</summary>

@@ -36,6 +36,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// emits the unrotated corners; with rotation the matrix is rotation × scale (0x0202A7C0).</summary>
     public int? ScaleX { get; set; }
     public int? ScaleY { get; set; }
+    /// <summary>The vertex colour of a 3D sprite (widget vfunc 0x104 = FUN_02023BD8 → jus_Material 0x02019828: colour &amp;
+    /// 0x7FFF, alpha 0xFF), BGR555; it multiplies the texture. 0x7FFF = unchanged.</summary>
+    public int Colour { get; set; } = 0x7FFF;
     public int MotionId => _motion.Id;
     public int Cell => _motion.ValueAt(_time.Shown);
     /// <summary>Drawable +0x4C, added to the cell (+0x4A) by the OBJ writer 0x0203F5C8 (FUN_02043C18 / FUN_02043C5C take
@@ -69,8 +72,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
 
     public void Update() => _time.Step(_motion, Loop ?? _motion.Loop);
 
-    /// <summary>Set the motion time (vfunc 0xB8 / 0xBC, e.g. the note track's marker jump 0x0201F93C).</summary>
-    public void SetFrame(int frame, bool currentOnly = false) => _time.Set(frame, currentOnly);
+    /// <summary>Set the motion time (vfunc 0xB8 / 0xBC, e.g. the note track's marker jump 0x0201F93C);
+    /// false when it has that time already.</summary>
+    public bool SetFrame(int frame, bool currentOnly = false) => _time.Set(frame, currentOnly);
     /// <summary>vfunc 0x70: the motion stands still (<see cref="SpriteMotionTime.Ended"/>).</summary>
     public void Stop() => _time.Ended = true;
     /// <summary>vfunc 0x6C: clear the end flag, the motion goes on.</summary>
@@ -79,7 +83,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     public void PassMarker() => _time.PassMarker = true;
     public bool PassingMarker => _time.PassMarker;
     /// <summary>vfunc 0xFC = 0x0201C06C: on to the next loop end FF8n.</summary>
-    public void NextMarker() => _time.NextMarker(_motion);
+    public bool NextMarker() => _time.NextMarker(_motion);
 
     /// <summary>Draw the current cell with its origin at screen (x, y). The parts are drawn in ascending order, the
     /// last part in front: the 2D writer jus_TagSPD2::vfunc_07 0x0203F5C8 takes OAM entries from the top down (display
@@ -116,8 +120,8 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             int size = h;
             if (frame is null && tex.IsLinear)                                          // a 3D cell: lines as FlatPolygon has them
             {
-                int end = FlatPolygon.Line(y, top + h - y);
-                top = FlatPolygon.Line(y, top - y);
+                int first = FlatPolygon.Line(y, top - y), end = FlatPolygon.Bottom(first, y, top + h - y);
+                top = first;
                 if ((size = end - top) <= 0) continue;
             }
             Span<short> cols = columns[..w], rows = lines[..size];
@@ -135,7 +139,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
                 SpriteActor.Region(rows, (part.Tile >> 5) * 8, tex.Height);
             }
             else texels = tex.TileTexels(part.Tile, tilesPerRow);
-            Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16), left, cols, top, rows);
+            Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour }, left, cols, top, rows);
         }
     }
 
@@ -177,7 +181,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         {
             m0 = ScaleX ?? 0x1000; m3 = ScaleY ?? 0x1000; m1 = m2 = 0;
         }
-        DrawQuads(screen, x, y, parts, tex, (m0, m1, m2, m3), rotated && TexInset, Flipped, FlippedV, 0x7FFF, 256);
+        DrawQuads(screen, x, y, parts, tex, (m0, m1, m2, m3), rotated && TexInset, Flipped, FlippedV, Colour, 256);
     }
 
     /// <summary>The parts of a cell as quads under the matrix <paramref name="m"/> (see <see cref="DrawTransformed"/>);

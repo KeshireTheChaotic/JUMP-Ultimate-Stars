@@ -67,7 +67,8 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     {
         if (_generators is null || _sprite is null || item.Move is not { } move) return;
         _generators.Evaluate(_sprite.MotionId, _starts, _sprite.Frame, (node, id) =>
-            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => FacingLeft));
+            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => FacingLeft,
+                ((IBattleObjNode)this).TaskGroup));
     }
 
     internal void ClearGenerators() => _generators?.RemoveAll();
@@ -109,7 +110,8 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     /// <summary>vfunc 0x6C.</summary>
     public void ClearEnded() => Ended = false;
     /// <summary>vfunc 0xB8 (FUN_02155998 reads the time with vfunc 0xA0 before a motion change).</summary>
-    public void SetFrame(int frame) => _sprite?.SetFrame(frame);
+    public void SetFrame(int frame) { if (_sprite?.SetFrame(frame) == true) TimeSet?.Invoke(); }
+    public Action? TimeSet { get; set; }
     /// <summary>vfunc 0x100.</summary>
     public void SetFlag32Bit4() => _sprite?.PassMarker();
 
@@ -117,11 +119,11 @@ public sealed class BattleItemNode(IReadOnlyList<(DstxBank Bank, AlmtMotionSet S
     public void MarkerJump(int target)
     {
         if (_set is null || _sprite is null) return;
-        if (BattleNoteBranch.MarkerJump(_set, _sprite.MotionId, target) is { } j) _sprite.SetFrame(j.Frame, j.CurrentOnly);
+        if (BattleNoteBranch.MarkerJump(_set, _sprite.MotionId, target) is { } j) { if (_sprite.SetFrame(j.Frame, j.CurrentOnly)) TimeSet?.Invoke(); }
     }
 
     /// <summary>vfunc 0xFC = 0x0201C06C (<see cref="SpriteMotionTime.NextMarker"/>).</summary>
-    public void MarkerNext() => _sprite?.NextMarker();
+    public void MarkerNext() { if (_sprite?.NextMarker() == true) TimeSet?.Invoke(); }
 
     /// <summary>The motion task (FUN_0201C118, <see cref="SpriteMotionTime"/>).</summary>
     public void StepMotion()
@@ -442,7 +444,7 @@ public sealed class BattleMapItems
             n.Play(id);
             n.ClearEnded();
             // FUN_0201F11C: bind constant and time-zero collision tracks synchronously.
-            if (n.CollisionMotion is { } cm) obj.Props?.Apply(cm.Set, cm.MotionId, cm.Starts, cm.Frame);
+            obj.BindMotion();
         }
     }
 

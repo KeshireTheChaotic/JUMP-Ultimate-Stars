@@ -38,6 +38,14 @@ public sealed class VsCallSceneTests
         Assert.All(scene.Revealed.Take(count),x=>Assert.True(x));
         Assert.All(scene.Revealed.Skip(count),x=>Assert.False(x));
         for(int i=0;i<count;i++)Assert.Equal((i&1)==0?0:256,scene.PanelX[i]);
+        // an empty place is grey (0x0215D7FE), a taken one is not
+        var grey=g.Tables!.ReadRange(0x0215D7FE,24).Chunk(2).Select(c=>DsigImage.Bgr555(BitConverter.ToUInt16(c))).Distinct().ToArray();
+        for(int i=0;i<4;i++)
+        {
+            var pixels=(i<2?p.TopScreen:p.BottomScreen).Pixels.ToArray();
+            int n=0;for(int y=80;y<100;y++)for(int x=0;x<60;x++)if(grey.Contains(pixels[y*256+x+(i&1)*140+20]))n++;
+            Assert.Equal(i>=count,n>1000);
+        }
         Assert.True(p.TopScreen.Pixels.ToArray().Distinct().Count()>40);
         Assert.True(p.BottomScreen.Pixels.ToArray().Distinct().Count()>8);
         p.Input=InputState.Next(default,PadButtons.A,false,0,0);

@@ -20,6 +20,8 @@ public sealed partial class BattleScene
         try { tree = new AlodFile(_res.Read(f.Base, (byte)'C')); }
         catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or InvalidDataException) { }
         _generators[f] = new BattleGenerators(f.Motions, tree);
+        f.Generators = StepGenerators;
+        f.ClockSleeps = tree?.Nodes.Count == 1;
         RegisterCharaEffects(f);
         AttachPursuer(f);
         var notes = f.Notes;
@@ -49,7 +51,8 @@ public sealed partial class BattleScene
     {
         if (!_generators.TryGetValue(f, out var g)) return;
         g.Evaluate(f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame,
-            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.Move.ShownX >> 8, f.Move.ShownY >> 8), () => f.FacingLeft));
+            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.Move.ShownX >> 8, f.Move.ShownY >> 8), () => f.FacingLeft,
+                1u << Array.IndexOf(_fighters, f)));
     }
 
     private void RegisterCharaEffects(Fighter f)

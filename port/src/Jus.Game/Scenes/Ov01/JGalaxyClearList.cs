@@ -258,8 +258,7 @@ public sealed class JGalaxyClearList
     public void DrawLayers(IScreen screen)
     {
         // a BG node's position scrolls its layer the other way (the map wraps: 64×32 / 32×32 tile maps)
-        _info.ScrollX = -(_infoNode.X >> 12);
-        _info.ScrollY = -(_infoNode.Y >> 12);
+        _info.ScrollFor(_infoNode.X, _infoNode.Y);
         _info.Draw(screen);
         int rx = Root.X >> 12;
         _victory.ScrollX = -rx;

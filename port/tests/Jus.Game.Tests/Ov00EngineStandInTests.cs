@@ -276,6 +276,24 @@ public sealed class Ov00EngineStandInTests
         Assert.True(t.Finished);
     }
 
+    [Fact]
+    public void TheWaitMarksDotsStayWhenTheSaveIsDone()
+    {
+        var p = new FakePlatform();
+        var t = new AutoSaveTask(new JusGame(p, new TestExternals()), 0);
+        var dots = new List<int>();                                   // 9 orange pixels each
+        for (int n = 0; n < 400 && t.Message is not null; n++)
+        {
+            t.Update();
+            int count = 0;
+            foreach (uint c in p.BottomScreen.Pixels) if ((c >> 16 & 0xFF) > 200 && (c >> 8 & 0xFF) < 110 && (c & 0xFF) < 80) count++;
+            dots.Add(count);
+        }
+        while (dots[^1] == 0) dots.RemoveAt(dots.Count - 1);
+        Assert.True(dots.Distinct().Count() > 2);                     // it counts while the save is written
+        Assert.All(dots[^12..], c => Assert.Equal(dots[^1], c));      // 0x021BAD88(0) only stops that: 8 frames, then it slides out
+    }
+
     private sealed class NoSave : ISaveStorage
     {
         public int Size => 0;

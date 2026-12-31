@@ -170,6 +170,11 @@ public sealed record SpriteMotion(int Id, int Length, IReadOnlyList<(int Frame, 
     /// without one. FF0n / FF8n are the start and end of loop n (0x0201F7EC).</summary>
     public IReadOnlyList<(int Frame, int Value)> Markers { get; init; } = [];
 
+    /// <summary>The "2DPos" track of the node that shows the sprite (target 0; jus_Prop_2DPos 0x02098C48: 2 × s16 px → node position
+    /// +0xC / +0x10): the constant value (one key), or the keys of a keyed track; null without one. 49 battle motions have it.</summary>
+    public IReadOnlyList<(int Frame, short X, short Y)>? Position { get; init; }
+    public bool PositionKeyed { get; init; }
+
     /// <summary>The index of the marker key the time is in (0x0201FCD0), or −1 without keys.</summary>
     public int MarkerIndex(int frame)
     {
@@ -238,7 +243,7 @@ public sealed class AlmtMotionSet
         TargetClasses = Enumerable.Range(0, targets).Select(t => System.Text.Encoding.ASCII.GetString(data, 0xC + 4 * t, 4)).ToArray();
         int table = 0xC + 4 * targets;               // one 4-character target class per target, then the offsets
         var list = new List<SpriteMotion>(count);
-        int marker = PropertyIndex("Marker");
+        int marker = PropertyIndex("Marker"), pos2D = PropertyIndex("2DPos");
         for (int i = 0; i < count; i++)
         {
             int o = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(table + 4 * i));
@@ -247,8 +252,10 @@ public sealed class AlmtMotionSet
             bool loop = (data[o + 7] & 1) != 0;
             int b = o - 0x20 + BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(o + 8));   // target 0
             var keys = new List<(int, int)>();
+            List<(int, short, short)>? pos = null; bool posKeyed = false;
             foreach (var t in Tracks(data, b))
             {
+                if (t.Property == pos2D) { pos = PosKeys(t); posKeyed = t.Keyed; }
                 if (t.Property != BoundsIndex) continue;
                 if (!t.Keyed)
                 {
@@ -267,9 +274,18 @@ public sealed class AlmtMotionSet
             if (marker >= 0)
                 foreach (var (_, t) in TracksAt(o))                                // the binder keeps the last one it meets
                     if (t.Keyed && t.Property == marker) markers = Keys16(t.Offset);
-            list.Add(new SpriteMotion(id, length, keys, loop) { Markers = markers });
+            list.Add(new SpriteMotion(id, length, keys, loop) { Markers = markers, Position = pos, PositionKeyed = posKeyed });
         }
         Motions = list;
+
+        List<(int, short, short)> PosKeys(Track t)
+        {
+            short S(int p) => BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(p));
+            if (!t.Keyed) return [(0, S(t.Offset), S(t.Offset + 2))];
+            var k = new List<(int, short, short)>();
+            for (int p = t.Offset; (ushort)S(p) != 0xFFFF; p += 6) k.Add(((ushort)S(p), S(p + 2), S(p + 4)));
+            return k;
+        }
 
         List<(int, int)> Keys16(int p)
         {
@@ -302,6 +318,13 @@ public sealed class AlmtMotionSet
             list.Add(new Track(keyed ? prop & 0x7F : prop, keyed, at, interp));
         }
         return list;
+    }
+
+    /// <summary>The motion with this id, or null.</summary>
+    public SpriteMotion? Motion(int id)
+    {
+        foreach (var m in Motions) if (m.Id == id) return m;
+        return null;
     }
 
     /// <summary>Index of a property name, or −1.</summary>

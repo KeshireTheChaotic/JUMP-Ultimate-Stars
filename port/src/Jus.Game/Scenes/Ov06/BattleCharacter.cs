@@ -42,6 +42,8 @@ public interface IBattleCharaHooks
     bool TryAttack(BattleCharacter c, int kind);
     /// <summary>FUN_0215DCAC: drop through a floor (contact 0x300 and the +0x1D8 down detector or Down+A) → state 0xE.</summary>
     bool TryDropThrough(BattleCharacter c);
+    /// <summary>Chara +0x1D8 = FUN_0215DDFC: the double tap of Down starts over.</summary>
+    void ResetDrop(BattleCharacter c) { }
     /// <summary>FUN_0215E9A0: guard (Down) / ability 0x10 → state 3.</summary>
     bool TryGuard(BattleCharacter c);
     /// <summary>FUN_0215E470: collision +0x40 bit 0x400 → state 0xF.</summary>
@@ -155,14 +157,16 @@ public sealed class BattleCharacter
     /// <summary>chara +0x106.</summary>
     public short Value106 { get; set; }
     /// <summary>chara +0x1DE: the double-tap detector's frame counter; +0x1E6 landing motion step
-    /// (1 = landed: motion 7, 2 = motion 8, 3 = the CharaData's own); +0x1E7 fall motion counter;
-    /// +0x1E8 state frame counter; +0x1E9 landing flash frames; +0x1EC "in landing lag".</summary>
+    /// (1 = landed: motion 7, 2 = motion 8, 3 = the CharaData's own); +0x1E7 the fall motion counter, the guard's
+    /// parry press, the KO states' and the grip's flag (one byte: the CPU reads it in the guard, FUN_0217EA00);
+    /// +0x1E8 state frame counter; +0x1E9 landing flash frames; +0x1EC held in landing or guard lag
+    /// (written by both states, 0x0215D564 and 0x0215EAEC; the CPU waits for it, FUN_0217B8F8).</summary>
     public sbyte DashTimer { get; private set; }
     public sbyte LandStep { get; set; }
-    public sbyte FallTimer { get; private set; }
+    public sbyte Work1E7 { get; set; }
     public sbyte StateTimer { get; private set; }
     public sbyte FlashTimer { get; private set; }
-    public byte InLanding { get; private set; }
+    public byte InLag { get; set; }
 
     private enum DashPhase { WaitForward, WaitRelease, WaitSecond, Window }
     private DashPhase _dash1D4;                                   // chara +0x1D4
@@ -182,7 +186,7 @@ public sealed class BattleCharacter
 
     /// <summary>The setup part of Battle_CharaCreate 0x02156A38 this area owns: FUN_02157114 (FUN_0215FAC4 ability
     /// bits, FUN_02158A10 speeds and +0xD8, ability bit 1 → +0xD8 = 2), FUN_02159C90 (slot), FUN_0215D2E4 (stand,
-    /// motion 0), FUN_0215DA64 (+0x1D4). (FUN_0215DDEC, the +0x1D8 detector, belongs to the drop-through hook.)</summary>
+    /// motion 0), FUN_0215DA64 (+0x1D4). (FUN_0215DDEC, the +0x1D8 detector: BattleFighterLink.Drop.cs.)</summary>
     private void Setup()
     {
         ApplyParams(Params);
@@ -422,7 +426,7 @@ public sealed class BattleCharacter
         if (Slot.FirstFrame())
         {
             ResetAir();
-            InLanding = 0;
+            InLag = 0;
         }
         Info?.Inc32(0x30);                                                       // FUN_0215D3B4: info +0x30 stand frames
         if (CheckFall()) return;
@@ -510,7 +514,8 @@ public sealed class BattleCharacter
         {
             SetMotion(8);
             StateTimer = 0;
-            LandingFrames = 0;                                                         // (+0x1D8 = FUN_0215DDFC: the drop-through detector, hook side)
+            LandingFrames = 0;
+            _hooks.ResetDrop(this);                                                    // +0x1D8 = FUN_0215DDFC
             Info?.Count(2);                                                            // FUN_0215D82C(+0x1A4, 2)
         }
         if (StateTimer == 4)
@@ -548,7 +553,7 @@ public sealed class BattleCharacter
                 m.InVy = JumpSpeed;
                 SetMotion(4);
                 StateTimer = 0;
-                FallTimer = 0;
+                Work1E7 = 0;
             }
             else
             {
@@ -587,12 +592,12 @@ public sealed class BattleCharacter
             if ((m.Flags & BattleMoveObject.FlagFalling) == 0)
             {
                 if (_body.Motion != 4) SetMotion(4);
-                FallTimer = 1;
+                Work1E7 = 1;
             }
             else
             {
                 if (_body.Motion != 6) SetMotion(6);
-                FallTimer = 0;
+                Work1E7 = 0;
             }
         }
         if (Grounded)
@@ -611,19 +616,19 @@ public sealed class BattleCharacter
         if (CheckFastFall()) return;
         if (CheckAirJump()) return;
         if ((AbilityBits & 8) != 0 && CheckDash()) return;
-        if ((m.Flags & BattleMoveObject.FlagFalling) != 0 && FallTimer != 0)
+        if ((m.Flags & BattleMoveObject.FlagFalling) != 0 && Work1E7 != 0)
         {
-            if (FallTimer == 1)
+            if (Work1E7 == 1)
             {
                 SetMotion(5);
-                FallTimer++;
+                Work1E7++;
             }
-            else if (FallTimer == 0xC)
+            else if (Work1E7 == 0xC)
             {
                 SetMotion(6);
-                FallTimer = 0;
+                Work1E7 = 0;
             }
-            else FallTimer++;
+            else Work1E7++;
         }
         CheckMove(WalkSpeed);
     }
@@ -677,13 +682,13 @@ public sealed class BattleCharacter
         }
         if (StateTimer == 0)
         {
-            InLanding = 0;
+            InLag = 0;
             LandStep = 2;
             Land();
             return;
         }
         StateTimer--;
-        InLanding = 1;
+        InLag = 1;
     }
 
     /// <summary>FUN_0215D6D4.</summary>

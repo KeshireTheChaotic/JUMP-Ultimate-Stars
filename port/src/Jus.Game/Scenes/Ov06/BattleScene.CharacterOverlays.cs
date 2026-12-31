@@ -10,12 +10,13 @@ public sealed partial class BattleScene
     {
         public SpriteWidget Widget { get; } = widget;
         public int Generation { get; set; }
+        public int Clears { get; set; }
         /// <summary>The node's position under the camera node, in world px.</summary>
         public int X { get; set; }
         public int Y { get; set; }
     }
 
-    private readonly Stage _statusIconStage = new();
+    private readonly Stage _statusIconStage = new() { StepsLast = true };
     private StatusIcon?[,]? _statusIcons;
 
     private void InitStatusIcons()
@@ -65,7 +66,7 @@ public sealed partial class BattleScene
     private void SyncStatusIcons()
     {
         if (_statusIcons is null) return;
-        for (int i = 0; i < _fighters.Length; i++)
+        for (int i = _fighters.Length - 1; i >= 0; i--)                             // as the characters run: the later shown is in front
         {
             if (_fighters[i]?.Chara is not { } chara) continue;
             for (int j = 0; j < 2; j++)
@@ -73,6 +74,7 @@ public sealed partial class BattleScene
                 if (_statusIcons[i, j] is not { } icon) continue;
                 var slot = chara.StatusSlots[j];
                 var widget = icon.Widget;
+                if (icon.Clears != slot.IconClears) { icon.Clears = slot.IconClears; widget.Visible = false; }   // shown again it is the newest of its priority
                 widget.Visible = slot.IconMotion >= 0;
                 if (!widget.Visible || icon.Generation == slot.IconGeneration) continue;
                 icon.Generation = slot.IconGeneration;

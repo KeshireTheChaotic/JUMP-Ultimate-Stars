@@ -8,23 +8,25 @@ namespace Jus.Game.Scenes.Ov06;
 public sealed partial class BattleScene
 {
 
+    private static byte[]? BranchTable(BattleScene s)
+    {
+        try { if (s._tables?.ReadRange(BattleNoteBranch.TableAddress, BattleNoteBranch.TableLength) is { } t) return t; }
+        catch (KeyNotFoundException) { }
+        s._game.Platform.Log("Battle: note type-0 tables 0x02171098 not exported (re-run jus extract); motion branches off");
+        return null;
+    }
+
     /// <summary>Arms the type-0 notes of a fighter's (new) note track.</summary>
     private void AttachBranch(Fighter f)
     {
-        byte[] table;
-        try { table = _tables?.ReadRange(BattleNoteBranch.TableAddress, BattleNoteBranch.TableLength) ?? throw new KeyNotFoundException(); }
-        catch (KeyNotFoundException)
-        {
-            _game.Platform.Log("Battle: note type-0 tables 0x02171098 not exported (re-run jus extract); motion branches off");
-            return;
-        }
+        if (BranchTable(this) is not { } table) return;
         var notes = f.Notes;
         notes.Branch = new BattleNoteBranch(table);
         notes.BranchWorld = new FighterBranchWorld(this, f, table);
         notes.JumpToMarker = target =>
         {
             var j = BattleNoteBranch.MarkerJump(f.Motions, f.Sprite.MotionId, target);
-            if (j is { } jj) f.Sprite.SetFrame(jj.Frame, jj.CurrentOnly);                       // vfunc 0xB8 / 0xBC
+            if (j is { } jj) { if (f.Sprite.SetFrame(jj.Frame, jj.CurrentOnly)) f.Evaluate(); }     // vfunc 0xB8 / 0xBC → 0xCC
             return j;
         };
     }

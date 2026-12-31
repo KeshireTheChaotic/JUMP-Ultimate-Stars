@@ -30,6 +30,7 @@ public sealed class OriginalComparisonTests
             Assert.Equal(y == 1 ? 0 : y, FlatPolygon.Line(0, y));
             Assert.Equal(y == 1 ? 0 : y, FlatPolygon.Line(y, 0));
             Assert.Equal(y == 1 ? 0 : y, FlatPolygon.Line(100, y - 100));
+            Assert.Equal(y, FlatPolygon.Bottom(y - 8, y - 8, 8));                  // one line left on the screen is still drawn
         }
         Assert.Equal(140, FlatPolygon.Column(100, 40));
         Assert.Equal(120, FlatPolygon.Column(100, 40, 0x800));

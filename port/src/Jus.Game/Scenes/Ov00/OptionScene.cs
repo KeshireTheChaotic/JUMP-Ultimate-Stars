@@ -268,11 +268,12 @@ public sealed class OptionScene : ISceneTask
     /// <summary>Widget defaults (ALWidgetBaseImp ctor 0x021B4C04): +0xA5 0, +0xAA 0, +0xAB 1, +0xAC 1, key mask
     /// +0xB8 = 0x10 (A). Option_Add sets +0xAA = 1, +0xAB = 0 on the back widget and the buttons, +0xA5 = 1 on
     /// the volume arrows (items 7–10).
-    /// - Pad, message 0x80000000 (trigger), on the focused row (FUN_021B74BC): A (mask 0x10) presses it; Up/Down
+    /// - Pad on the focused row (FUN_021B74BC): A (mask 0x10; message 0x80000000, trigger) presses it; Up/Down (+0xA4 = 1:
+    ///   message 0x80000002, trigger | repeat)
     ///   follow the row links (FUN_02158158/94, wrapping) with the key sound (FUN_021B7714 → hook FUN_021582C0,
     ///   0x30078 = SE 0x78/3).
-    /// - Pad, message 0x80000002 (trigger | repeat), FUN_021B6470 on widgets with a key list (FUN_021B77A8): the
-    ///   back widget (B) and the bound buttons (Left 8 / Right 4) are pressed (+0xAA set).
+    /// - Pad, 0x021B54C4 on widgets with a key list (FUN_021B77A8): the back widget (B) and the bound buttons (Left 8 /
+    ///   Right 4) are pressed (+0xAA set) on a new press, with +0xA5 also on the repeat.
     /// - Touch (vfunc 0x134 = 0x021B6FE4) on the widget under the stylus: event 0x20000 (trigger | repeat) if
     ///   +0xA5 else 0x10000 (trigger). With +0xAA set, or on the focused row (flags 1 and 2), it is pressed
     ///   (FUN_021B7714(0x20000): no sound registered; rows have +0xAB, which focuses first); otherwise the row is
@@ -308,12 +309,17 @@ public sealed class OptionScene : ISceneTask
         }
         // 0x80000000 on the focused row (FUN_021B74BC)
         if ((trg & 0x10) != 0) { PressRow(_focus); return; }
-        if ((trg & 0x1) != 0) { SetFocus((_focus + 4) % 5, sound: true); return; }
-        if ((trg & 0x2) != 0) { SetFocus((_focus + 1) % 5, sound: true); return; }
-        // 0x80000002 on the key-bound widgets (FUN_021B6470)
-        if ((_padTR & 0x20) != 0) { Back(); return; }
+        if ((_padTR & 0x1) != 0) { SetFocus((_focus + 4) % 5, sound: true); return; }   // +0xA4 = 1: 0x80000002, trigger | repeat
+        if ((_padTR & 0x2) != 0) { SetFocus((_focus + 1) % 5, sound: true); return; }
+        // the shortcut keys (ALWidgetBaseImp's step 0x021B54C4): a new press, and with +0xA5 (the volume arrows) also the repeat
+        if ((trg & 0x20) != 0) { Back(); return; }
         for (int i = 5; i < 11; i++)
-            if (_keyOf[i] is int k && (_padTR & (uint)k) != 0) { PressButton(i); return; }
+            if (_keyOf[i] is int k && ((i >= 7 ? _padTR : trg) & (uint)k) != 0)
+            {
+                _game.Platform.Sound.PlayEffect(0x78, 3);                    // FUN_021B7714(4 or 8): 0x30078, besides the button's own
+                PressButton(i);
+                return;
+            }
     }
 
     private void PressRow(int row)
@@ -506,8 +512,7 @@ public sealed class OptionScene : ISceneTask
     {
         var p = _game.Platform;
         var bottom = p.BottomScreen;
-        _bg2.ScrollX = -(_bgNode.X >> 12);
-        _bg2.ScrollY = -(_bgNode.Y >> 12);
+        _bg2.ScrollFor(_bgNode.X, _bgNode.Y);
         _bg2.Draw(bottom);
         _bg1.DrawAt(bottom, _root.X >> 12, _root.Y >> 12);
         _stage.Draw(bottom);                                                 // hardware sprites of the main display (FUN_021583DC)

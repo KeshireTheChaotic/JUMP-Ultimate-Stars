@@ -9,8 +9,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// The statistics counters 5 (damage state entry), 0x19 and 0x1A (+0x1A4, <see cref="BattleCharaInfo"/>) are counted.
 /// The ability-object calls (FUN_0215FCCC/FCE4/FED8/FC78 event 8) go to <see cref="BattleFighterCombat.Ability"/>.
 /// The element pre-handlers 0x02172190 (<see cref="ElementFrame"/>) and the element SE 0x021713D8 are translated.
-/// Not translated: FUN_0215B40C's CharaData effect reset. FUN_0207CE7C / FUN_0207CEC8 (collision object +0x3C bit 0x10000000) go through
-/// <see cref="IBattleFighterHooks.SetObjectFlags"/> (held hit, end of the get-up roll); the +0x40 bit 0x10000000 of
+/// FUN_0207CE7C / FUN_0207CEC8 (collision object +0x3C bits 0x10000000 "no hurt" and 0x20000000 "no body") go through
+/// <see cref="IBattleFighterHooks.SetObjectFlags"/>: nobody can hit a character that lies on the floor or gets up; the +0x40 bit 0x10000000 of
 /// FUN_0215B4A8 is the invincibility one. FUN_0215C2E0 (the state-0x15 condition, collision +0x78 bit 0x10000000)
 /// is a parameter of <see cref="Check15"/>.
 /// </summary>
@@ -51,6 +51,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
                 hooks.SetVisible(c, true);
             }
             else col.Flags40 |= 0x10000000;
+            hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, false);         // FUN_0207CEC8(col, 0x10000000)
             return false;
         }
         if (!BattleRunning) return false;
@@ -64,6 +65,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
             }
             return false;
         }
+        if (c.StateId == 0x18) hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);   // FUN_0207CE7C(col, 0x10000000)
         c.Reaction = col.Reaction;
         if ((c.Flags11D & 2) != 0)                                          // hit while armed (note command 9)
         {
@@ -86,6 +88,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         c.Received106 = (ushort)(col.Received150 & 0xFF);
         int dmg = col.Damage;
         if (c.Status88 == 0x23 || c.Status88 == 0xB) dmg >>= 1;              // FUN_02159A10 / FUN_021598D0
+        if ((col.Flags40 & 0x40) != 0) hooks.DeckNextKoma(c);                // attack record +0x18 bit 0x400: FUN_02078660(+0x1B4, 1, 1), the next koma takes the damage
         hooks.DeckGauge(c, -col.Gauge);
         bool alive = hooks.DeckDamage(c, dmg);
         if (!alive && (c.Flags11D & 1) == 0)
@@ -138,6 +141,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         if (c.Invincible == 0) return;
         c.Invincible = 0;
         hooks.SetVisible(c, true);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, false);             // FUN_0207CEC8(col, 0x10000000)
         c.Col.Flags40 &= ~0x10000000u;
     }
 
@@ -188,7 +192,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         }
         ElementFrame(c);                                                         // 0x02172190[+0x11E](chara)
         if (!c.Reactor!(c)) return;
-        c.Element11E = 0;
+        EndElement(c);
         if (c.StatusA0 == 0x12) { hooks.SetMotion(c, 0xB); hooks.RequestState(c, 0x11, BattleFighterState.Status12); return; }
         if (c.StatusA0 == 0x20) { hooks.SetColour(c, 0x20); hooks.RequestState(c, 0x12, BattleFighterState.Status20); return; }
         if (!hooks.TryFall(c)) hooks.Stand(c);
@@ -228,8 +232,18 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
     {
         c.Shake112 = 0;
         hooks.SetVisible(c, true);
-        c.Element11E = 0;
+        EndElement(c);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoBody, false);              // FUN_0207CEC8(col, 0x20000000)
         c.Col.Flags78 &= ~0x4000000u;                                       // FUN_0215B1E8(obj, 0)
+        hooks.SetUpsideDown(c, false);                                       // FUN_0215B204(obj, 0) when node +0x49 is set
+    }
+
+    /// <summary>FUN_0215B40C: +0x11E = 0 and, when it was set, the colour work off (+0x5C = 0, +0x54 = −1).</summary>
+    private void EndElement(BattleFighterCombat c)
+    {
+        if (c.Element11E == 0) return;
+        c.Element11E = 0;
+        hooks.ClearColour(c);
     }
 
     /// <summary>The table 0x021721A0 by reaction (12 entries): the first handler of each reaction.</summary>
@@ -298,10 +312,13 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         return StunOver(c);                                                   // FUN_0215B784 ends with FUN_0215B4FC, whose r0 it returns
     }
 
-    /// <summary>0x0215B7CC (4): motion 0xC, 6 frames, then motion 0xF and the down timer (0x0215B818 → 0x0215B84C).</summary>
+    /// <summary>0x0215B7CC (4): motion 0xC, no hurt boxes and no body contact, 6 frames, then motion 0xF and the down timer (0x0215B818 →
+    /// 0x0215B84C).</summary>
     private bool Start7CC(BattleFighterCombat c)
     {
         hooks.SetMotion(c, 0xC);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoBody, true);
         c.StunTimer = 6;
         return Next(c, x =>
         {
@@ -338,40 +355,57 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         return false;
     }
 
-    /// <summary>0x0215BA40 (6): knockback, motion 0x13, double stun, then 0x0215BAB8 (land).</summary>
+    /// <summary>0x0215BA40 (6): knockback, motion 0x13, double stun, no hurt boxes, then 0x0215BAB8 (land; the hurt boxes are back when the
+    /// stun ends in the air).</summary>
     private bool StartA40(BattleFighterCombat c)
     {
         AddKnock(c);
         hooks.SetMotion(c, 0x13);
         AddStun(c, c.StunTimer << 1);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);
         return Next(c, x =>
         {
-            if (StunOver(x)) return true;
+            if (StunOver(x))
+            {
+                hooks.SetObjectFlags(x, BattleFighterLink.NoHurt, false);
+                return true;
+            }
             if (Grounded(x)) Land(x);
             return false;
         });
     }
 
-    /// <summary>The landing of 0x0215BAB8 / 0x0215B910: quake, effect 0x230001, SE 0x7A/0x29, then 0x0215BB34.</summary>
+    /// <summary>The landing of 0x0215BAB8 / 0x0215B910: quake, effect 0x230001, SE 0x7A/0x29, then 0x0215BB34 in the next frame.</summary>
     private void Land(BattleFighterCombat c)
     {
         hooks.Quake(c, 8, 4, 8);                                             // FUN_021520DC
         hooks.Effect(c, 0x230001, false);                                    // FUN_0215F6E4(chara, 0x230001, 0)
         hooks.PlaySe(0x7A, 0x29);
-        hooks.SetMotion(c, 0xF);                                             // 0x0215BB34
-        c.Reactor = Lying;                                                   // 0x0215BB78
+        c.Reactor = LieDown;
     }
 
-    /// <summary>0x0215BB78 / 0x0215B84C: lie until the down timer ends, then motion 0x17 (0x0215BC44) and get up.</summary>
+    /// <summary>0x0215BB34: motion 0xF, no hurt boxes and no body contact, then 0x0215BB78.</summary>
+    private bool LieDown(BattleFighterCombat c)
+    {
+        hooks.SetMotion(c, 0xF);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoBody, true);
+        return Next(c, Lying);
+    }
+
+    /// <summary>0x0215BB78 / 0x0215B84C: lie until the down timer ends, then 0x0215BC44 in the next frame.</summary>
     private bool Lying(BattleFighterCombat c)
     {
-        if (DownOver(c))
-        {
-            hooks.SetMotion(c, 0x17);
-            c.Reactor = GettingUp;
-            c.Info?.Inc16(0x5C);                                             // 0x0215BC44: info +0x5C
-        }
+        if (DownOver(c)) c.Reactor = StandUp;
         return false;
+    }
+
+    /// <summary>0x0215BC44: motion 0x17, info +0x5C, then 0x0215BC8C.</summary>
+    private bool StandUp(BattleFighterCombat c)
+    {
+        hooks.SetMotion(c, 0x17);
+        c.Info?.Inc16(0x5C);
+        return Next(c, GettingUp);
     }
 
     /// <summary>0x0215BC8C: without left/right, done when the motion ends (40 invincible frames); with left/right,
@@ -424,13 +458,15 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         return true;
     }
 
-    /// <summary>0x0215BB9C → 0x0215BBD0: motion 0x17, done when it ends.</summary>
+    /// <summary>0x0215BB9C → 0x0215BBD0: motion 0x17 without hurt boxes, done when it ends.</summary>
     private bool Recover(BattleFighterCombat c)
     {
         hooks.SetMotion(c, 0x17);
+        hooks.SetObjectFlags(c, BattleFighterLink.NoHurt, true);
         c.Reactor = x =>
         {
             if (hooks.MotionPlaying(x)) return false;
+            hooks.SetObjectFlags(x, BattleFighterLink.NoHurt, false);
             x.Flags11D &= 0xFB;
             return true;
         };
@@ -446,7 +482,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
     }
 
     /// <summary>0x0215B568 (9–11): the reaction motion when pierced or reaction &gt; 8 (0xF/0x10 → 0xC); motions 0x33–0x36
-    /// turn the character; then 0x0215B648.</summary>
+    /// turn the character; reaction 0xD hides it, 0xE and 0xF put it upside down; then 0x0215B648.</summary>
     private bool Start568(BattleFighterCombat c)
     {
         uint m = reactionMotions[c.Reaction * 2];
@@ -457,6 +493,7 @@ public sealed class BattleHitReaction(IBattleFighterHooks hooks, sbyte[] stunByS
         }
         if (m > 0x32 && m < 0x37) hooks.SetFacing(c, hooks.Facing(c) == 0);
         if (c.Reaction == 0xD) hooks.SetVisible(c, false);
+        else if (c.Reaction is 0xE or 0xF) hooks.SetUpsideDown(c, true);       // FUN_0215B204(obj, 1)
         return Next(c, Handler648);
     }
 }

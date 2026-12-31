@@ -129,6 +129,7 @@ public sealed partial class BattleShotManager
         if (obj is null) { shot.Flags |= 8; return false; }
         (shot.HomeDirX, shot.HomeDirY) = Direction(a.Angle, a.FacingLeft);
         Bind(obj, shooter, shot.Parent);
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, true, false, false);
         obj.Col!.Flags78 |= 0x30000;
         obj.Col.Flags78 |= 0x100000;
@@ -202,7 +203,7 @@ public sealed partial class BattleShotManager
         obj.SetFacing(s.HomeDirX < 0);
         if (s.HomeMotion48 == motion) return;
         s.HomeMotion48 = motion;
-        (obj.Node as BattleShotNode)?.Play(motion);
+        PlayOn(obj, motion, false);
     }
 
     /// <summary>FUN_0216DE00(obj, v): the node drawable's vertical flip (vfunc 0x60 = FUN_02032EC4, drawable +0x49), then the
@@ -282,6 +283,7 @@ public sealed partial class BattleShotManager
         shot.BoomPhase = 1;
         bool hitMotion = (shot.Rec.Flags & 0x100) != 0;
         if (hitMotion) shot.Flags |= 0x10;
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, true, false, hitMotion);
         obj.Col!.Flags78 |= 0x30000;
         obj.Col.Flags78 |= 0x100000;
@@ -456,6 +458,7 @@ public sealed partial class BattleShotManager
         Bind(obj, shooter, shot.Parent);
         (shot.SteerDirX, shot.SteerDirY) = Direction(a.Angle, a.FacingLeft);
         shot.SteerAngle = a.FacingLeft ? (byte)(-0x80 - a.Angle) : a.Angle;
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, true, false, false);
         obj.Col!.Flags78 |= 0x30000;
         obj.Col.Flags78 |= 0x100000;

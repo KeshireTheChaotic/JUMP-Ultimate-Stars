@@ -28,12 +28,15 @@ public sealed class BattleDeckKoma(DeckNode node, int index)
     public int FirstRow => node.Y + node.FirstPart.Y;
     /// <summary>FUN_02078CB8: koma +0xB high nibble ≠ 3 (picks the "_b" window icon, 0x5F2000).</summary>
     public bool AltIcon => node.Koma.HighNibble != 3;
+    /// <summary>+0x13, the koma's type (power, knowledge, laughter: the window's sprite 0x5F001A + type, the affinities, what a KO drops,
+    /// a mission's condition): the koma's own when it has one (<see cref="AltIcon"/>, FUN_02076E38), else the character's.</summary>
+    public int Class => AltIcon ? node.Koma.HighNibble : CharacterClass;
+    /// <summary>chr_b +0 (FUN_02077C0C) or the support data's +0 (FUN_02077CB8).</summary>
+    public int CharacterClass { get; set; }
 
     /// <summary>+0x16 / +0x18 (s16).</summary>
     public int MaxHp { get; set; }
     public int Hp { get; set; }
-    /// <summary>+0x13: the koma rank (the window's 0x5F001A + rank sprite).</summary>
-    public int Rank { get; set; }
     public int Flags { get; set; }
     /// <summary>+0x49: HP regained per frame while benched (FUN_02077D40); +0x4A per frame while in play
     /// after request 0xC; +0x4B/+0x4C (s8) gauge added then.</summary>
@@ -486,6 +489,7 @@ public sealed class BattleDeck
             if (prm(k) is { } p)
                 foreach (int add in p.HpAbilityAdds) hp = Math.Min((int)(short)(hp + add * 0x40), 0x4000);
             k.MaxHp = k.Hp = (short)hp;
+            k.CharacterClass = r[0];                                             // FUN_02077C0C
         }
     }
 

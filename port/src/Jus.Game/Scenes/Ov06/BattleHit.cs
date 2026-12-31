@@ -85,8 +85,10 @@ public sealed record BattleHitTables(uint[] CritMask, byte[] ElementKind, short[
 public sealed class BattleHitObject
 {
     public BattleMoveObject Move = new();       // +0x5C
+    /// <summary>+0x6C: the BattlePrmData of the object (shots: the shooter's), kept by <see cref="BattleObj.Works"/>.</summary>
+    public BattleColWorks? Works;
     public BattleHitObject? Parent;             // +0x68: the owner (a shot's character); the damage root is the first without +0x40 bit 0x200
-    public int PixelX, PixelY;                  // the display node position the boxes are relative to (+0x20 → +0x34/+0x36)
+    public int PixelX, PixelY;                  // the display node position the boxes are relative to (record +0x20 → +0x34/+0x36, taken by FUN_0207B414)
     public bool FacingLeft;                     // FUN_0206CF28(+0x30) != 0 (the node's flip; inferred meaning)
     public uint Flags34;                        // +0x34
     public uint Flags38;                        // +0x38 (bit 0x800: no body push, FUN_0207FBD0)
@@ -240,7 +242,8 @@ public interface IBattleHitEvents
     /// <summary>FUN_0206C7FC(id, x, y, 0), then the effect drawable's flip (vfunc 0x5C) = an object's flip
     /// (FUN_0206CF28: node +0x64 +0x48; FUN_02080F14 passes the victim's). Defaults to the unflipped form.</summary>
     void SpawnEffect(uint id, int x, int y, bool flipped) => SpawnEffect(id, x, y);
-    /// <summary>func_0x02153CE8: the hit report to the attacker's display (+0x6C) — damage numbers/markers (not read).</summary>
+    /// <summary>0x02153CE8(attacker +0x6C, data +0xE, data +0xF, x, y, attacker's flip, data +0x10, data +0x11, kind): the hit's
+    /// sound and its two effects (<see cref="BattleHitReport"/>). Kind: 0 normal, 1 / 2 by the damage result bits 1 / 0.</summary>
     void HitReport(BattleHitObject attacker, int arg0, int arg1, int x, int y, bool facingLeft, byte e10, byte e11, int kind);
 }
 

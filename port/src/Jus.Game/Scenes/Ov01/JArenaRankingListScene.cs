@@ -153,12 +153,19 @@ public sealed class JArenaRankingListScene : ISceneTask
         if(_focus.MotionId!=motion)_focus.SetMotion(motion);
     }
     private int Groups=>(_game.Globals.Save.ProgressFlags&0x40)!=0?4:3;
+    private bool _tabSound;
+    /// <summary>L and R (0x02156CE4): the tab's own update 0x02156588 plays the sound.</summary>
     private void ShowGroup(int group)
     {
-        group=(group+Groups)%Groups;
-        if(group==Group)return;
-        Group=group;
+        Group=(group+Groups)%Groups;
         Refresh();_game.Platform.Sound.PlayEffect(0x78,3);
+    }
+    /// <summary>A touched tab (0x02156CB4), the open one as well: the list gets the focus back, which sounds (0x10000 in the key
+    /// table 0x021D5180), and flag 4 makes 0x02156CE4 redraw the tabs in the next frame, which sounds once more.</summary>
+    private void TouchGroup(int group)
+    {
+        Group=group;
+        Refresh();_game.Platform.Sound.PlayEffect(0x78,3);_tabSound=true;
     }
     private void Press(PadButtons button)
     {
@@ -185,7 +192,7 @@ public sealed class JArenaRankingListScene : ISceneTask
         {
             int left=0x14;
             for(int g=0;g<4;left+=TabWidths[g++]+1)
-                if(x>=left&&x<left+TabWidths[g]){if(g<Groups)ShowGroup(g);return;}
+                if(x>=left&&x<left+TabWidths[g]){if(g<Groups)TouchGroup(g);return;}
         }
         int row=(y-ListY)/RowHeight;
         if(x<ListX||x>=ListX+0xE2||y<ListY||row>=VisibleRows||_list.Top+row==Row)return;
@@ -196,6 +203,7 @@ public sealed class JArenaRankingListScene : ISceneTask
         if(Finished)return;
         ++_frame;
         if(_slide>0)--_slide;
+        if(_tabSound){_tabSound=false;_game.Platform.Sound.PlayEffect(0x78,3);}
         var p=_game.Platform;var input=p.Input;var bar=_bar.Touch(input,_phase!=1);uint keys=(uint)input.Trigger|_repeat.Update((uint)input.Held);
         if(_phase==0){if(_game.Fade.Step())_phase=1;}
         else if(_phase==1)
@@ -203,7 +211,7 @@ public sealed class JArenaRankingListScene : ISceneTask
             _list.Keys(keys);
             if((input.Trigger&PadButtons.L)!=0)ShowGroup(Group-1);
             else if((input.Trigger&PadButtons.R)!=0)ShowGroup(Group+1);
-            if((input.Trigger&PadButtons.B)!=0)Press(PadButtons.B);
+            if((input.Trigger&PadButtons.B)!=0){Press(PadButtons.B);p.Sound.PlayEffect(0x78,1);}   // the key's own sound: 0x20 → 0x10078 (0x02150074)
             else if((input.Trigger&PadButtons.X)!=0)Press(PadButtons.X);
             else if((input.Trigger&PadButtons.Y)!=0)Press(PadButtons.Y);
             else if(bar.Hit)_list.Scrolled(bar.Command,bar.Value);
@@ -248,7 +256,8 @@ public sealed class JArenaRankingListScene : ISceneTask
     private void Draw()
     {
         var p=_game.Platform;var s=p.BottomScreen;
-        _info.ScrollX=-(_frame>>2);_info.ScrollY=_frame>>2;_info.Draw(s);
+        // the picture node's callback (0x02155AC4) counts up, and it already runs in the frame the scene is made in
+        _info.ScrollX=-(_frame + 1 >> 2);_info.ScrollY=_frame + 1 >> 2;_info.Draw(s);
         int x0=_slide*32;
         Gfx.Fill(s,Math.Min(x0,0xE0)+4,0x2C,0xE6,0x80,0xFF000000);   // window 0 (0x02155C90); in the slide's first frame it is one step ahead (melonDS)
         // the rows' own pictures (DrawPrio 0xFE = priority 3) lie behind the table, which covers their black right edge

@@ -19,7 +19,7 @@ namespace Jus.Game.Scenes.Ov01;
 /// jumps to that end; on the thumb it starts a drag (+0x88), which ends with the touch. Dragging gives SE 3 every 8 px,
 /// counted from the touch's y at first, as in the original.</item>
 /// <item>The arrows are widgets (0x0216C990 / 0x0216C998, +0xAA = 1, +0xA5 = 1: a held touch repeats), dead during a drag.</item>
-/// <item>B (record 0x0216C5B0) → 0x0215E780: fade out, FUN_0215E30C: page hidden, SE 0x78/1, list shown, fade in.</item>
+/// <item>B (record 0x0216C5B0, +0xA5 = 0: a new press only, 0x021B54C4) → 0x0215E780: fade out, FUN_0215E30C: page hidden, SE 0x78/1, list shown, fade in.</item>
 /// </list>
 /// The loops "while FUN_02073840() == 0 run a frame" take one step at once and one per later frame.
 /// </summary>
@@ -159,7 +159,7 @@ internal sealed class DeckPasswordPage
         else if ((keys & (uint)PadButtons.Down) != 0) Step(-1);
 
         bool press = (_back.State.Flags & (4 | 8)) == 0;
-        if (press && ((keys & (uint)PadButtons.B) != 0 || input.TouchTrigger && _back.Contains(input.TouchX, input.TouchY))) _back.State.SetState(_back, 4);
+        if (press && ((input.Trigger & PadButtons.B) != 0 || input.TouchTrigger && _back.Contains(input.TouchX, input.TouchY))) _back.State.SetState(_back, 4);
         if (!touch || _dragging || x is < -8 or >= 8) return;
         if (y is >= Up - 12 and < Up) Step(1);                                 // 0x0216C990 (−8, −12)–(8, 0): 0x0215E7B5
         else if (y is >= Down and < Down + 12) Step(-1);                       // 0x0216C998 (−8, 0)–(8, 12): 0x0215E7D5

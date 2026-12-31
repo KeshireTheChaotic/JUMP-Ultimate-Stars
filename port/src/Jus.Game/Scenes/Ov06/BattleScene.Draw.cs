@@ -123,10 +123,10 @@ public sealed partial class BattleScene
             foreach (var k in _objectOrder.Keys.Where(k => !live.Contains(k)).ToList()) _objectOrder.Remove(k);
         }
         foreach (var (order, d) in _effects.Drawables(ToScreen)) list.Add((order, d));
-        AddStage(_window?.Stage);
-        AddStage(_marker?.Stage);
-        AddStage(_tutorial?.TopStage);
-        AddStage(_battleOverlays?.Top);
+        AddStage(_window?.Stage, _ => 0x1000);                                      // Battle_WindowCreate 0x02153F68: FUN_021552E4 / FUN_02155354(…, 0x1000)
+        AddStage(_marker?.Stage, w => _marker!.Group(w));
+        AddStage(_tutorial?.TopStage, _ => 0x800);                                  // Battle_TutorialCreate 0x02150FA0
+        AddStage(_battleOverlays?.Top, _ => 0x800);                                 // FUN_02153354, Battle_DemoKoCreate 0x021537E0
         PlaceStatusIcons();
         AddStage(_statusIconStage, StatusIconGroup);                                // FUN_021586D0: vfunc 0x94(1 << player)
         foreach (var (pf, pursuer) in _pursuers)

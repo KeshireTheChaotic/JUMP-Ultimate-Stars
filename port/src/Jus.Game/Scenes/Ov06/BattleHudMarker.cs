@@ -45,7 +45,7 @@ public sealed class BattleHudMarker
         public int EdgeFlags { get; internal set; }
     }
 
-    private readonly Stage _stage = new();
+    private readonly Stage _stage = new() { StepsLast = true };
     private readonly Player[] _players;
     private readonly BattleHudTables _tables;
 
@@ -98,6 +98,14 @@ public sealed class BattleHudMarker
         }
     }
 
+    /// <summary>The widget's group: 1 &lt;&lt; its player (Battle_MarkerCreate, vfunc 0x94), so a blinded player sees only the own one.</summary>
+    public uint? Group(Widget w)
+    {
+        for (int i = 0; i < _players.Length; i++)
+            if (ReferenceEquals(_players[i].Marker, w) || ReferenceEquals(_players[i].Rank, w) || ReferenceEquals(_players[i].Second, w)) return 1u << i;
+        return null;
+    }
+
     /// <summary>FUN_02168590(marker, show): show every player (except hidden ones) or hide all.</summary>
     public void ShowAll(bool show)
     {
@@ -138,6 +146,19 @@ public sealed class BattleHudMarker
         _players[i].Present = true;
         _players[i].ScreenX = screenX;
         _players[i].ScreenY = screenY;
+    }
+
+    /// <summary>FUN_021686D8 hangs the marker and the rank of a player on the screen on the camera's world node (*(0x02172968) +4) and only
+    /// those at an edge on the screen itself: the first move on with the camera, which runs after the marker (0x99000 after 0x84000).
+    /// <paramref name="dx"/> / <paramref name="dy"/> = what the camera moved since <see cref="Update"/>, in pixels.</summary>
+    public void FollowCamera(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0) return;
+        foreach (var p in _players)
+        {
+            if (!p.Present || p.Hidden || p.EdgeFlags != 0) continue;
+            foreach (var w in (ReadOnlySpan<SpriteWidget>)[p.Marker, p.Rank]) { w.X += dx << 12; w.Y += dy << 12; }
+        }
     }
 
     /// <summary>One frame: FUN_021686D8, the marker widgets' pulse callbacks, the widgets.</summary>

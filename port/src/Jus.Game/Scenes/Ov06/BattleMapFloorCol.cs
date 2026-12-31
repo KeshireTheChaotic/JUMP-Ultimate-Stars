@@ -61,7 +61,7 @@ public sealed class BattleMapFloorCollision
         foreach (var f in floors.Floors)
         {
             var col = new BattleHitObject { Move = f.Move, Flags34 = 0x800, Flags38 = 0 };   // FUN_0207C988
-            var obj = new BattleColObj { Owner = col, Position = () => (f.Move.X << 4, f.Move.Y << 4) };
+            var obj = new BattleColObj { Owner = col, Position = () => (f.Move.ShownX << 4, f.Move.ShownY << 4) };
             man.Objects.Add(obj);
             FloorObject? fo = null;
             var props = new BattleColProps(man, obj, node => works.MakeRecord(node, col, fo!.Records, 0x800, 0, 0x23C000),
@@ -70,6 +70,7 @@ public sealed class BattleMapFloorCollision
             _floors.Add(fo);
         }
         floors.TopContact = f => _floors.FirstOrDefault(o => o.Floor == f)?.StoodOn ?? false;   // floor +0x78 bit 0
+        floors.ResetCollision = f => _floors.FirstOrDefault(o => o.Floor == f)?.Props.Reset();
     }
 
     private FloorObject? OfRecord(BattleHitBox? r) => r is null ? null : _floors.FirstOrDefault(o => o.Records.Contains(r));
@@ -290,7 +291,7 @@ public sealed class BattleMapFloorCollision
         FloorObject? hit = null;
         foreach (var o in _list98)
         {
-            if (o.Obj.BodyNode is not { } n) continue;
+            if (o.Obj.Body is not { } n) continue;
             var fm = o.Floor.Move;
             int l = fm.X + (n.Cur.X - n.Cur.HalfWidth) * 0x100, r = fm.X + (n.Cur.X + n.Cur.HalfWidth) * 0x100;
             int t = fm.Y + (n.Cur.Y - n.Cur.HalfHeight) * 0x100;
@@ -309,7 +310,7 @@ public sealed class BattleMapFloorCollision
         FloorObject? hit = null;
         foreach (var o in _list98)
         {
-            if (o.Obj.BodyNode is not { } n) continue;
+            if (o.Obj.Body is not { } n) continue;
             var fm = o.Floor.Move;
             int t = fm.Y + (n.Cur.Y - n.Cur.HalfHeight) * 0x100;
             if (y >> 8 <= t >> 8 && (fm.X + (n.Cur.X - n.Cur.HalfWidth) * 0x100) >> 8 <= x >> 8

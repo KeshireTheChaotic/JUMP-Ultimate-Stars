@@ -56,7 +56,7 @@ public sealed partial class BattleScene
                     if (k.Kind != 1 || type is not (1 or 2) || k.Character >= t.Count) continue;
                     var e = t.Entry(k.Character, type);
                     k.MaxHp = k.Hp = e.Life;                                       // +0x16 / +0x18
-                    k.Rank = e.Rank;                                               // +0x13
+                    k.CharacterClass = e.Rank;                                     // +0x13
                     k.SupportArg0 = e.Dx;                                          // FUN_02078110: (s8) +2 / +3
                     k.SupportArg1 = e.Dy;
                 }
@@ -113,7 +113,7 @@ public sealed partial class BattleScene
             var s = live[i];
             if (s.NotesAsleep || s.Notes is not { } t || s.Node is not { } n || s.Move is not { } m) continue;
             if (!_hitStop.Runs(0x10u << s.Player)) continue;                        // group 0x10 << player (FUN_02155658)
-            t.Update(n.Sprite, n.Sprite.Ended, m, n.FacingLeft);
+            t.Update(n.Sprite, n.Sprite.Ended, m, () => n.FacingLeft);
         }
     }
 
@@ -136,7 +136,7 @@ public sealed partial class BattleScene
                 if (arg == 0) { t.Flags |= 0x100000; node.Visible = false; }
                 else { t.Flags &= ~0x100000u; node.Visible = true; }
                 break;
-            case (3, 1): node.Paused = true; t.Flags |= BattleNoteTrack.MotionStopped; break;   // 0x0215693C
+            case (3, 1): node.PauseByNote(); t.Flags |= BattleNoteTrack.MotionStopped; break;   // 0x0215693C
             case (3, 2):                                                                    // 0x02156960
                 if ((ushort)arg != 0) { t.Flags |= 0x400000; BattleSupportManager.HurtBits(s.Obj!, 0x20000000); }
                 else ClearCol3C(s.Obj!, 0x20000000);
@@ -277,7 +277,7 @@ public sealed partial class BattleScene
         public void AttachSupportNotes(int player, BattleSupportObject sup, BattleSupportData data)
         {
             var sd = sup.Chara!;
-            var track = new BattleNoteTrack(sd.Motions) { SeArcA6 = data.SeArc };       // +0xA6 = data +0x20
+            var track = new BattleNoteTrack(sd.Motions);
             sup.Notes = track;
             sup.Obj!.Notes = track;
             track.Watch = new BattleNoteWatchHost(() => sup.Obj?.Col?.Flags78 ?? 0,     // track +0x7C = the support object
@@ -301,7 +301,8 @@ public sealed partial class BattleScene
                 if ((old & 0x400000) != 0) ClearCol3C(sup.Obj!, 0x20000000);
             };
             track.SetMotion(sup.Node!.Sprite.MotionId);
-            track.Update(sup.Node.Sprite, sup.Node.Sprite.Ended, sup.Move!, sup.Node.FacingLeft);   // FUN_02155688 at creation
+            track.Update(sup.Node.Sprite, sup.Node.Sprite.Ended, sup.Move!, () => sup.Node.FacingLeft);   // FUN_02155688 at creation
+            track.SeArcA6 = data.SeArc;                                                 // +0xA6 = data +0x20, after it (FUN_021574CC)
         }
 
         public void ClearSupportShots(BattleSupportObject sup) => s.ClearSupportShots(sup);

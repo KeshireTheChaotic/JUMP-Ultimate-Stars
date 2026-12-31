@@ -225,6 +225,7 @@ public sealed partial class BattleShotManager
         if (obj is null) { s.Flags |= 8; return; }
         e.Age = 0;
         if (s.SegShooter is { } sh) { Bind(obj, sh, s.Parent); CopyGroup(obj, sh); }    // FUN_0216E820, vfunc 0x94
+        PlayCreated(obj);                                                               // FUN_0207A878, FUN_02023894 + vfunc 0x6C
         var m = obj.Move!;
         int px = m.X, py = m.Y;
         m.PrevX = m.X; m.PrevY = m.Y;
@@ -238,7 +239,7 @@ public sealed partial class BattleShotManager
         {
             if (!other.Live || other.Obj?.Node is not BattleShotNode on) continue;
             int t = on.Sprite.Frame;                                                    // vfunc 0xA0 (time, frames)
-            node?.Sprite.SetFrame(t);                                                   // vfunc 0xB8
+            node?.SetFrame(t);                                                   // vfunc 0xB8
             s.SegFrames = (byte)t;
             int p = on.DrawPrio ?? 0x8A000;                                             // FUN_0216B750: drawable +6 << 4
             if (prio * 0x1000 < p) prio = (p >> 12) & 0xFF;
@@ -574,8 +575,7 @@ public sealed partial class BattleShotManager
         {
             if ((s.Flags & 0x10) != 0)
             {
-                head.Props?.Reset();                                                    // FUN_0207A878 (third argument 1)
-                (head.Node as BattleShotNode)?.Play(s.Rec.Value18);
+                PlayOn(head, s.Rec.Value18, true);                                      // FUN_0216EC18, third argument 1
                 s.Flags &= unchecked((ushort)~0x10);
             }
             s.SegFlags |= 0x18;

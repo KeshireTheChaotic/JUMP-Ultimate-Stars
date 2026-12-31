@@ -92,9 +92,11 @@ public interface IBattleAiWorld
     /// <summary>The battle collision manager the probes are created in: FUN_02083AB8() +0xEC (Battle_ColManCreate
     /// 0x0207AD3C). Null: no probe can be created (FUN_021751CC then returns 0 and every contact word stays 0).</summary>
     BattleColManager? Collision => null;
-    /// <summary>The position of player p's character display node in 20.12 (chara +0x1A8 → +8, read by FUN_0207AFDC:
-    /// node +4 → +0x50 → +0xC / +0x10). The probe collision objects of FUN_021751CC follow this node.</summary>
-    (int X, int Y) NodePosition(int player) => (PosX(player) << 4, PosY(player) << 4);
+    /// <summary>The display node player p's character has now (chara +0x1A8 → +8): its position in 20.12 (FUN_0207AFDC: node +4 → +0x50 →
+    /// +0xC / +0x10) and its flip (FUN_0217568C). The probe collision objects of FUN_021751CC keep following this node, also after
+    /// a koma switch has given the character another one.</summary>
+    (Func<(int X, int Y)> Position, Func<bool> Flip) CharacterNode(int player)
+        => (() => (PosX(player) << 4, PosY(player) << 4), () => FacingFlag(player));
     /// <summary>FUN_020836B4(x, y) != 0 (stage test at a point, fx pixel &lt;&lt; 8), used by FUN_021751CC to place a support probe.</summary>
     bool StageTest(int x, int y) => false;
     /// <summary>The support-koma probe offset of FUN_021751CC: the s8 pair at +2 / +3 of the 8-byte entry
@@ -118,7 +120,7 @@ public interface IBattleAiWorld
     uint Col158(int player) => 0;
     /// <summary>col +0x34 (u32): the character's collision object flags (FUN_0217EE38 masks field objects' +0x3C with it).</summary>
     uint Col34(int player) => 0;
-    /// <summary>chara +0x1E7 (u8): the fall motion counter (FUN_0217EA00 presses X only while it is 0).</summary>
+    /// <summary>chara +0x1E7 (u8), one byte for all states (<see cref="Ov06.BattleCharacter.Work1E7"/>; FUN_0217EA00 presses X only while it is 0).</summary>
     byte Chara1E7(int player) => 0;
     /// <summary>The two objects at chara +0x1A8 → +0x18 → +0x80 + 4i (null when none), as FUN_0217CAB4 reads them:
     /// +0x1A kind (s8) and the position of func_0x0216A8F0(obj) → +0x10 → +0x5C (+0xC / +0x10, fx).</summary>

@@ -54,7 +54,16 @@ public sealed class Ov05MessageWindow
     private readonly DsSurface _windowLayer=new();
     public bool DimBackground{get;set;}=true;
     public bool Animated{get;set;}=true;
+    /// <summary>+0xA9: the wait mark counts on. Turned off, the last mark stays in the window (0x021BAD88 only clears the flag).</summary>
     public bool WaitIndicator{get;set;}
+    private int _waitMark=-1;                                    // the mark in the window's map, an index of 0x021D0130
+    /// <summary>Kinds 5 and 6, from the last slide frame on (0x021BB8F0, 0x021BB9BC): 0x021BCBB0 draws mark (+0x9B >> 1) &amp; 3 and counts.</summary>
+    private void NextWaitMark()
+    {
+        if(!WaitIndicator)return;
+        _waitMark=(_promptFrame>>1)&3;
+        ++_promptFrame;
+    }
     private int _initialFocus=-1;
     private int _number;
     private bool _closeRequested;
@@ -213,7 +222,7 @@ public sealed class Ov05MessageWindow
                 AlWidgetState.InputLockAll = true;               // FUN_021b65bc
                 _closed = false;
                 _decided = _closeRequested;
-                Answer = _initialFocus>=0&&_initialFocus<Buttons?_initialFocus:Kind == 2 ? 2 : 1;_initialFocus=-1;_previousFocus=-1;_promptFrame=0;
+                Answer = _initialFocus>=0&&_initialFocus<Buttons?_initialFocus:Kind == 2 ? 2 : 1;_initialFocus=-1;_previousFocus=-1;_promptFrame=0;_waitMark=-1;
                 _step = 0;_dimFrame=0;
                 _state = State.Setup;
                 break;
@@ -225,13 +234,15 @@ public sealed class Ov05MessageWindow
                 if (++_step < 8&&Animated) return;
                 _step = 0;
                 AlWidgetState.InputLockAll = false;              // FUN_021b65cc
+                if(Kind is 5 or 6)NextWaitMark();
                 _state = State.Wait;
                 break;
             case State.PreWait:                                  // FUN_021bbb18 (called by last slide frame)
                 _state = State.Wait;
                 break;
             case State.Wait:                                     // FUN_021bbb48 / FUN_021bba0c / FUN_021bb9bc
-                ++_promptFrame;if(!_decided)Input(input);
+                if(Kind is 5 or 6)NextWaitMark();else ++_promptFrame;
+                if(!_decided)Input(input);
                 if (_decided){AlWidgetState.InputLockAll=true;_state = State.PreClose;}
                 break;
             case State.PreClose:                                 // FUN_021bbccc
@@ -256,7 +267,7 @@ public sealed class Ov05MessageWindow
         var snd = _game.Platform.Sound;
         if (kind is not (1 or 2))
         {
-            if ((trg & 0x10) != 0 || NativeTouch.Dispatch(input,input.TouchX>=0&&input.TouchX<=255&&input.TouchY>=0&&input.TouchY<=191,true,immediate:true)==TouchDispatch.Activate)         // FUN_021bbaec
+            if ((trg & 0x10) != 0 || NativeTouch.Dispatch(input,input.TouchX>=0&&input.TouchX<255&&input.TouchY>=0&&input.TouchY<192,true,immediate:true)==TouchDispatch.Activate)         // FUN_021bbaec
             {
                 _decided = true;
                 snd.PlayEffect(0x78, 0);
@@ -376,14 +387,18 @@ public sealed class Ov05MessageWindow
                     Tile(bx+x,h-4+y,i==2?0x80+y*8+x:0x20+i*8+y*0x20+x);
             }
         }
-        else if(Kind is 5 or 6&&WaitIndicator)
+        else if(Kind is 5 or 6&&_waitMark>=0)
         {
-            int[] tiles=[0x5E,0x5F,0x7E,0x7F];int tile=tiles[(_promptFrame>>1)&3]; // 021D0130
-            if(tile!=0)Tile(w-3,h,tile);
+            int[] tiles=[0x5E,0x5F,0x7E,0x7F];                          // 021D0130
+            Tile(w-3,h,tiles[_waitMark]);
         }
         else if(Kind is not(5 or 6))
-        {int prompt=w-10,baseTile=(_promptFrame&32)==0?0x50:0x59,count=baseTile==0x50?9:5;
-         for(int i=0;i<count;i++){Tile(prompt+i,h,baseTile+i);Tile(prompt+i,h+1,baseTile+0x20+i);}}
+        {
+            // FUN_021BCAD4 writes the five tiles of the second prompt over the nine of the first and leaves the other four ("Exit")
+            void Prompt(int first,int count){for(int i=0;i<count;i++){Tile(w-10+i,h,first+i);Tile(w-10+i,h+1,first+0x20+i);}}
+            Prompt(0x50,9);
+            if((_promptFrame&32)!=0)Prompt(0x59,5);
+        }
         Show(front);
     }
 

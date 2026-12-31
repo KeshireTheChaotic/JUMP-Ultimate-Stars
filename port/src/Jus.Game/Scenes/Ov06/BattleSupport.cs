@@ -96,12 +96,14 @@ public sealed class BattleSupportChara
         var bank = new DstxBank(res.Read(bas + setOff, (byte)'@'), id => res.Read(id, (byte)'B'));
         byte[]? col = null;
         try { col = res.Read("chr/col/" + name + ".bin"); } catch (FileNotFoundException) { }
+        byte[] effects = [];
+        try { effects = res.Read("chr/effect/" + name + ".bin"); } catch (FileNotFoundException) { }
         BattleShotData? shots = null;
         try { shots = new BattleShotData(res.Read("chr/shot/" + name + ".bin")); } catch (FileNotFoundException) { }
         return new BattleSupportChara
         {
             Name = name, Base = bas, Type = type, Character = character, Bank = bank, Motions = motions, Motion = bas + motOff,
-            ColWorks = new BattleColWorks(tables, col), Shots = shots, Flag8E = (raw & 1) != 0,
+            ColWorks = new BattleColWorks(tables, col) { EffectRecords = effects }, Shots = shots, Flag8E = (raw & 1) != 0,
             Tree = tree, EffectTemplates = templates,
         };
     }
@@ -123,8 +125,14 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     public bool FacingLeft => sprite.Flipped;
     public void SetFacing(bool left) => sprite.SetFacing(left, FacingSwap);
     public bool Visible { get => sprite.Visible; set => sprite.Visible = value; }
-    /// <summary>The motion task sleeps (the motion does not advance).</summary>
+    /// <summary>The motion task sleeps (the motion does not advance): the node of the tree, which the end of the support puts to sleep
+    /// (FUN_0216908C: SP01's vfunc 0xEC).</summary>
     public bool Paused { get; set; }
+    public bool Asleep => Paused;
+    /// <summary>The (3, 1) note (0x0215693C) puts SP01 to sleep (FUN_021690CC sets it as the object's node). That stops the motion only
+    /// when the tree has no other node (<see cref="BattleScene.Fighter.ClockSleeps"/>).</summary>
+    public void PauseByNote() { if (OneNode) Paused = true; }
+    public bool OneNode { get; init; }
     /// <summary>The CharaData motion node's group (FUN_0215F3E0: a support entry gets 0x10 &lt;&lt; player, FUN_0215F578
     /// applies it with vfunc 0x94), set when the support is called.</summary>
     public uint? TaskGroup { get; set; }
@@ -141,9 +149,11 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     {
         if (Generators is null || Paused || obj.Move is not { } move) return;
         Generators.Evaluate(sprite.MotionId, _starts, sprite.Frame, (node, id) =>
-            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => sprite.Flipped));
+            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => sprite.Flipped,
+                ((IBattleObjNode)this).TaskGroup));
     }
     public void StepMotion() { if (!Paused) sprite.Update(); }
+    public Action? TimeSet { get; set; }
 
     /// <summary>FUN_02023894(node, id, 0).</summary>
     public void Play(int id)
@@ -157,7 +167,7 @@ public sealed class BattleSupportNode(Ov06CharaSprite sprite, AlmtMotionSet moti
     public BattleMotionJump? JumpToMarker(int n)
     {
         var j = BattleNoteBranch.MarkerJump(motions, sprite.MotionId, n);
-        if (j is { } jj) sprite.SetFrame(jj.Frame, jj.CurrentOnly);
+        if (j is { } jj) { if (sprite.SetFrame(jj.Frame, jj.CurrentOnly)) TimeSet?.Invoke(); }
         return j;
     }
 
@@ -338,6 +348,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         var node = new BattleSupportNode(new Ov06CharaSprite(sd.Bank, sd.Motions, sd.Motion), sd.Motions)
         {
             Generators = new BattleGenerators(sd.Motions, sd.Tree),
+            OneNode = sd.Tree?.Nodes.Count == 1,
             FacingSwap = sd.Flag8E,
         };
         var obj = host.Objects.Create(o => { o.SetNode(node); return sd; },
@@ -350,6 +361,7 @@ public sealed class BattleSupportManager(IBattleSupportHost host)
         obj.Col!.Flags40 |= 8;
         obj.SetFacing(facing);                                                          // vfunc 0x5C + FUN_0207506C
         node.Play(sd.Motion);                                                           // FUN_02023894(+0xC, +0x88 + offset, 0)
+        obj.BindMotion();
         _live.Add(s);
         s.EndCallback = null;                                                           // FUN_021696D0 returns
         switch (kind)                                                                   // 0x021726F8

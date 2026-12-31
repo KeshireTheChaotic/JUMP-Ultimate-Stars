@@ -31,7 +31,12 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public int MotionId => _motion.Id;
     /// <summary>When set, this cell is drawn instead of the motion's (engine code that picks cells directly).</summary>
     public int? FixedCell { get; set; }
-    public int Cell => FixedCell ?? _motion.ValueAt(_time.Frame);
+    /// <summary>The motion task 0x0201C118 (after the logic of the frame) evaluates first and advances then, so the picture is the one
+    /// of the time before the step. That is so where the port steps the motions after everything that may start one, as the battle
+    /// does. A scene that steps them before its logic shows a motion started afterwards at time 0 in the same frame and at 1 in the
+    /// next: the same picture with the time after the step (both compared in melonDS, 2026-12-31).</summary>
+    public bool StepsLast { get; set; }
+    public int Cell => FixedCell ?? _motion.ValueAt(StepsLast ? _time.Shown : _time.Frame);
     public bool AtEnd => _time.Frame >= _motion.Length;
     /// <summary>The motion's "ended" flag (+0x28: vfunc 0x68 reads it, vfunc 0x70 sets it, vfunc 0x6C clears
     /// it). FUN_0201BDEC sets it when a non-looping motion's time passes its length; a looping motion never
@@ -122,7 +127,7 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
                 // a 3D sprite: corners and texture positions as the 3D engine has them
                 int sx = (int)Math.Round(s * 0x1000), sy = (int)Math.Round(sv * 0x1000);
                 int l = FlatPolygon.Column(X, part.X, sx), t = FlatPolygon.Line(Y, part.Y, sy);
-                int r = FlatPolygon.Column(X, part.X + w, sx), b = FlatPolygon.Line(Y, part.Y + h, sy);
+                int r = FlatPolygon.Column(X, part.X + w, sx), b = FlatPolygon.Bottom(t, Y, part.Y + h, sy);
                 int l0 = Math.Max(l, Math.Max(0, left)), t0 = Math.Max(t, Math.Max(0, top));
                 int r1 = Math.Min(r, Math.Min(IScreen.Width, right)), b1 = Math.Min(b, Math.Min(IScreen.Height, bottom));
                 if (l0 >= r1 || t0 >= b1) continue;
@@ -233,12 +238,14 @@ public struct SpriteMotionTime
     /// <summary>The last step went back to a marker FF0n.</summary>
     public bool LoopJumped { get; private set; }
 
-    /// <summary>vfunc 0xB8 (0x0201F9B8: the time before too) / 0xBC (0x0201BFF0: only the time); both evaluate at once.</summary>
-    public void Set(int frame, bool currentOnly = false)
+    /// <summary>vfunc 0xB8 (0x0201F9B8: the time before too) / 0xBC (0x0201BFF0: only the time); both evaluate at once.
+    /// The time the motion already has changes nothing: no evaluation, and the time before stays (false).</summary>
+    public bool Set(int frame, bool currentOnly = false)
     {
-        if (Frame == frame) return;
+        if (Frame == frame) return false;
         Frame = Shown = frame;
         if (!currentOnly) Previous = frame;
+        return true;
     }
 
     public void Step(SpriteMotion motion, bool loop)
@@ -268,9 +275,10 @@ public struct SpriteMotionTime
 
     /// <summary>vfunc 0xFC = 0x0201C06C: go to the next marker FF8n after the one the time is in (vfunc 0xF4), so that the
     /// motion leaves its loop. Without one nothing happens.</summary>
-    public void NextMarker(SpriteMotion motion)
+    public bool NextMarker(SpriteMotion motion)
     {
         for (int i = motion.MarkerIndex(Frame) + 1; i > 0 && i < motion.Markers.Count; i++)
-            if ((motion.Markers[i].Value & 0xFFF0) == 0xFF80) { Set(motion.Markers[i].Frame); return; }
+            if ((motion.Markers[i].Value & 0xFFF0) == 0xFF80) return Set(motion.Markers[i].Frame);
+        return false;
     }
 }

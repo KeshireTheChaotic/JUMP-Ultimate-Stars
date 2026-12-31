@@ -42,6 +42,10 @@ public sealed class BattleEffect
     /// <summary>The drawable's h-flip (+0x64 vfunc 0x5C = FUN_02032E80, drawable +0x48), set by callers such as the
     /// hit pass (attacker's flip, FUN_0206CF28).</summary>
     public bool Flipped { get => _sprite.Flipped; set => _sprite.Flipped = value; }
+    /// <summary>The drawable's vertex colour (widget vfunc 0x104 = FUN_02023BD8), BGR555.</summary>
+    public int Colour { get => _sprite.Colour; set => _sprite.Colour = value; }
+    /// <summary>FUN_020235DC(node, scale): the same 20.12 scale on every axis; null = the node has none.</summary>
+    public int? Scale { get => _sprite.ScaleX; set => _sprite.ScaleX = _sprite.ScaleY = value; }
     /// <summary>vfunc 0xD8 (show / hide; showing re-inserts the drawable, FUN_02014AE0).</summary>
     public bool Visible { get => _sprite.Visible; set { _sprite.Visible = value; Order.Visible = value; } }
     /// <summary>The parent node's world position (FUN_021544C8 re-parents the effect to a character node), or null for
@@ -50,6 +54,9 @@ public sealed class BattleEffect
     /// <summary>+0x58 (vfunc 0xDC): −1 = destroyed at the motion end; otherwise the node stays (its motion holds and
     /// <see cref="Ended"/> is set).</summary>
     public int EndAction { get; set; } = -1;
+    /// <summary>The motion's task has priority 0xC1000 instead of 0xC0000 (FUN_0206CA8C gives a generator's effect the priority of its
+    /// owner's motion + 0x1000): it is stepped after the other motions, for the first time in the frame it is made.</summary>
+    internal bool AfterMotions { get; set; }
     /// <summary>The motion has ended (vfunc 0x68).</summary>
     public bool Ended { get; private set; }
     /// <summary>Destroyed (removed from <see cref="BattleEffects.Active"/>).</summary>
@@ -80,7 +87,9 @@ public sealed class BattleEffect
     /// <summary>The drawable's place in the 3D display's draw list (display 0x0203B404): DrawPrio, shown state and the
     /// insertion sequence (FUN_02014DC4 re-inserts on a DrawPrio change, FUN_02014AE0 on show), as
     /// <see cref="Widget"/> keeps them. Not part of any widget tree; <see cref="BattleTopCompositor"/> orders it.</summary>
-    internal Widget Order { get; } = new() { Visible = false };
+    internal Widget Order { get; private set; } = new() { Visible = false };
+    /// <summary>The same widget starts another motion: while it is still shown it stays where it was in the draw list.</summary>
+    internal void Continue(BattleEffect before) { if (before.Visible) Order = before.Order; }
     /// <summary>The draw-list insertion sequence (<see cref="Widget.Sequence"/> of <see cref="Order"/>).</summary>
     public long DrawSequence => Order.Sequence;
     /// <summary>The drawable's value (+0x64 vfunc 0x10 = DrawPrio): 0x80000 from CommonEffect_Init / FUN_0206C7FC, the
@@ -344,14 +353,20 @@ public sealed class BattleEffects
         return false;
     }
 
-    /// <summary>The effects' motions (0xA0000), then the dead are removed. <paramref name="runs"/> = the world's group test
+    /// <summary>The motions of the effects that are not a generator's (0xC0000), then the dead are removed. <paramref name="runs"/> = the world's group test
     /// (<see cref="BattleHitStop.Runs"/>). The motion list takes a new motion in front of the others (FUN_0201CCA0) and the
     /// runner 0x02012AB8 is already past that place, so an effect started by another motion takes its first step a frame
     /// later: call this before the motions that make effects.</summary>
-    public void Step(Func<uint, bool>? runs = null)
+    public void Step(Func<uint, bool>? runs = null) => Step(false, runs);
+
+    /// <summary>The motions of the generators' effects (<see cref="BattleEffect.AfterMotions"/>, 0xC1000): call this after all other
+    /// motions of the frame.</summary>
+    public void StepGenerated(Func<uint, bool>? runs = null) => Step(true, runs);
+
+    private void Step(bool generated, Func<uint, bool>? runs)
     {
         for (int i = _active.Count - 1; i >= 0; i--)
-            if (runs is null || _active[i].Group is not { } g || runs(g)) _active[i].Step();
+            if (_active[i].AfterMotions == generated && (runs is null || _active[i].Group is not { } g || runs(g))) _active[i].Step();
         _active.RemoveAll(e => e.Dead);
     }
 

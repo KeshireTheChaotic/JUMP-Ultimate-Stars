@@ -382,13 +382,17 @@ public sealed class CommuMenuTopPage : ISceneTask
             int id = _byId.FirstOrDefault(kv => kv.Value == hit).Key;
             if (id != 0)
             {
-                if (id == _focus) Decide(id);                                   // focused (+0x90 bits 1, 2): press
-                else SetFocus(id);                                              // otherwise focus only
+                if (id == _focus) { Decide(id); return; }                       // focused (+0x90 bits 1, 2): press
+                // otherwise focus only; a column without the focus gets it first, which gives its last item flag 2 and
+                // so runs that item's focus callback as well (0x021B6FE4)
+                int last = PanelOf(id) < 0 ? _focusLeft : _retained[PanelOf(id) - 3];
+                if (PanelOf(id) != PanelOf(_focus) && last != id) SetFocus(last);
+                SetFocus(id);
                 return;
             }
         }
-        // the back button's shortcut 0x20 on 0x80000002 (0x021B6470)
-        if ((trgOrRepeat & (uint)PadButtons.B) != 0) { Back(); return; }
+        // the back button's shortcut 0x20 (0x021B54C4: a new press only)
+        if ((trg & (uint)PadButtons.B) != 0) { Back(); return; }
         if (_focus == 0) return;
         // FUN_021B74BC on the focused widget, 0x80000002: links, then the +0xEC callback
         if ((trgOrRepeat & (uint)PadButtons.Up) != 0) { SetFocus(Link(_focus, up: true)); return; }
@@ -717,12 +721,11 @@ public sealed class CommuMenuTopPage : ISceneTask
         var p = _game.Platform;
         var bottom = p.BottomScreen;
         bottom.Clear(0xFF000000);
-        int s = _baseCounter >> 2;
+        int s = _baseCounter + 1 >> 2;
         _baseBg.ScrollX = -s;
         _baseBg.ScrollY = s;
         _baseBg.Draw(bottom);
-        _topRight.ScrollX = -(_right.X >> 12);
-        _topRight.ScrollY = -(_right.Y >> 12);
+        _topRight.ScrollFor(_right.X, _right.Y);
         _topRight.Backdrop = 0;
         DrawLayer(bottom, _topRight);
         PlaceCursor();

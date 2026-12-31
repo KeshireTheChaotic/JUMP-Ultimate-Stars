@@ -6,6 +6,9 @@ namespace Jus.Game.Scenes.Ov06;
 /// </summary>
 public interface IBattleObjNode
 {
+    /// <summary>The motion's node sleeps (FUN_020282F4): its controller is off the run list (FUN_020123D8), so nothing is evaluated and
+    /// the time stands still.</summary>
+    bool Asleep => false;
     /// <summary>The node's flip flag (node +4 → +0x64 → +0x48), read by FUN_02168F6C / FUN_0216AB3C.</summary>
     bool FacingLeft { get; }
     /// <summary>Node +4 → +0x64 vfunc 0x5C (the flip).</summary>
@@ -17,6 +20,9 @@ public interface IBattleObjNode
     (Assets.AlmtMotionSet Set, int MotionId, int Starts, int Frame)? CollisionMotion { get; }
     /// <summary>The motion task (FUN_0201C118, run at 0xA0000): advance one frame.</summary>
     void StepMotion();
+    /// <summary>Called when the motion's time is set from outside its task (vfunc 0xB8 / 0xBC / 0xEC / 0xFC): the setters 0x0201F9B8
+    /// and 0x0201BFF0 end with vfunc 0xCC, which evaluates the keyed tracks at the new time at once (<see cref="BattleObj.Evaluate"/>).</summary>
+    Action? TimeSet { get => null; set { } }
     /// <summary>Draw at the screen position of the object's world position.</summary>
     void Draw(IScreen screen, int x, int y);
     /// <summary>The node deletion of FUN_02083DE0 (node vfunc 8).</summary>
@@ -48,7 +54,8 @@ public sealed class BattleObj
     /// <summary>+8 (FUN_020839C0 sets it, with the props, the note track, collision +0x30 and move +8).</summary>
     public IBattleObjNode? Node { get; private set; }
     /// <summary>+0x10: the battle collision object (its +0x5C move object is <see cref="BattleHitObject.Move"/>).</summary>
-    public BattleHitObject? Col { get; internal set; }
+    public BattleHitObject? Col { get => _hit; internal set { _hit = value; if (value is not null) value.Works = _works; } }
+    private BattleHitObject? _hit;
     /// <summary>+0x10 → +0x60: the collision engine object.</summary>
     public BattleColObj? ColObj { get; internal set; }
     /// <summary>+0x14: the collision props (one block of 7 slots, BattleProp.cpp).</summary>
@@ -56,7 +63,8 @@ public sealed class BattleObj
     /// <summary>+0x10 → +8: the collision records.</summary>
     public List<BattleHitBox> Records { get; internal set; } = [];
     /// <summary>+0x10 → +0x6C → +0xC: the collision records of types ≥ 0x100 (the owner's chr/col file, FUN_0207D440).</summary>
-    public BattleColWorks? Works { get; set; }
+    public BattleColWorks? Works { get => _works; set { _works = value; if (_hit is not null) _hit.Works = value; } }
+    private BattleColWorks? _works;
     /// <summary>+0x10 → +0x3C (characters keep theirs in <see cref="BattleScene.Fighter.Col3C"/>).</summary>
     public uint Col3C
     {
@@ -97,7 +105,7 @@ public sealed class BattleObj
     public bool Gone => (Flags2C & 9) != 0;
 
     /// <summary>FUN_020839A8: +0x2C bit 0x40 ? +0x30 : collision +0x70 (the body node's box).</summary>
-    public BattleBox? BodyBox => (Flags2C & 0x40) != 0 ? Box30 : ColObj?.BodyNode?.Cur;
+    public BattleBox? BodyBox => (Flags2C & 0x40) != 0 ? Box30 : ColObj?.Body?.Cur;
 
     /// <summary>FUN_02168F6C / FUN_0216AB3C: the node's flip flag, true when there is no node.</summary>
     public bool FacingLeft => Node?.FacingLeft ?? true;
@@ -116,7 +124,33 @@ public sealed class BattleObj
 
     /// <summary>FUN_020839C0(obj, node): +8 = node; props +0xE0 = +0x1C and the props bind to the node; the note track
     /// follows (func_0x021554D0); collision +0x30 = node, move +8 = node, the engine object follows it (FUN_0207B33C).</summary>
-    public void SetNode(IBattleObjNode? node) => Node = node;
+    public void SetNode(IBattleObjNode? node)
+    {
+        Node = node;
+        if (node is not null) node.TimeSet = Evaluate;
+    }
+
+    /// <summary>What a motion start does to the collision props: FUN_02023894 → controller vfunc 0xD4 = the binder 0x0201F11C
+    /// applies the constant tracks at once and ends with vfunc 0xCC (0x0201F734), the keyed tracks at time 0. A motion started
+    /// before the collision task (0x9D000) therefore has its boxes in the same frame. Nothing when the node kept its motion
+    /// (no set has the id: FUN_02023894 returns 0).</summary>
+    public void BindMotion()
+    {
+        if (Node?.CollisionMotion is { } cm && Props is { } p && !p.Bound(cm.MotionId, cm.Starts))
+        {
+            Col?.Move.MotionPosition(cm.Set, cm.MotionId, 0, true);
+            Evaluate();
+        }
+    }
+
+    /// <summary>Controller vfunc 0xCC (0x0201F734): the motion's tracks at the current time, the collision props and the GN generators.</summary>
+    public void Evaluate()
+    {
+        if (Node?.CollisionMotion is not { } cm || Props is not { } p) return;
+        Col?.Move.MotionPosition(cm.Set, cm.MotionId, cm.Frame, false);
+        p.Apply(cm.Set, cm.MotionId, cm.Starts, cm.Frame);
+        Manager.Generators?.Invoke(this);
+    }
 
     /// <summary>FUN_0207CFE0(col, bits): +0x3C |= bits, every record +0x1C and its node +0x14 too.</summary>
     public void AddCol3CBits(uint bits)
@@ -188,6 +222,8 @@ public sealed class BattleObjManager
     public BattleMoveManager Moves => _moves;
     /// <summary>Move manager +0x28 bit 0 (FUN_02083810): new move objects start frozen (flag 0x200, FUN_02082C34).</summary>
     public bool MovesFrozen { get; private set; }
+    /// <summary>The GN tracks of an object's node (<see cref="BattleObj.Evaluate"/>).</summary>
+    public Action<BattleObj>? Generators { get; set; }
 
     /// <summary>FUN_0208369C(c): the objects of category c, in list order.</summary>
     public IReadOnlyList<BattleObj> Category(int c) => (uint)c < CategoryCount ? _categories[c] : [];
@@ -252,7 +288,7 @@ public sealed class BattleObjManager
         col.Flags40 &= ~0x200u;
         obj.Col = col;
         obj.Col3C = c3C;
-        var colObj = new BattleColObj { Owner = col, Position = () => (move.X << 4, move.Y << 4) };
+        var colObj = new BattleColObj { Owner = col, Position = () => (move.ShownX << 4, move.ShownY << 4) };
         _col.Objects.Add(colObj);
         obj.ColObj = colObj;
         _hitObjects.Add(obj);

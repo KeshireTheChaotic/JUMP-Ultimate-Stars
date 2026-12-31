@@ -17,6 +17,13 @@ namespace Jus.Game.Scenes.Ov06;
 /// </summary>
 public sealed class BattleColWorks(JusTables tables, byte[]? charaCol)
 {
+    /// <summary>BattlePrmData +0x14 (Battle_PrmDataInit 0x021702BC): the 8-byte records {u32 effect id, u16 sound slot, u16
+    /// sound} of chr/effect/&lt;name&gt;.bin; empty without that file.</summary>
+    public byte[] EffectRecords { get; init; } = [];
+    /// <summary>BattlePrmData +0x18 (4 × s16): the sound archive by slot. Battle_PrmDataInit sets {−1, 0x7A, −1, −1};
+    /// FUN_02157114 puts the battle koma's own two into slots 2 and 3 (FUN_02157314).</summary>
+    public short[] SoundArchives { get; } = [-1, 0x7A, -1, -1];
+
     private uint Tab(uint addr, int i) => BinaryPrimitives.ReadUInt32LittleEndian(tables.ReadRange(addr + (uint)i * 4, 4));
 
     /// <summary>The 0x14-byte record of a type.</summary>
@@ -106,7 +113,7 @@ public sealed class BattleColWorks(JusTables tables, byte[]? charaCol)
             node.Flags18 |= 0x80;
             if ((f14 & 0x2100) != 0) node.Flags18 &= 0x7F;
         }
-        if (node.Obj.BodyNode is null || (f14 & BattleHitBox.HurtBox) != 0) node.Obj.BodyNode = node;
+        if (node.Obj.Body is null || (f14 & BattleHitBox.HurtBox) != 0) node.Obj.BodyNode = node;
         return box;
     }
 

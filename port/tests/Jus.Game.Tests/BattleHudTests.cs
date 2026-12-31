@@ -228,6 +228,7 @@ public sealed class BattleHudTests
         foreach (var k in d.BattleKoma) { k.MaxHp = 0x1000; k.Hp = 0x1000; k.Regen = 0x100; }
         var sounds = new List<(int, int)>();
         var ui = new BattleDeckUiDisplay(Assets, d, 2, 0, (a, b) => sounds.Add((a, b)));
+        ui.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         var bench = d.BattleKoma.First(k => k != d.Current);
         bench.Hp = 0x400;                                              // a quarter: v = 8
         ui.Update();
@@ -271,6 +272,15 @@ public sealed class BattleHudTests
         m.Update();
         Assert.Equal(0x501004, p1.Rank.MotionId);
         Assert.Equal(100, p1.Rank.Y >> 12);
+
+        // on the screen the widgets hang on the camera's node (FUN_021686D8) and move on with it; at an edge they stay
+        m.SetPosition(0, -50, 100);
+        m.Update();
+        var atEdge = (p0.Marker.X, p0.Marker.Y);
+        m.FollowCamera(-3, 2);
+        Assert.Equal((197, 110), (p1.Marker.X >> 12, p1.Marker.Y >> 12));
+        Assert.Equal((197, 102), (p1.Rank.X >> 12, p1.Rank.Y >> 12));
+        Assert.Equal(atEdge, (p0.Marker.X, p0.Marker.Y));
     }
 
     [Fact]

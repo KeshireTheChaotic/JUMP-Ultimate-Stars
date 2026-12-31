@@ -25,7 +25,7 @@ public sealed class JGalaxyButtons
             var w = new SpriteWidget(new DstxBank(res.Read(bank, (byte)'@')), new AlmtMotionSet(res.Read(bank, (byte)'A')), idle)
             {
                 DrawPrio = drawPrio << 12,
-                TouchBox = (-0x30, -0x10, -1, -1),                                    // (−0x30, −0x10)–(0, 0), x1/y1 exclusive
+                TouchBox = (-0x30, -0x10, 0, 0),
             };
             w.SetPixelPosition(layout[i].X, layout[i].Y);
             w.State.LockAllOnPress = true;                                            // +0xB1 = 1

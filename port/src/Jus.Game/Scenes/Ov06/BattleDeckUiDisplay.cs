@@ -65,15 +65,17 @@ public sealed class BattleDeckUiDisplay
         public int Row = -1;                                        // +0x18
         public bool Shown;                                          // +0x19
         public (int Saturation, int Value) Tint = (100, 100);       // CommonHSV +0x4C / +0x50
+        public bool Lit;                                               // the last colour written to the panel's palette entry 1 is red
     }
 
-    private readonly Stage _stage = new();
+    private readonly Stage _stage = new() { StepsLast = true };
     private readonly SpriteWidget[,] _gauges = new SpriteWidget[4, 5];
     private readonly SpriteWidget _hand;
     private readonly List<Entry> _entries = [];
     private readonly Action<int, int>? _effect;
     private bool _buzzArmed;                                         // +0x27E
     private byte _blink;                                             // +0x280
+    private bool _started;                                           // the task's first frame is FUN_021527EC: entries only, no highlight
     private readonly TileBackground? _choiceBg;                      // +0x68
     private readonly List<(int Index, int R, int G, int B)> _kept = []; // +0x26C / +0x272, count +0x268
     private sbyte _flash;                                            // +0x27B
@@ -177,8 +179,7 @@ public sealed class BattleDeckUiDisplay
     /// <summary>The highlight of FUN_02152974: palette colour 1 of the koma's panel is red instead of white on
     /// the frames where +0x280 bit 3 is set, for the current koma (+0x3C bit 0x100) and switched battle koma
     /// (deck +0x5D0 bit).</summary>
-    public bool Highlighted(BattleDeckKoma k) =>
-        (_blink >> 3 & 1) != 0 && ((k.Flags & BattleDeckKoma.FlagCurrent) != 0 || (k.Kind == 0 && (Deck.Mask & 1 << k.Index) != 0));
+    public bool Highlighted(BattleDeckKoma k) => _entries.First(e => e.Koma == k).Lit;
 
     /// <summary>The BGR555 colour FUN_02152974 writes to palette entry 1 of the koma's panel each normal frame
     /// (FUN_02029C68(pal, &amp;c, 1, 1)): FUN_0215262C(1, 0, 0, 1) = 0x801F (red) when <see cref="Highlighted"/>,
@@ -191,6 +192,7 @@ public sealed class BattleDeckUiDisplay
     public void Update()
     {
         Panels?.Update();
+        if (!_started) { _started = true; return; }                           // FUN_021527EC hands over to FUN_02152974 (0x02152962)
         if (Deck.ChoiceMode)
             ChoiceFrame();
         else
@@ -222,7 +224,9 @@ public sealed class BattleDeckUiDisplay
                 if (e.Koma.Kind == 0) BattleEntry(e);                          // 0x02171CE8[kind]
                 else if (e.Koma.Kind == 1) e.Tint = Deck.SupportRefused(e.Koma) ? (0x32, 0) : (100, 100);
             }
-            _blink++;
+            foreach (var e in _entries)
+                e.Lit = (_blink >> 3 & 1) != 0 && ((e.Koma.Flags & BattleDeckKoma.FlagCurrent) != 0 || (e.Koma.Kind == 0 && (Deck.Mask & 1 << e.Koma.Index) != 0));
+            _blink++;                                                          // after the colours (0x02152D14)
         }
     }
 

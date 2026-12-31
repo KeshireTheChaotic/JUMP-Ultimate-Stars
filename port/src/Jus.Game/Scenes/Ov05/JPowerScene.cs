@@ -488,7 +488,7 @@ public sealed class JPowerScene : ISceneTask
                 return;
             }
         }
-        if ((trgRep & 0x20) != 0) { PressBack(); return; }
+        if ((trg & 0x20) != 0) { PressBack(); return; }                       // a shortcut key: 0x021B54C4, no repeat
         if (_focus is not int f) return;
         if ((trg & 0x10) != 0) { Press(f); return; }
         if ((trgRep & 0x10) != 0) return;
@@ -502,7 +502,7 @@ public sealed class JPowerScene : ISceneTask
         }
     }
 
-    private static bool In((int X0, int Y0, int X1, int Y1) b, int dx, int dy) => dx >= b.X0 && dx <= b.X1 && dy >= b.Y0 && dy <= b.Y1;
+    private static bool In((int X0, int Y0, int X1, int Y1) b, int dx, int dy) => dx >= b.X0 && dx < b.X1 && dy >= b.Y0 && dy < b.Y1;
 
     /// <summary>vfunc 0x15C → SetState(4): input is held for 2 frames (FUN_021B59A4); the node has no pressed motion,
     /// so the next widget update clears flag 4 and runs its press-end handler.</summary>
@@ -916,14 +916,14 @@ public sealed class JPowerScene : ISceneTask
     {
         var p = _game.Platform;
         var b = p.BottomScreen;
-        _bottomBg.ScrollX = -(_bottomScroll.X >> 12); _bottomBg.ScrollY = -(_bottomScroll.Y >> 12);
+        _bottomBg.ScrollFor(_bottomScroll.X, _bottomScroll.Y);
         _bottomBg.Draw(b);
         _jp.DrawAt(b, 0, _rootNode.Y >> 12);
         DrawObjs(_bottomObjs, b);
         _window.Draw(b);
 
         var t = p.TopScreen;
-        _topBg.ScrollX = -(_topScroll.X >> 12); _topBg.ScrollY = -(_topScroll.Y >> 12);
+        _topBg.ScrollFor(_topScroll.X, _topScroll.Y);
         _topBg.Draw(t);
         var (ix, iy) = InfoOffset();
         _jpTop.DrawAt(t, ix, iy);

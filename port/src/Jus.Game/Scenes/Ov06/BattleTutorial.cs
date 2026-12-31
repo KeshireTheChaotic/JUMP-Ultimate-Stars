@@ -189,9 +189,9 @@ public sealed class BattleTutorial
     public short WindowX { get; } = 0x80;
     public short WindowY { get; } = 0xC0;
     /// <summary>Widgets on display 0x0203B404 (the main engine, the battle's top screen).</summary>
-    public Stage TopStage { get; } = new();
+    public Stage TopStage { get; } = new() { StepsLast = true };
     /// <summary>Widgets on display 0x0203B3F4 (the sub engine, the touch screen).</summary>
-    public Stage BottomStage { get; } = new();
+    public Stage BottomStage { get; } = new() { StepsLast = true };
     public SpriteWidget MessageWindow => _top[0];
     public SpriteWidget ClearStamp => _top[1];
     public SpriteWidget TopPointer => _top[2];

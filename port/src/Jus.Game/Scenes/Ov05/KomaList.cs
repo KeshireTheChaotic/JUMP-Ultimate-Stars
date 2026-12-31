@@ -113,6 +113,14 @@ public sealed class KomaList
     private readonly SpriteActor? _focusArt;
     private readonly (DstxBank Bank,AlmtMotionSet Motions)? _glyphArt,_seriesArt;
     private readonly PaletteAnimation? _focusPulse;
+    /// <summary>The bank 0x800000 whose colours <see cref="_focusPulse"/> changes: the panels' frames are drawn from it too.</summary>
+    public (DstxBank Bank,AlmtMotionSet Motions)? Art=>_glyphArt;
+    /// <summary>The "new" mark 0x800037 (24 frames, two pictures). Every row has its own copy, all made in FUN_02151888, so they blink
+    /// together from then on.</summary>
+    private SpriteActor? _newMark;
+    /// <summary>The frame of the tabs (FUN_02150570 / FUN_021505AC), made with the list; its motion 0x80002F has 32 frames and three
+    /// pictures and runs all the time.</summary>
+    public SpriteActor? TabMark{get;private set;}
     /// <summary>FUN_02150798: the scroll bar at the list's right edge, margin 0xF (FUN_0215019C), thumb FUN_02150A30.</summary>
     private readonly ScrollBar _bar = new(ListHeight, 0xF, 0x18)
         { X = ListX + ListWidth, Y = ListY, Box = (-8, 0, 8, 0x90), ThumbBox = (-8, 0, 8, 0x18) };
@@ -160,6 +168,7 @@ public sealed class KomaList
             // twelve palette entries animated by kind 5, 32-frame ramp.
             _focusArt=new SpriteActor(bank,motions,0x800033);
             _glyphArt=(bank,motions);
+            TabMark=new SpriteActor(bank,motions,0x80002F);
             if(_mode is 0 or 1 or 2)
             {
                 _seriesArt=(new DstxBank(res.Read(0xA01000,(byte)'@')),new AlmtMotionSet(res.Read(0xA01000,(byte)'A')));
@@ -190,7 +199,8 @@ public sealed class KomaList
                 Register(codes[i]+k,shape,0x810000+starts[i]+k,-8,8);
         for(int i=0;i<3;i++)Register(0x8748+i,ga,0x800012+i,-16,16);
         for(int i=0;i<4;i++)Register(0x874D+i,ga,0x80000E+i,-12,12);
-        Register(0x8752,ga,0x800037,0,0);Register(0x8753,ga,0x800034,0,0);
+        _newMark=new SpriteActor(ga.Bank,ga.Motions,0x800037);
+        _font.RegisterInlineGlyph(0x8752,_newMark,0,-8,0,8);Register(0x8753,ga,0x800034,0,0);
     }
     public byte[] NativeRowText(KomaRecord k)
     {
@@ -527,11 +537,11 @@ public sealed class KomaList
     private void HandleInput(InputState input, uint trg, uint trgOrRepeat, bool focused, (bool Hit, ScrollCommand Command, int Value) bar)
     {
         if (Blocked) return;
-        // the bottom buttons' shortcut keys on 0x80000002 (FUN_021B6470)
+        // the bottom buttons' shortcut keys (ALWidgetBaseImp's step 0x021B54C4: a new press; +0xA5, which adds the repeat, is 0)
         foreach (var (rec, w) in _buttons)
         {
             if (rec.Kind == 6 && _kind6Disabled) continue;
-            if (((uint)rec.Key & trgOrRepeat) == (uint)rec.Key && (w.State.Flags & 8) == 0 && (w.State.Flags & 4) == 0)
+            if (((uint)rec.Key & trg) == (uint)rec.Key && (w.State.Flags & 8) == 0 && (w.State.Flags & 4) == 0)
             {
                 w.State.SetState(w, 4);                               // vfunc 0x15C = FUN_021B6244
                 if (Blocked) return;
@@ -739,7 +749,7 @@ public sealed class KomaList
     // ---- drawing ----
 
     /// <summary>Advance the shared cursor palette even while a nested filter/sort panel owns focus.</summary>
-    public void AdvanceFocusArt(){_focusPulse?.Update();_focusArt?.Update();if(_selectShown)_select?.Update();}
+    public void AdvanceFocusArt(){_focusPulse?.Update();_focusArt?.Update();_newMark?.Update();TabMark?.Update();if(_selectShown)_select?.Update();}
 
     /// <summary>FUN_0215152C/02151888: recolor list00's 28-tile row span in the native BG map.
     /// The native BG origin is (0,-8), making map row 4 the first displayed list row.</summary>

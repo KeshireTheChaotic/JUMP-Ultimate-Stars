@@ -18,8 +18,10 @@ public sealed class AiKomaProbes
     public AiProbe? Current;
     /// <summary>+0x28 / +0x2C: the item probes of the attack numbers at 0x0218112C (FUN_02174F7C).</summary>
     public readonly AiProbe?[] Item = new AiProbe?[2];
-    /// <summary>+0xC0 / +0xC1: the attack number of each attack probe (0xFF = none, FUN_02175144).</summary>
-    public readonly sbyte[] AttackNo = [-1, -1];
+    /// <summary>+0xC0 / +0xC1: the attack number of each attack probe. The record starts zeroed (0x02174330), and only removing
+    /// a probe writes 0xFF (FUN_02175144): a slot that never had one stands for attack 0, which FUN_0217B534 picks when an
+    /// air box (the same contact words) touches as the character lands.</summary>
+    public readonly sbyte[] AttackNo = new sbyte[2];
     /// <summary>+0xBE: frames since the current probe's attack started (FUN_02175AD0).</summary>
     public ushort Frame;
     /// <summary>+0x34 + 4·record index: the support display node a support probe follows (FUN_021751CC): its
@@ -106,13 +108,13 @@ public sealed class BattleAiProbes(IBattleAiWorld world, BattleAiTables tables)
             if ((!world.StageTest(x + 0x800, y18 - 0x400) || !world.StageTest(x - 0x800, y18 - 0x400)) && !face) dx = -dx;
             int nx = ((x0 + dx) >> 8) << 12, ny = ((y0 + oy * 0x100) >> 8) << 12;
             r.Probe.SupportNodes[idx] = (nx, ny, face);
-            pos = () => (nx, ny);
-            facing = () => face;
+            var nodes = r.Probe.SupportNodes;                                           // record +0x34 + 4·index: one node for every probe of this
+            pos = () => (nodes[idx].X, nodes[idx].Y);                                   // attack, so an older probe moves with a new one
+            facing = () => nodes[idx].Facing;
         }
         else
         {
-            pos = () => world.NodePosition(player);
-            facing = () => world.FacingFlag(player);
+            (pos, facing) = world.CharacterNode(player);
         }
         var obj = new BattleColObj { Owner = new BattleHitObject(), Position = pos };   // Battle_ColObjCreate
         man.Objects.Add(obj);

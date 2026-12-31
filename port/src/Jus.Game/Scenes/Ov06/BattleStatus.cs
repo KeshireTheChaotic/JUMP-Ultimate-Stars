@@ -65,6 +65,8 @@ public sealed class BattleStatusSlot
     public int Data = -1;
     public int IconMotion { get; internal set; } = -1;
     public int IconGeneration { get; internal set; }
+    /// <summary>How often the slot was cleared (0x0215911C hides the icon, which takes it out of the draw list).</summary>
+    public int IconClears { get; internal set; }
     public short Id;
     public ushort Timer;
     public short Counter10;

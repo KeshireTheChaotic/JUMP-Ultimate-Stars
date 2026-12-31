@@ -15,9 +15,11 @@ public sealed partial class BattleFighterLink
     /// its motion end.</summary>
     public BattleEffect? PlayCharaWidget(uint id)
     {
-        _charaWidget?.Remove();
+        var before = _charaWidget;
+        before?.Remove();
         var e = Effects?.Spawn(id, _widgetX, _widgetY);
         if (e is null) return null;
+        if (before is not null) e.Continue(before);                              // vfunc 0xD8(1) on a shown widget changes nothing
         e.EndAction = 0;                                                         // +0xAC is never destroyed, only hidden
         e.Group = 1u << Player;                                                  // FUN_021586D0: vfunc 0x94(1 << player)
         _charaWidget = e;

@@ -160,6 +160,8 @@ public static class JusTablesExport
                 // 0x0209FC2C (14 × 0x14), per-bit flags 0x0209FD44/DC4/E44 (32 × u32 each)
                 ["0209FB84"] = Hex(a9.AsSpan((int)(0x0209FB84u - load), 0x340)),
                 ["02092E68"] = Hex(a9.AsSpan((int)(0x02092E68u - load), 16)),
+                // FUN_02083BE0: the resistance and weakness bits of collision +0x44 (2 rows × 6 kinds, u32)
+                ["02092E78"] = Hex(a9.AsSpan((int)(0x02092E78u - load), 0x30)),
                 ["0209FEF4"] = Hex(a9.AsSpan((int)(0x0209FEF4u - load), 0x40)),
                 ["0209FB64"] = Hex(a9.AsSpan((int)(0x0209FB64u - load), 20)),
                 ["0209FEE4"] = Hex(a9.AsSpan((int)(0x0209FEE4u - load), 16)),
@@ -218,6 +220,8 @@ public static class JusTablesExport
                 // script file names 0x02171B78..0x02171C07 and their pointer table 0x02171C20 (6 × char*, Battle_TutorialCreate)
                 ["02171020"] = Hex(OvRaw(6, 0x02171020u, 0x20)),
                 ["02171B78"] = Hex(OvRaw(6, 0x02171B78u, 0xC0)),
+                // 0x02153CE8 (Scenes/Ov06/BattleHitReport.cs): the hit sounds 0x02171E2C (16 × s32) and effects 0x02171E6C (16 × 2 u32)
+                ["02171E2C"] = Hex(OvRaw(6, 0x02171E2Cu, 0xC0)),
                 // ov06 BattleMapItem.cpp (Scenes/Ov06/BattleMapItem.cs): player bit → index 0x021715F0, weight row by count·4 +
                 // rank 0x021715F4, J Power items 0x02171608 (9 × {index, amount, effect}), item bases 0x02171624 and variant
                 // counts 0x02171630 (12 each); the stage item archive pointers 0x02172568 (2 × char*), the rule-0xC box table
@@ -257,6 +261,9 @@ public static class JusTablesExport
                 ["021D0260"] = Hex(OvRaw(12, 0x021D0260u, 60)),
                 // JAGetJPower 0x0215B550 (JArenaJPowerJob): the prizes, 4 groups × 4 places × 6 s32
                 ["0215D648"] = Hex(OvRaw(3, 0x0215D648u, 0x180)),
+                // VS screen (VsCall_Add 0x0215B7D4), u16 colours: 0x0215D7C8 (15: the signs of mode 2), 0x0215D7E6 (12: a place in mode 2),
+                // 0x0215D7FE (12: an empty place)
+                ["0215D7C8"] = Hex(OvRaw(3, 0x0215D7C8u, 78)),
                 // CommonWindow kind 8, FUN_021BB624 (Ov05MessageWindow.ShowJPower): the six line beginnings with their pointer
                 // table 0x021D3E80, and the line end 0x021D3FA8
                 ["021D3E14"] = Hex(OvRaw(12, 0x021D3E14u, 0x84)),

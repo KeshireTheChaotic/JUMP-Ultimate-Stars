@@ -10,6 +10,7 @@ namespace Jus.Game.Engine;
 /// pixels · 16.</item>
 /// <item>The viewport division halves coordinates and w when w is above 0xFFFF. Because of the lost half, a corner at line 1
 /// comes out at line 0; all other whole lines stay.</item>
+/// <item>A polygon cut off at the top of the screen whose last corner comes out at line 0 still fills that line (<see cref="Bottom"/>).</item>
 /// <item>A polygon fills the pixels from its first corner up to, not including, the last. Pixel i of n shows the texture at i / n of the
 /// way (in 1/16 texels, rounded down), not at the pixel's middle.</item>
 /// <item>A flipped part's texture runs from (end − ½) to (start − ½) texel (0x01FF804C, −0x800).</item>
@@ -22,11 +23,20 @@ public static class FlatPolygon
     public static int Column(int node, int offset, int scale = 0x1000) => node + (int)((long)offset * scale >> 12);
 
     /// <summary>The screen line of a corner.</summary>
-    public static int Line(int node, int offset, int scale = 0x1000)
+    public static int Line(int node, int offset, int scale = 0x1000) => (int)((Clip(node, offset, scale) >> 1) * 192 >> 22);
+
+    /// <summary>The screen line of a polygon's lower corner, with the first corner at line <paramref name="top"/>. When both come out at line
+    /// 0, the polygon has no height and is drawn as one line (measured with a strip and the clock, each with one line left on the screen).</summary>
+    public static int Bottom(int top, int node, int offset, int scale = 0x1000)
+    {
+        int line = Line(node, offset, scale);
+        return line == 0 && top <= 0 && Clip(node, offset, scale) > 0 ? 1 : line;
+    }
+
+    private static long Clip(int node, int offset, int scale)
     {
         long row = (long)scale * 256 * -LineHeight >> 12;
-        long y = (long)LineHeight * node - (offset * 16L * row >> 12);
-        return (int)((y >> 1) * 192 >> 22);
+        return (long)LineHeight * node - (offset * 16L * row >> 12);
     }
 
     /// <summary>The texel of each pixel of a side of <paramref name="size"/> pixels, from pixel <paramref name="first"/> on. The texture runs from

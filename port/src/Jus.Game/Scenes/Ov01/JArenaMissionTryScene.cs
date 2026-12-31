@@ -123,7 +123,11 @@ public sealed class JArenaMissionTryScene : ISceneTask
         else
         {
             _rows.Keys(keys);
-            if ((input.Trigger & PadButtons.B) != 0) Leave(false);
+            if ((input.Trigger & PadButtons.B) != 0)
+            {
+                Leave(false);
+                _game.Platform.Sound.PlayEffect(0x78,1);                               // the key's own sound: 0x20 → 0x10078 (0x02150074)
+            }
             else if ((input.Trigger & PadButtons.A) != 0) Leave(true);
             else if (bar.Hit) _rows.Scrolled(bar.Command,bar.Value);
             else if (input.TouchTrigger)

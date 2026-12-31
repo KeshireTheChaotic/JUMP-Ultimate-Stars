@@ -61,9 +61,9 @@ public sealed partial class BattleScene
                 return (short)k.Hp <= (short)((short)k.MaxHp * 0x19 / 100);          // FUN_020784E4(deck, 0x19)
             }
         }
-        /// <summary>Deck +0x56C (the current koma's entry) +0x13 = chr_b +0 (FUN_02077C0C, BattleCharaParams.Entry13).</summary>
+        /// <summary>Deck +0x56C (the current koma's entry) +0x13: the koma's own class or chr_b +0 (<see cref="Ov06Koma.Class"/>).</summary>
         public int DeckClass(int player)
-            => s._decks.ElementAtOrDefault(player)?.Current is { } k && s._chrB is { } t ? t.Record(k.Character)[0] : 0;
+            => s._decks.ElementAtOrDefault(player)?.Current?.Class ?? 0;
         public uint ColDealt => f.Col is { } c ? c.Dealt158 | c.OwnerDealt160 : 0;
     }
 }
