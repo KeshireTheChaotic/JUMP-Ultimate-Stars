@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -24,6 +24,13 @@
     <ProjectReference Include="..\Jus.Nds\Jus.Nds.csproj" />
     <ProjectReference Include="..\Jus.Net\Jus.Net.csproj" />
     <ProjectReference Include="..\Jus.Sound\Jus.Sound.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="controller-layouts.pack" LogicalName="controller-layouts.pack" />
+    <PackageReference Include="SDL3-CS.Windows" Version="3.4.22" GeneratePathProperty="true" />
+    <None Include="$(PkgSDL3-CS_Windows)\licenses\SDL\LICENSE.txt" Link="LICENSE-SDL.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

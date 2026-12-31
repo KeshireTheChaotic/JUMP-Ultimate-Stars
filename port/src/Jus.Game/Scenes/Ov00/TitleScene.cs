@@ -186,7 +186,7 @@ public sealed class TitleScene : ISceneTask
     private void HandleInput()
     {
         var input = _game.Platform.Input;
-        bool touched = input.TouchTrigger && Math.Abs(input.TouchX - 128) <= 88 && Math.Abs(input.TouchY - 96) <= 24;
+        bool touched = input.TouchTrigger && Widget.InBox(input.TouchX, input.TouchY, (128 << 12, 96 << 12), (-88, -24, 88, 24));
         if ((input.Trigger & (PadButtons.Start | PadButtons.A)) != 0 || touched) Press(0);
         else if ((input.Trigger & PadButtons.B) != 0) Press(1);
     }

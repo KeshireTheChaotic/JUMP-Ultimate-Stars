@@ -283,7 +283,7 @@ public sealed class JArenaTopMenu : IJArenaJob
         uint trg = (uint)input.Trigger;
         uint repeat = _pad.Update((uint)input.Held);                   // FUN_02028F98
         uint trgOrRepeat = trg | repeat;                               // 0x80000002
-        if (((trgOrRepeat & 0x20) != 0 || JArenaScene.TouchesButton(input)) && Allowed(_back) && (_back.State.Flags & 4) == 0)
+        if (((trg & 0x20) != 0 || JArenaScene.TouchesButton(input)) && Allowed(_back) && (_back.State.Flags & 4) == 0)
         {
             _game.Platform.Sound.PlayEffect(0x78, 1);                  // SE hook FUN_021B7714 → FUN_0214D1B0: key 0x20
             _back.State.SetState(_back, 4);                            // 0x021B6470 → vfunc 0x15C 0x021B6244

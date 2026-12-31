@@ -87,6 +87,8 @@ public sealed class DeckCheckScene : ISceneTask
         }
         Page = new ComicDeck(KomaTable.Load(p.Assets), KomaShapes.Load(p.Assets));
         Page.Load(record);
+        if (game.Globals.Battle.Raw[0x20] == 0)
+            game.LocalPlay.SealBook.Restore(game.Globals.Battle.Raw[0x24], record, Page.Seals, Page.Placed);
         Deck = new BattleDeck(Page);
         string? Series(int c) => (uint)c < (uint)tables.SeriesCodes.Length ? tables.SeriesCodes[c] : null;
         _panels = new ComicDeckDisp(p.Assets, Deck, Series, deckMake: true, originX: 8);   // ComicDeckCreate(1, 1), ComicDeck_DispCreate(1, 0, 3, 1, 1), FUN_0207903C(disp, 8, 0)

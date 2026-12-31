@@ -247,6 +247,8 @@ public sealed class BattleRuleTests
         Assert.Equal(BattleFlow.State.EndWait, f.Current);
         while (!f.Finished && n++ < 2000) f.Update(Idle);
         Assert.Equal(3, f.ExitCode);
+        Assert.Equal(BattlePause.State.Quit, f.Pause.Current);                              // the menu stays on the screen (0x0214F0D8)
+        Assert.False(f.Pause.Paused);
     }
 
     [Fact]

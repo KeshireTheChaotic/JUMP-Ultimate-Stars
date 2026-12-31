@@ -36,7 +36,7 @@ public sealed partial class BattleFighterLink
     public IBattleGripWorld? GripWorld { get; set; }
 
     private Action<BattleCharacter>? _bounce, _hang, _hangExit, _climb, _hop, _hopExit, _pull, _pullExit;
-    private byte _grip1E7, _grip1E8, _grip1E9;
+    private byte _grip1E8, _grip1E9;
 
     private BattleHitObject GCol => Combat.Col;
 
@@ -105,21 +105,21 @@ public sealed partial class BattleFighterLink
         {
             Chara.SetMotion(0x14);
             _grip1E8 = 10;
-            _grip1E7 = 0;
+            Chara.Work1E7 = 0;
             _grip1E9 = 0;
             GCol.PassFloors(true);                                                         // FUN_0207D11C(col, 1)
         }
         if (_grip1E8 != 0) { _grip1E8--; return; }
         uint bits = Chara.Bits;
         bool forward = _f.FacingLeft ? (bits & 4) != 0 : (bits & 8) != 0;           // FUN_0215A824
-        if (forward) _grip1E7 = 1;
-        if ((bits & 1) == 1) _grip1E7 = 2;
+        if (forward) Chara.Work1E7 = 1;
+        if ((bits & 1) == 1) Chara.Work1E7 = 2;
         if ((bits & 2) == 2 || ++_grip1E9 > 0x77)
         {
             GripWorld?.Detach(GCol);                                                  // FUN_0207D180
             if (!Chara.CheckFall()) Chara.Land();
         }
-        else if (_grip1E7 != 0)
+        else if (Chara.Work1E7 != 0)
         {
             Chara.Request(0x10, _climb!, _hangExit, 0x10);
             GCol.PassFloors(true);
@@ -150,8 +150,8 @@ public sealed partial class BattleFighterLink
         if (!_f.NodeMotionFinished) return;                                          // FUN_0215D4FC
         GripWorld?.Detach(GCol);
         GCol.PassFloors(false);
-        if (_grip1E7 == 1) Chara.Request(0x10, _hop!, _hopExit, 0x10);
-        else if (_grip1E7 == 2) Chara.Request(0x10, _pull!, _pullExit, 0x10);
+        if (Chara.Work1E7 == 1) Chara.Request(0x10, _hop!, _hopExit, 0x10);
+        else if (Chara.Work1E7 == 2) Chara.Request(0x10, _pull!, _pullExit, 0x10);
     }
 
     /// <summary>0x0215E854.</summary>

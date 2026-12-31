@@ -149,6 +149,26 @@ public sealed partial class BattleShotManager
         if (shooter.Col is { } sc) col.Class175 = (byte)((col.Class175 & 0xC0) | (sc.Class175 & 0x3F));
     }
 
+    /// <summary>FUN_0216EB8C(obj, motion) for a new object, whose node plays that motion from frame 0 already: the props reset
+    /// (FUN_0207A878), then the motion's collision tracks (<see cref="BattleObj.BindMotion"/>); the node keeps its position
+    /// (read before, FUN_0216E54C after).</summary>
+    private static void PlayCreated(BattleObj obj)
+    {
+        obj.Props?.Reset();
+        var m = obj.Move;
+        var (x, y) = (m?.ShownX ?? 0, m?.ShownY ?? 0);
+        obj.BindMotion();
+        if (m is not null) { m.ShownX = x; m.ShownY = y; }
+    }
+
+    /// <summary>FUN_02023894(node, id, 0) on a shot's object, after FUN_0207A878 when <paramref name="reset"/>.</summary>
+    private static void PlayOn(BattleObj obj, int id, bool reset)
+    {
+        if (reset) obj.Props?.Reset();
+        (obj.Node as BattleShotNode)?.Play(id);
+        obj.BindMotion();
+    }
+
     /// <summary>FUN_0216EC88(obj, shot, noGravity, edgeStop, hitMotion): move +0x34 bit 2, collision +0x78 bit 0x4000000,
     /// shot +0x26 |= 0x10 when <paramref name="hitMotion"/>, collision +0x40 |= 8.</summary>
     private static void MoveSetup(BattleObj obj, BattleShot s, bool noGravity, bool edgeStop, bool hitMotion)
@@ -250,7 +270,7 @@ public sealed partial class BattleShotManager
         if ((shooter.Flags2C & 1) == 0) shot.Owner = shooter;
         shot.Dir38 = a.FacingLeft ? (short)-0x100 : (short)0x100;
         if (a.Angle + 0x40 >= 0x80) shot.Dir38 = (short)-shot.Dir38;
-        // FUN_0216EB8C: the node already plays args +0x14
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         if ((a.Flags & 2) != 0) shot.Shadow = MakeShadow(shooter, obj, a.Value18, a.FacingLeft);   // FUN_0216ECE4 → +0x34
         MoveSetup(obj, shot, false, (a.Flags & 8) != 0, (rf & 0x100) != 0);
         obj.Col!.Flags78 &= 0xFFFCFFFF;
@@ -309,6 +329,7 @@ public sealed partial class BattleShotManager
         (shot.PatrolDirX, shot.PatrolDirY) = Direction(a.Angle, a.FacingLeft);
         shot.PatrolX = a.X; shot.PatrolY = a.Y;
         shot.PatrolRange = shot.Rec.Next1E;
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, true, false, false);
         var col = obj.Col!;
         if ((col.Flags38 & 8) == 0) col.Flags78 |= 0x30000;
@@ -384,6 +405,7 @@ public sealed partial class BattleShotManager
         shot.Obj = obj;
         if (obj is null) { shot.Flags |= 8; return; }
         Bind(obj, shooter, shot.Parent);
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, true, false, false);
     }
 
@@ -478,8 +500,7 @@ public sealed partial class BattleShotManager
             s.Waiting = false;
             if (s.Rec.Value18 != 0)
             {
-                obj.Props?.Reset();
-                (obj.Node as BattleShotNode)?.Play(s.Rec.Value18);
+                PlayOn(obj, s.Rec.Value18, true);
             }
         }
         if ((obj.Flags2C & 8) != 0) return false;
@@ -511,6 +532,7 @@ public sealed partial class BattleShotManager
         shot.Obj = obj;
         if (obj is null) { shot.Flags |= 8; return null; }
         Bind(obj, shooter, shot.Parent);
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, shot, false, false, false);
         var col = obj.Col!;
         col.Flags78 &= 0xFFEFFFFF;
@@ -524,10 +546,16 @@ public sealed partial class BattleShotManager
         }
         if (obj.Node is BattleShotNode node)
         {
-            var t = new BattleNoteTrack(node.Motions) { SeArcA4 = (short)shot.SeArc22, SeArcA6 = (short)shot.SeArc24 };
+            var t = new BattleNoteTrack(node.Motions);
             t.Note += n => NoteShotNote(shot, n);
             t.Reset += old => NoteShotReset(shot, old);
             t.Watch = new BattleNoteWatchHost(() => col.Flags78, d => BattleStageEdge.EdgeWithin(col, d), obj.SetFacing, () => col);   // track +0x7C
+            if (_host.NoteBranchTable is { } table)                                    // slots 0x021710A8, conditions 0x02172040
+            {
+                t.Branch = new BattleNoteBranch(table);
+                t.BranchWorld = new ShotBranchWorld(obj, node, _host);
+                t.JumpToMarker = node.JumpToMarker;
+            }
             t.SetMotion(node.Sprite.MotionId);
             shot.Notes = t;
             obj.Notes = t;
@@ -539,12 +567,31 @@ public sealed partial class BattleShotManager
                 bits = (bits & 0xFF) >> 1;
             }
             shot.NoteGroup = p >= 0 ? 0x1000u << p : 0;                                // FUN_02155634
-            t.Update(node.Sprite, node.Ended, col.Move, node.FacingLeft);              // Battle_NoteTrackCreate's FUN_02155688 call
+            t.Update(node.Sprite, node.Ended, col.Move, () => node.FacingLeft);              // Battle_NoteTrackCreate's FUN_02155688 call
+            (t.SeArcA4, t.SeArcA6) = ((short)shot.SeArc22, (short)shot.SeArc24);       // after it: a sound note at time 0 stays silent
         }
         PlaceFrom(col.Move, sm.X, sm.Y, a.X, a.Y);
         shot.Owner = shooter;
         shot.OwnerX = sm.X; shot.OwnerY = sm.Y;
         return shot;
+    }
+
+    /// <summary>The shot track's type-0 conditions: no controller (+0x78) and no callback (+0x70).</summary>
+    private sealed class ShotBranchWorld(BattleObj obj, BattleShotNode node, IBattleShotHost host) : IBattleNoteBranchWorld
+    {
+        private BattleHitObject? Col => obj.Col;
+        public BattleInputController? Controller => null;
+        public bool Flipped => node.FacingLeft;
+        public uint Contact78 => Col?.Flags78 ?? 0;
+        public uint Flags40 => Col?.Flags40 ?? 0;
+        public uint Dealt158 => Col?.Dealt158 ?? 0;
+        public uint Dealt15C => Col?.Dealt15C ?? 0;
+        public uint OwnerDealt164 => Col?.OwnerDealt164 ?? 0;
+        public bool HasJoints => Col is { } c && c.Joints.Count != 0;
+        public bool? EdgeWithin(uint distance) => Col is { } c ? BattleStageEdge.EdgeWithin(c, distance) : null;
+        public bool HasCallback => false;
+        public bool Callback(int code, int arg) => false;
+        public uint Random() => host.Random.Next();
     }
 
     /// <summary>The note tracks of the type-13 shots (task 0x86000; Battle_NoteTrackCreate runs FUN_02155688 once at once,
@@ -562,7 +609,7 @@ public sealed partial class BattleShotManager
                 t.SetMotion(node.Sprite.MotionId);
                 node.Paused = false;
             }
-            t.Update(node.Sprite, node.Ended, m, node.FacingLeft);
+            t.Update(node.Sprite, node.Ended, m, () => node.FacingLeft);
         }
     }
 
@@ -732,6 +779,7 @@ public sealed partial class BattleShotManager
         s.SprayAge![i] = 0;
         Bind(obj, shooter, s.Parent);
         CopyGroup(obj, shooter);
+        PlayCreated(obj);                                                                // FUN_0216EB8C
         MoveSetup(obj, s, true, false, false);
         var m = obj.Move!;
         m.Vx = Vel(s.Speed, s.SprayDirX);

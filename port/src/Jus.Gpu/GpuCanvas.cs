@@ -261,7 +261,12 @@ public sealed class GpuCanvas
     {
         MakeRoom();
         int cols = Send(columns), lines = Send(rows);
-        var w = Begin(Kernels.Merge, layer, x0, y0, columns.Length, rows.Length, source);
+        var kernel = mode switch
+        {
+            MergeMode.Scale2X => Kernels.Scale2X, MergeMode.Linear => Kernels.Linear,
+            MergeMode.LinearOver => Kernels.LinearOver, _ => Kernels.Merge
+        };
+        var w = Begin(kernel, layer, x0, y0, columns.Length, rows.Length, source);
         w.Add(source.Index * LayerWords); w.Add(cols); w.Add(lines); w.Add((int)mode); w.Add(a); w.Add(b); w.Add(tag);
     }
 

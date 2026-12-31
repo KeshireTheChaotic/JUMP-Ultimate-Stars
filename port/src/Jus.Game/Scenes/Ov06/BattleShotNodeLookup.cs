@@ -26,6 +26,7 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
     private readonly Dictionary<AlarEntry, AlmtMotionSet?> _sets = [];
     private readonly Dictionary<int, DstxBank?> _banks = [];
     private readonly HashSet<int> _logged = [];
+    private readonly Dictionary<AlarEntry, AlodFile?> _trees = [];
 
     /// <summary>
     /// The node FUN_0216E3D0 / 0x0216CB04 end up with: <see cref="Create"/>'s, or — when a 'C' resource serves the motion
@@ -47,8 +48,22 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
     /// <summary>The node for <paramref name="motion"/>, or null when no 'C' / 'A' resource serves it.</summary>
     public BattleShotNode? Create(int motion)
     {
-        if (!res.FindRanged(motion, (byte)'C').Any()) return Miss(motion, "no 'C' resource");
-        return BindMotion(motion);
+        foreach (var (archive, entry) in res.FindRanged(motion, (byte)'C'))
+        {
+            var node = BindMotion(motion);
+            if (node is null || node.Motions.PropertyIndex("GenerateID") < 0) return node;
+            // FUN_0216E3D0 creates the whole 'C' tree. GN children run for the shot's
+            // lifetime, independently of the fighter and other copies of the same shot.
+            if (!_trees.TryGetValue(entry, out var tree))
+            {
+                try { tree = new AlodFile(res.Read(archive, entry)); }
+                catch (InvalidDataException) { tree = null; }
+                _trees[entry] = tree;
+            }
+            if (tree is not null) node.Generators = new BattleGenerators(node.Motions, tree);
+            return node;
+        }
+        return Miss(motion, "no 'C' resource");
     }
 
     /// <summary>FUN_02023894 on an existing SP01 node, where no ALOD lookup is required.</summary>
@@ -65,14 +80,10 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
             if (s is not null && s.Motions.Any(m => m.Id == motion)) { set = s; break; }
         }
         if (set is null) return Miss(motion, "no 'A' set holds it");
-        DstxBank? current = null;
-        DstxBank? Resolve(int id, int frame)
-        {
-            if (TextureId(set, id, frame) is { } tex && BankOf(tex) is { } b) current = b;
-            return current;
-        }
-        if (Resolve(motion, 0) is not { } first) return Miss(motion, "no TextureID bank");
-        var sprite = new Engine.Ov06CharaSprite(first, set, motion) { BankResolver = Resolve };
+        if (TextureId(set, motion, 0) is not { } tex || BankOf(tex) is not { } first)
+            return Miss(motion, "no TextureID bank");
+        var sprite = new Engine.Ov06CharaSprite(first, set, motion);
+        BindTexture(sprite, set);
         return new BattleShotNode(sprite, set);
     }
 
@@ -100,23 +111,53 @@ public sealed class BattleShotNodeLookup(ResourceManager res, Action<string>? lo
         return null;
     }
 
+    // jus_Prop_TextureID::vfunc_09 (0x0202507C) binds the SP01 node of fighters, effects and shots.
+    // Keep each fighter's own base palette, including its status colours.
+    internal void BindTexture(Engine.Ov06CharaSprite sprite, AlmtMotionSet set, int? baseId = null)
+    {
+        if (set.PropertyIndex("TextureID") < 0) return;
+        var original = sprite.Bank;
+        // The track descriptors are immutable for a given motion. Only the
+        // key lookup needs to run every frame, including skipped replay frames.
+        int previous = -1;
+        AlmtMotionSet.Track? track = null;
+        sprite.BankResolver = (id, frame) =>
+        {
+            if (id != previous)
+            {
+                track = TextureTrack(set, id);
+                previous = id;
+            }
+            return TextureId(set, id, frame, track) is { } tex ? (tex == baseId ? original : BankOf(tex)) : null;
+        };
+    }
+
     private DstxBank? BankOf(int id)
     {
         if (_banks.TryGetValue(id, out var b)) return b;
         try { b = new DstxBank(res.Read(id, (byte)'@'), t => res.Read(t, (byte)'B')); }
         catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or InvalidDataException or NotSupportedException) { b = null; }
-        return _banks[id] = b;
+        if (b is not null) _banks[id] = b; // later character switches mount additional variants
+        return b;
     }
 
     /// <summary>The SP01 target's TextureID value at <paramref name="frame"/> of the motion, or null without the track.</summary>
-    public int? TextureId(AlmtMotionSet set, int motion, int frame)
+    public int? TextureId(AlmtMotionSet set, int motion, int frame) =>
+        TextureId(set, motion, frame, TextureTrack(set, motion));
+
+    private static AlmtMotionSet.Track? TextureTrack(AlmtMotionSet set, int motion)
     {
         int prop = set.PropertyIndex("TextureID");
-        int target = set.TargetClasses.ToList().IndexOf("SP01");
-        if (prop < 0 || target < 0) return null;
-        foreach (var (t, tr) in set.MotionTracks(motion))
+        if (prop < 0) return null;
+        foreach (var (target, track) in set.MotionTracks(motion))
+            if (track.Property == prop && set.TargetClasses[target] == "SP01") return track;
+        return null;
+    }
+
+    private int? TextureId(AlmtMotionSet set, int motion, int frame, AlmtMotionSet.Track? track)
+    {
+        if (track is { } tr)
         {
-            if (t != target || tr.Property != prop) continue;
             if (!tr.Keyed) return BinaryPrimitives.ReadInt32LittleEndian(set.Data.AsSpan(tr.Offset));
             if (tr.Interpolator != 0)
             {

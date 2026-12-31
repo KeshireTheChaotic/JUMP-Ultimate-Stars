@@ -31,7 +31,12 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
     public int MotionId => _motion.Id;
     /// <summary>When set, this cell is drawn instead of the motion's (engine code that picks cells directly).</summary>
     public int? FixedCell { get; set; }
-    public int Cell => FixedCell ?? _motion.ValueAt(_time.Frame);
+    /// <summary>The motion task 0x0201C118 (after the logic of the frame) evaluates first and advances then, so the picture is the one
+    /// of the time before the step. That is so where the port steps the motions after everything that may start one, as the battle
+    /// does. A scene that steps them before its logic shows a motion started afterwards at time 0 in the same frame and at 1 in the
+    /// next: the same picture with the time after the step (both compared in melonDS, 2026-12-31).</summary>
+    public bool StepsLast { get; set; }
+    public int Cell => FixedCell ?? _motion.ValueAt(StepsLast ? _time.Shown : _time.Frame);
     public bool AtEnd => _time.Frame >= _motion.Length;
     /// <summary>The motion's "ended" flag (+0x28: vfunc 0x68 reads it, vfunc 0x70 sets it, vfunc 0x6C clears
     /// it). FUN_0201BDEC sets it when a non-looping motion's time passes its length; a looping motion never
@@ -92,10 +97,6 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
                 false, false, false, Colour, a);
             return;
         }
-        // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
-        // in that frame (FUN_0203F5C8 / FUN_0203F440)
-        byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
-        var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
         // part order, the last part in front for both kinds:
         // - OBJ cells (jus_TagSPD2::vfunc_07 0x0203F5C8) write their parts in ascending order into top-down OAM
         //   entries (FUN_02041164 uploads entry i to slot i), so a later part has a lower OAM index;
@@ -103,39 +104,25 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
         //   0x01FF82B8..C8), emit the parts in ascending order with MTX_TRANS z += 0x100 after each (FUN_020661C4),
         //   and add the part count to +0x4BC, so z grows along the draw walk; that walk draws the highest DrawPrio
         //   (the back) first (FUN_02031EAC), so a larger z is further front.
+        if (tex.IsLinear)
+        {
+            FlatPolygon.DrawSprite(screen, parts, tex, X, Y, (int)Math.Round(s * 0x1000), (int)Math.Round(sv * 0x1000),
+                false, false, Colour, a, left, top, right, bottom);
+            return;
+        }
+        // FFL4 (format 0x40): the first part's u16 is the frame; the parts' 4bpp tiles follow each other
+        // in that frame (FUN_0203F5C8 / FUN_0203F440)
+        byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
+        var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
         Span<short> columns = stackalloc short[IScreen.Width], lines = stackalloc short[IScreen.Height];
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
-            // linear (3D, jus_TagSPD3) textures: size byte = size code | 0x10 h-flip | 0x20 v-flip |
-            // 0x40 4-colour (2bpp) at double width; the tile is (column = bits 0–4, row = bits 5+) in 8 px
-            bool linear = tex.IsLinear;
             int code = part.Size & 0xF;
             if (code >= DstxBank.Sizes.Length) continue;
             bool hflip = (part.Size & 0x10) != 0, vflip = (part.Size & 0x20) != 0;
-            bool twoBpp = linear && (part.Size & 0x40) != 0;
             var (w, h) = DstxBank.Sizes[code];
             int tilesPerRow = w / 8;
-            int u0 = (part.Tile & 31) * 8, v0 = (part.Tile >> 5) * 8;
-            if (linear)
-            {
-                // a 3D sprite: corners and texture positions as the 3D engine has them
-                int sx = (int)Math.Round(s * 0x1000), sy = (int)Math.Round(sv * 0x1000);
-                int l = FlatPolygon.Column(X, part.X, sx), t = FlatPolygon.Line(Y, part.Y, sy);
-                int r = FlatPolygon.Column(X, part.X + w, sx), b = FlatPolygon.Line(Y, part.Y + h, sy);
-                int l0 = Math.Max(l, Math.Max(0, left)), t0 = Math.Max(t, Math.Max(0, top));
-                int r1 = Math.Min(r, Math.Min(IScreen.Width, right)), b1 = Math.Min(b, Math.Min(IScreen.Height, bottom));
-                if (l0 >= r1 || t0 >= b1) continue;
-                var across = columns[..(r1 - l0)];
-                var down = lines[..(b1 - t0)];
-                FlatPolygon.Texels(across, l0 - l, r - l, hflip ? w * 16 - 8 : 0, hflip ? -8 : w * 16);
-                FlatPolygon.Texels(down, t0 - t, b - t, vflip ? h * 16 - 8 : 0, vflip ? -8 : h * 16);
-                var picture = tex.LinearTexels(twoBpp);
-                Region(across, u0, picture.Stride);
-                Region(down, v0, tex.Height);
-                Gfx.Blit(screen, picture, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour, Alpha = a }, l0, across, t0, down);
-                continue;
-            }
             // destination rectangle of this part
             int x0 = Math.Max(Math.Max(0, left), (int)Math.Floor(X + part.X * s)), y0 = Math.Max(Math.Max(0, top), (int)Math.Floor(Y + part.Y * sv));
             int x1 = Math.Min(Math.Min(IScreen.Width, right), (int)Math.Ceiling(X + (part.X + w) * s));
@@ -157,13 +144,6 @@ public sealed class SpriteActor(DstxBank bank, AlmtMotionSet motions, int motion
             var texels = frame is not null ? new Texels(frame, 4, true, frameBase[k] * 64, tilesPerRow, true) : tex.TileTexels(part.Tile, tilesPerRow);
             Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16) { Colour = Colour, Alpha = a }, x0, cols, y0, rows);
         }
-    }
-
-    /// <summary>Texture positions of a part that starts at <paramref name="at"/>; past the texture there is nothing.</summary>
-    internal static void Region(Span<short> table, int at, int size)
-    {
-        foreach (ref short t in table)
-            if (t >= 0) t = (short)(at + t < size ? at + t : -1);
     }
 
     /// <summary>The affine path of jus_TagSPD2::vfunc_07 0x0203F5C8: the node matrix {cos, sin, -sin, cos} goes to an OAM
@@ -233,12 +213,14 @@ public struct SpriteMotionTime
     /// <summary>The last step went back to a marker FF0n.</summary>
     public bool LoopJumped { get; private set; }
 
-    /// <summary>vfunc 0xB8 (0x0201F9B8: the time before too) / 0xBC (0x0201BFF0: only the time); both evaluate at once.</summary>
-    public void Set(int frame, bool currentOnly = false)
+    /// <summary>vfunc 0xB8 (0x0201F9B8: the time before too) / 0xBC (0x0201BFF0: only the time); both evaluate at once.
+    /// The time the motion already has changes nothing: no evaluation, and the time before stays (false).</summary>
+    public bool Set(int frame, bool currentOnly = false)
     {
-        if (Frame == frame) return;
+        if (Frame == frame) return false;
         Frame = Shown = frame;
         if (!currentOnly) Previous = frame;
+        return true;
     }
 
     public void Step(SpriteMotion motion, bool loop)
@@ -268,9 +250,10 @@ public struct SpriteMotionTime
 
     /// <summary>vfunc 0xFC = 0x0201C06C: go to the next marker FF8n after the one the time is in (vfunc 0xF4), so that the
     /// motion leaves its loop. Without one nothing happens.</summary>
-    public void NextMarker(SpriteMotion motion)
+    public bool NextMarker(SpriteMotion motion)
     {
         for (int i = motion.MarkerIndex(Frame) + 1; i > 0 && i < motion.Markers.Count; i++)
-            if ((motion.Markers[i].Value & 0xFFF0) == 0xFF80) { Set(motion.Markers[i].Frame); return; }
+            if ((motion.Markers[i].Value & 0xFFF0) == 0xFF80) return Set(motion.Markers[i].Frame);
+        return false;
     }
 }

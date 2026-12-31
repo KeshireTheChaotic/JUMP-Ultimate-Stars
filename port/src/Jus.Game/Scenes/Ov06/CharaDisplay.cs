@@ -69,8 +69,8 @@ public sealed class CharaDisplay(JusGame game, ResourceManager res, Widget paren
         _charas.RemoveAll(c => c.Sprite == sprite);
     }
 
-    /// <summary>The motions, newest first: the effects made in earlier frames, then per character the generators and the motion's
-    /// step (an effect made here takes its first step next frame, <see cref="BattleEffects.Step"/>).</summary>
+    /// <summary>The motions: per character the generators and the motion's step, then the generators' effects
+    /// (<see cref="BattleEffects.StepGenerated"/>).</summary>
     public void Update()
     {
         _effects.RunTasks();
@@ -79,9 +79,10 @@ public sealed class CharaDisplay(JusGame game, ResourceManager res, Widget paren
         {
             if (!c.Playing) continue;
             c.Generators.Evaluate(c.Sprite.MotionId, c.Starts, c.Sprite.Frame, (node, id) =>
-                BattleGenerators.Spawn(_effects, node, id, () => (c.Node.X >> 12, c.Node.Y >> 12), () => c.Sprite.Flipped));
+                BattleGenerators.Spawn(_effects, node, id, () => (c.Node.X >> 12, c.Node.Y >> 12), () => c.Sprite.Flipped, null));
             c.Sprite.Update();
         }
+        _effects.StepGenerated();
     }
 
     /// <summary>The effects for the 3D layer's draw list.</summary>

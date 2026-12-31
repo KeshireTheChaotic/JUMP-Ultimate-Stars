@@ -1,3 +1,5 @@
+using Jus.Game.Engine;
+
 namespace Jus.Game.Scenes.Ov06;
 
 /// <summary>What the pause menu asks of the battle.</summary>
@@ -33,7 +35,7 @@ public interface IBattlePauseHost
 /// the state.</summary>
 public sealed class BattlePause
 {
-    public enum State { Off, WaitStart, Records, Menu, Closing, Resuming }
+    public enum State { Off, WaitStart, Records, Menu, Closing, Resuming, Quit }
 
     private readonly IBattlePauseHost _host;
     private readonly BattleRules _rules;
@@ -78,12 +80,19 @@ public sealed class BattlePause
     public void Enable() => Current = Kind == 0 ? State.Off : State.WaitStart;
 
     /// <summary>FUN_0214E9E4: 0x0214F0D8 (nothing).</summary>
-    public void Disable() => Current = State.Off;
+    public void Disable() => Current = Current is State.Records or State.Menu or State.Closing or State.Quit ? State.Quit : State.Off;
 
-    /// <summary>One frame of the pause task. <paramref name="repeat"/> is the pad's auto-repeat bits (pad +0x28,
-    /// FUN_0214F038); the port's input has none, so only triggers move the cursor by default.</summary>
-    public void Update(InputState input, PadButtons repeat = 0)
+    /// <summary>FUN_0214F07C(pause): the CPUs get the mode of the shown level option, 0x02170DC8[+0x9B]. The menu calls it on a
+    /// change; Battle_Add calls it for rule 8 (0x0214D904), so a training CPU starts with option 0 (does nothing).</summary>
+    public void ApplyCpuLevel() => _host.ApplyCpuLevel(_t.CpuLevels[CpuLevel]);
+
+    private readonly PadRepeat _repeat = new();
+
+    /// <summary>One frame of the pause task. The pad counts held buttons every frame, in every state (FUN_02028F98); the menu
+    /// reads its repeat bits +0x28 together with the trigger (FUN_0214F038).</summary>
+    public void Update(InputState input)
     {
+        var repeat = (PadButtons)_repeat.Update((uint)input.Held);
         switch (Current)
         {
             case State.WaitStart: WaitStart(input); break;
@@ -145,10 +154,10 @@ public sealed class BattlePause
         switch (row.Kinds[Cursor])
         {
             case 0: Current = State.Closing; break;
-            case 1: case 5: Current = State.Off; EndBattle?.Invoke(1); break;
+            case 1: case 5: Current = State.Quit; EndBattle?.Invoke(1); break;      // 0x0214F0D8: the task does nothing more, the menu stays
             case 2:
                 CpuLevel = CpuLevel + 1 > 3 ? 0 : CpuLevel + 1;
-                _host.ApplyCpuLevel(_t.CpuLevels[CpuLevel]);
+                ApplyCpuLevel();
                 _host.PlaySe(0x78, 0);
                 break;
             case 3:

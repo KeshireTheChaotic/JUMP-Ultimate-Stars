@@ -179,6 +179,7 @@ public sealed partial class BattleFighterLink
         s.Id = 0;
         s.Timer = 0;
         s.IconMotion = -1;                                                         // FUN_0215911C
+        s.IconClears++;
         SyncStatusIds();
     }
 

@@ -14,10 +14,21 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     private SpriteMotion _motion = motions.Get(motionId);
     private SpriteMotionTime _time;
 
-    public DstxBank Bank => BankResolver?.Invoke(_motion.Id, _time.Shown) ?? bank;
+    public DstxBank Bank { get; private set; } = bank;
     /// <summary>The 'SP01' node's TextureID property (jus_Prop_TextureID::vfunc_09 0x0202507C binds the DSTX resource of
     /// the value) as a function of (motion, frame); null when the node keeps one bank. A null result keeps the bank.</summary>
-    public Func<int, int, DstxBank?>? BankResolver { get; set; }
+    public Func<int, int, DstxBank?>? BankResolver
+    {
+        get;
+        set { field = value; ResolveBank(); }
+    }
+
+    // Property binding belongs to motion evaluation (0x0201F734). Replay can
+    // skip drawing, and shared-camera rendering can draw one frame many times.
+    private void ResolveBank()
+    {
+        if (BankResolver?.Invoke(_motion.Id, _time.Shown) is { } next) Bank = next;
+    }
     public bool Flipped { get; set; }
     /// <summary>The vertical flip (+0x49, vfunc 0x60 = FUN_02032EC4): 0x0203F5C8 places a part at y − part y − h and
     /// sets OBJ v-flip = flag ^ part bit 5 (the same formula as x).</summary>
@@ -36,6 +47,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// emits the unrotated corners; with rotation the matrix is rotation × scale (0x0202A7C0).</summary>
     public int? ScaleX { get; set; }
     public int? ScaleY { get; set; }
+    /// <summary>The vertex colour of a 3D sprite (widget vfunc 0x104 = FUN_02023BD8 → jus_Material 0x02019828: colour &amp;
+    /// 0x7FFF, alpha 0xFF), BGR555; it multiplies the texture. 0x7FFF = unchanged.</summary>
+    public int Colour { get; set; } = 0x7FFF;
     public int MotionId => _motion.Id;
     public int Cell => _motion.ValueAt(_time.Shown);
     /// <summary>Drawable +0x4C, added to the cell (+0x4A) by the OBJ writer 0x0203F5C8 (FUN_02043C18 / FUN_02043C5C take
@@ -65,12 +79,23 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     {
         _motion = motions.Get(id);
         _time = default;
+        ResolveBank();
     }
 
-    public void Update() => _time.Step(_motion, Loop ?? _motion.Loop);
+    public void Update()
+    {
+        _time.Step(_motion, Loop ?? _motion.Loop);
+        ResolveBank();
+    }
 
-    /// <summary>Set the motion time (vfunc 0xB8 / 0xBC, e.g. the note track's marker jump 0x0201F93C).</summary>
-    public void SetFrame(int frame, bool currentOnly = false) => _time.Set(frame, currentOnly);
+    /// <summary>Set the motion time (vfunc 0xB8 / 0xBC, e.g. the note track's marker jump 0x0201F93C);
+    /// false when it has that time already.</summary>
+    public bool SetFrame(int frame, bool currentOnly = false)
+    {
+        if (!_time.Set(frame, currentOnly)) return false;
+        ResolveBank();
+        return true;
+    }
     /// <summary>vfunc 0x70: the motion stands still (<see cref="SpriteMotionTime.Ended"/>).</summary>
     public void Stop() => _time.Ended = true;
     /// <summary>vfunc 0x6C: clear the end flag, the motion goes on.</summary>
@@ -79,14 +104,29 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     public void PassMarker() => _time.PassMarker = true;
     public bool PassingMarker => _time.PassMarker;
     /// <summary>vfunc 0xFC = 0x0201C06C: on to the next loop end FF8n.</summary>
-    public void NextMarker() => _time.NextMarker(_motion);
+    public bool NextMarker()
+    {
+        if (!_time.NextMarker(_motion)) return false;
+        ResolveBank();
+        return true;
+    }
 
     /// <summary>Draw the current cell with its origin at screen (x, y). The parts are drawn in ascending order, the
     /// last part in front: the 2D writer jus_TagSPD2::vfunc_07 0x0203F5C8 takes OAM entries from the top down (display
     /// +0x4A4 decremented per part) and FUN_02041164 copies entry i to OAM slot i, so a later part has the lower OAM
     /// index; the 3D writer (ITCM 0x01FF804C) steps the depth per part the same way. (Corrected 2026-11-26: the parts
     /// were drawn in reverse.)</summary>
-    public void Draw(IScreen screen, int x, int y)
+    public void Draw(IScreen screen, int x, int y) => DrawCell(screen, x, y, null);
+
+    // Draw the entire silhouette before the regular parts. This keeps internal seams,
+    // animated palette changes and neighbouring camera tiles out of the contour.
+    internal void DrawOutlined(IScreen screen, int x, int y, uint[] ink)
+    {
+        if (!Visible) return;
+        DrawCell(screen, x, y, ink);
+    }
+
+    private void DrawCell(IScreen screen, int x, int y, uint[]? ink)
     {
         if (!Visible) return;
         int cell = Cell + CellOffset;
@@ -94,16 +134,31 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         if (cell < 0 || cell >= bk.Cells.Count) return;
         var parts = bk.Cells[cell];
         var tex = bk.Texture;
+        if (tex.IsLinear)
+        {
+            void Stamp(int px, int py, uint[]? palette)
+            {
+                if (Rotation is not null || ScaleX < 0 || ScaleY < 0)
+                    DrawTransformed(screen, px, py, parts, tex, palette);
+                else
+                    FlatPolygon.DrawSprite(screen, parts, tex, px, py, ScaleX ?? 0x1000, ScaleY ?? 0x1000,
+                        Flipped, FlippedV, palette is null ? Colour : 0x7FFF, 256, palette: palette);
+            }
+            if (ink is not null)
+            {
+                Stamp(x - 1, y, ink); Stamp(x + 1, y, ink);
+                Stamp(x, y - 1, ink); Stamp(x, y + 1, ink);
+            }
+            Stamp(x, y, null);
+            return;
+        }
         // FFL4: the first part's u16 selects the frame; the parts' tiles follow each other in it
         // (FUN_0203F5C8 / FUN_0203F440)
         byte[]? frame = tex.IsFrames && parts.Length > 0 ? tex.Frame(parts[0].Tile) : null;
-        var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : new int[parts.Length];
-        if ((Rotation is not null || ScaleX is not null) && frame is null && tex.IsLinear)
-        {
-            DrawTransformed(screen, x, y, parts, tex);
-            return;
-        }
-        Span<short> columns = stackalloc short[64], lines = stackalloc short[65];
+        var frameBase = frame is not null ? CharaFrameSlots.TileOffsets(parts) : [];
+        Span<short> columns = stackalloc short[64], lines = stackalloc short[64];
+        // Reuse the frame decode and tile offsets for every outline sample.
+        for (int pass = ink is null ? 1 : 0; pass < 2; pass++)
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
@@ -112,35 +167,28 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             var (w, h) = DstxBank.Sizes[code];
             bool hflip = ((part.Size & 0x10) != 0) ^ Flipped, vflip = ((part.Size & 0x20) != 0) ^ FlippedV;
             int left = Flipped ? x - part.X - w : x + part.X, top = FlippedV ? y - part.Y - h : y + part.Y;
+            if (left + w < 0 || top + h < 0 || left > IScreen.Width || top > IScreen.Height) continue;
             int tilesPerRow = w / 8;
-            int size = h;
-            if (frame is null && tex.IsLinear)                                          // a 3D cell: lines as FlatPolygon has them
-            {
-                int end = FlatPolygon.Line(y, top + h - y);
-                top = FlatPolygon.Line(y, top - y);
-                if ((size = end - top) <= 0) continue;
-            }
-            Span<short> cols = columns[..w], rows = lines[..size];
+            Span<short> cols = columns[..w], rows = lines[..h];
             for (int i = 0; i < w; i++) cols[i] = (short)(hflip ? w - 1 - i : i);
-            if (size != h) FlatPolygon.Texels(rows, 0, size, vflip ? h * 16 - 8 : 0, vflip ? -8 : h * 16);
-            else for (int i = 0; i < h; i++) rows[i] = (short)(vflip ? h - 1 - i : i);
-            Texels texels;
-            if (frame is not null) texels = new(frame, 4, true, frameBase[k] * 64, tilesPerRow, true);
-            else if (tex.IsLinear)
+            for (int i = 0; i < h; i++) rows[i] = (short)(vflip ? h - 1 - i : i);
+            var texels = frame is not null ? new Texels(frame, 4, true, frameBase[k] * 64, tilesPerRow, true)
+                : tex.TileTexels(part.Tile, tilesPerRow);
+            int start = tex.Is8Bpp ? 0 : part.Palette * 16;
+            if (pass == 0)
             {
-                // 3D cells (ITCM 0x01FF804C): part flag 0x40 → TEXIMAGE_PARAM format 2 (4-colour) at width
-                // size + 1 (FUN_020660D0(…, 2, 1, w + 1, …)), palette base + palette·0x20 (FUN_0206609C(…, 2))
-                texels = tex.LinearTexels((part.Size & 0x40) != 0);
-                SpriteActor.Region(cols, (part.Tile & 31) * 8, texels.Stride);
-                SpriteActor.Region(rows, (part.Tile >> 5) * 8, tex.Height);
+                var mask = new Paint(ink!, start);
+                Gfx.Blit(screen, texels, mask, left - 1, cols, top, rows);
+                Gfx.Blit(screen, texels, mask, left + 1, cols, top, rows);
+                Gfx.Blit(screen, texels, mask, left, cols, top - 1, rows);
+                Gfx.Blit(screen, texels, mask, left, cols, top + 1, rows);
             }
-            else texels = tex.TileTexels(part.Tile, tilesPerRow);
-            Gfx.Blit(screen, texels, new(tex.Palette, tex.Is8Bpp ? 0 : part.Palette * 16), left, cols, top, rows);
+            else Gfx.Blit(screen, texels, new(tex.Palette, start) { Colour = Colour }, left, cols, top, rows);
         }
     }
 
     /// <summary>
-    /// The rotated path of ITCM 0x01FF804C (node transform flag bit 1), and its scaled unrotated path. The matrix is the transform's vfunc 0x4C
+    /// The rotated path of ITCM 0x01FF804C (node transform flag bit 1), and signed scales. The matrix is the transform's vfunc 0x4C
     /// (0x0202A7C0 → FUN_02019F00): m = (cos, sin, −sin, cos) of the angle (FUN_02018EFC / FUN_02019F5C), times the
     /// scale when the scale flag is set. Per part, in ascending order:
     /// <list type="bullet">
@@ -157,11 +205,9 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
     /// The pixels are the port's rasterisation of that quad (two triangles, sampled at pixel centres, texel = floor): the
     /// game's data and arithmetic stop at the vertices and texture coordinates, the rest is the 3D hardware's.
     /// </summary>
-    /// <remarks>Scale (<see cref="ScaleX"/>): with rotation, 0x0202A7C0 multiplies m0, m1 by sx and m2, m3 by sy
-    /// (FUN_02018AC8, floor). Without rotation the writer takes its other path: the corners go out unrotated with
-    /// MTX_SCALE (sx, sy) and no inset (the inset is in the rotated branch only); the port applies (sx, 0, 0, sy) to the
-    /// corners the same way.</remarks>
-    private void DrawTransformed(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex)
+    /// <remarks>Positive scales without rotation use <see cref="FlatPolygon"/>. With rotation, 0x0202A7C0
+    /// multiplies m0, m1 by sx and m2, m3 by sy (FUN_02018AC8, floor).</remarks>
+    private void DrawTransformed(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex, uint[]? ink)
     {
         int m0, m1, m2, m3;
         bool rotated = Rotation is not null;
@@ -177,13 +223,13 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
         {
             m0 = ScaleX ?? 0x1000; m3 = ScaleY ?? 0x1000; m1 = m2 = 0;
         }
-        DrawQuads(screen, x, y, parts, tex, (m0, m1, m2, m3), rotated && TexInset, Flipped, FlippedV, 0x7FFF, 256);
+        DrawQuads(screen, x, y, parts, tex, (m0, m1, m2, m3), rotated && TexInset, Flipped, FlippedV, ink is null ? Colour : 0x7FFF, 256, ink);
     }
 
     /// <summary>The parts of a cell as quads under the matrix <paramref name="m"/> (see <see cref="DrawTransformed"/>);
     /// <paramref name="colour"/> and <paramref name="alpha"/> as in <see cref="Paint"/>.</summary>
     internal static void DrawQuads(IScreen screen, int x, int y, SpritePart[] parts, DsigImage tex, (int, int, int, int) m,
-        bool inset, bool flipped, bool flippedV, int colour, int alpha)
+        bool inset, bool flipped, bool flippedV, int colour, int alpha, uint[]? palette = null)
     {
         var (m0, m1, m2, m3) = m;
         Span<(int X, int Y, int S, int T)> v = stackalloc (int, int, int, int)[4];
@@ -213,7 +259,7 @@ public sealed class Ov06CharaSprite(DstxBank bank, AlmtMotionSet motions, int mo
             v[2] = (Rot(lx1, ly1, m0, m2), Rot(lx1, ly1, m1, m3), Tc(s1 + ds), Tc(t1 + dt));
             v[3] = (Rot(lx0, ly1, m0, m2), Rot(lx0, ly1, m1, m3), Tc(s0 + ds), Tc(t1 + dt));
             var texels = tex.LinearTexels((part.Size & 0x40) != 0);
-            var paint = new Paint(tex.Palette, part.Palette * 16) { Colour = colour, Alpha = alpha };
+            var paint = new Paint(palette ?? tex.Palette, part.Palette * 16) { Colour = colour, Alpha = alpha };
             Gfx.Triangle(screen, x, y, v[0], v[1], v[2], texels, texels.Stride, tex.Height, paint);
             Gfx.Triangle(screen, x, y, v[0], v[2], v[3], texels, texels.Stride, tex.Height, paint);
         }

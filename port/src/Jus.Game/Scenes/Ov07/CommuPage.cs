@@ -208,7 +208,7 @@ public abstract class CommuPage : ISceneTask
         }
         uint keys = (uint)input.Trigger | Pad.Repeat;                                  // message 0x80000002
         foreach (var b in Buttons)
-            if (b.Enabled && (keys & (uint)b.Key) != 0) { Press(b); return; }
+            if (b.Enabled && ((uint)input.Trigger & (uint)b.Key) != 0) { Press(b); return; }   // 0x021B54C4: no repeat
         Keys((uint)input.Trigger, keys);
     }
 
@@ -245,8 +245,8 @@ public abstract class CommuPage : ISceneTask
     protected static void DrawMap(IScreen screen, TileBackground map, Widget at)
     {
         var (x, y) = at.WorldPosition;
-        map.ScrollX = -(x >> 12);
-        map.ScrollY = -(y >> 12);
+        map.ScrollX = -(x / 0x1000);
+        map.ScrollY = -(y / 0x1000);
         map.DrawOver(screen);
     }
 

@@ -41,8 +41,8 @@ internal sealed class BattleOverlays
             });
     }
 
-    public Stage Top { get; } = new();
-    public Stage Bottom { get; } = new();
+    public Stage Top { get; } = new() { StepsLast = true };
+    public Stage Bottom { get; } = new() { StepsLast = true };
     private readonly SpriteWidget? _start, _finish, _ko, _cursor;
     private readonly SpriteWidget[] _tags = [], _recordLabels = [];
     private readonly SpriteWidget[][] _recordDigits = [];
@@ -50,7 +50,7 @@ internal sealed class BattleOverlays
     private readonly List<(SpriteWidget Widget, int Kind)> _optionRows = [];
     private readonly List<(SpriteWidget Widget, bool Right)> _bands = [];
     private readonly PaletteAnimation? _cursorPalette;
-    private int _demoGeneration, _koGeneration;
+    private int _demoGeneration, _koGeneration, _bandCounter;
 
     public BattleOverlays(IAssetSource assets, BattleRuleTables tables, BattlePause pause, Action<string> log)
     {
@@ -129,26 +129,13 @@ internal sealed class BattleOverlays
     {
         var demo = flow.Demo;
         var ko = flow.KoDemo;
-        if (demo.Generation != _demoGeneration)
-        {
-            _demoGeneration = demo.Generation;
-            for (int i = 0; i < _bands.Count; i++)
-            {
-                var (widget, right) = _bands[i];
-                widget.Visible = demo.Kind != 2;
-                widget.X = (right ? -(i / 2 + 1) * 0x48 : 0x100 + i / 2 * 0x48) << 12;
-                widget.Y = (right ? 0xA0 : 0x20) << 12;
-            }
-        }
-        if (_start is { } start)
-            Sync(start, demo.Sprite, demo.Kind != 2 && demo.Sprite >= 0);
-        if (_finish is { } finish)
-            Sync(finish, demo.Sprite, demo.Kind == 2 && demo.Sprite >= 0);
+        // The strips have tasks of their own, made after the sprite's, so they run before it and see its counter 0x02172970 of the
+        // frame before; and the sprite's task counts from the frame after FUN_02153108 on (the port in the same one).
         foreach (var (widget, right) in _bands)
         {
             if (!widget.Visible) continue;
             if (flow.ExitCode == 1) widget.Visible = false;
-            else if (demo.Counter < 0x6B)                                               // 0x02153570 / 0x021536D8: along the screen,
+            else if (_bandCounter < 0x6B)                                               // 0x02153570 / 0x021536D8: along the screen,
             {
                 widget.X += right ? 0x3000 : -0x3000;
                 if (right && widget.X > 0x100000) widget.X -= 0x1B0000;
@@ -160,6 +147,27 @@ internal sealed class BattleOverlays
                 if (right ? widget.Y > 0xC0000 : widget.Y < -0x8000) widget.Visible = false;
             }
         }
+        // FUN_02153108 makes the sign first and the strips after it, all with priority 0x42000: the strips are in front. The second sign of
+        // kind 1 (0x02153454) is a new one, in front of them.
+        if (_start is { } start)
+        {
+            if (demo.Kind == 1 && start.Visible && start.MotionId != demo.Sprite) start.Visible = false;
+            Sync(start, demo.Sprite, demo.Kind != 2 && demo.Sprite >= 0);
+        }
+        if (_finish is { } finish)
+            Sync(finish, demo.Sprite, demo.Kind == 2 && demo.Sprite >= 0);
+        if (demo.Generation != _demoGeneration)
+        {
+            _demoGeneration = demo.Generation;
+            for (int i = 0; i < _bands.Count; i++)
+            {
+                var (widget, right) = _bands[i];
+                widget.Visible = demo.Kind != 2;
+                widget.X = (right ? -(i / 2 + 1) * 0x48 : 0x100 + i / 2 * 0x48) << 12;
+                widget.Y = (right ? 0xA0 : 0x20) << 12;
+            }
+        }
+        _bandCounter = demo.Counter - 1;
         if (_ko is { } koWidget)
         {
             if (_koGeneration != ko.Generation)
@@ -177,7 +185,7 @@ internal sealed class BattleOverlays
         Top.Update();
 
         var pause = flow.Pause;
-        bool show = pause.Current is BattlePause.State.Records or BattlePause.State.Menu or BattlePause.State.Closing;
+        bool show = pause.Current is BattlePause.State.Records or BattlePause.State.Menu or BattlePause.State.Closing or BattlePause.State.Quit;
         foreach (var widget in _menu) widget.Visible = show;
         if (show && _cursor is { } cursor)
         {

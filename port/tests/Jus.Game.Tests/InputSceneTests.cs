@@ -7,9 +7,10 @@ namespace Jus.Game.Tests;
 /// <summary>Scene 8 Input (Input_Add 0x0215F41C) and the deck password (ov01 FUN_0215F1FC / ov05 FUN_02161D6C).</summary>
 public sealed class InputSceneTests
 {
-    /// <summary>The shortcut buttons listen to 0x80000002 = trigger | repeat (FUN_021B6470): holding L moves the caret on.</summary>
+    /// <summary>A widget's shortcut keys (ALWidgetBaseImp::vfunc_24 0x021B54C4) answer a new press only, unless the widget's +0xA5 is 1:
+    /// holding L moves the caret once.</summary>
     [Fact]
-    public void HoldingAShortcutRepeatsIt()
+    public void HoldingAShortcutMovesOnce()
     {
         var (p, g) = Setup();
         var s = new InputScene(g, 4);
@@ -21,7 +22,7 @@ public sealed class InputSceneTests
         for (int i = 0; i < 15; i++) d.Frame(PadButtons.L);
         Assert.Equal(7, s.Caret);
         for (int i = 0; i < 12; i++) d.Frame(PadButtons.L);
-        Assert.InRange(s.Caret, 3, 5);
+        Assert.Equal(7, s.Caret);
     }
 
     private sealed class Driver(FakePlatform p, InputScene s)

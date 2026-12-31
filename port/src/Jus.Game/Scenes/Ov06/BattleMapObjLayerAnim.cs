@@ -236,6 +236,15 @@ public sealed class BattleMapLayerAnims
         }
     }
 
+    // Reproject a tile without advancing palettes, scrolling or cell animations a second time.
+    internal void Reproject(int centerX, int centerY, int top)
+    {
+        for (int l = 0; l < 3; l++)
+            foreach (var a in _anims[l])
+                if (a.Record.Kind == 3) Parallax(a, l, (128 - centerX) << 12, (96 - centerY) << 12);
+                else if (a.Record.Kind == 4) PriorityBands(a, l, -top << 12);
+    }
+
     /// <summary>FUN_020852F4: (long)a·b &gt;&gt; 12, low 32 bits.</summary>
     private static int FxMul(int a, int b) => (int)((long)a * b >> 12);
 

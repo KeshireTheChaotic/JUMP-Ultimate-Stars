@@ -228,6 +228,7 @@ public sealed class BattleHudTests
         foreach (var k in d.BattleKoma) { k.MaxHp = 0x1000; k.Hp = 0x1000; k.Regen = 0x100; }
         var sounds = new List<(int, int)>();
         var ui = new BattleDeckUiDisplay(Assets, d, 2, 0, (a, b) => sounds.Add((a, b)));
+        ui.Update();                                                          // FUN_021527EC, the task's first frame: nothing but the entries
         var bench = d.BattleKoma.First(k => k != d.Current);
         bench.Hp = 0x400;                                              // a quarter: v = 8
         ui.Update();
@@ -249,6 +250,116 @@ public sealed class BattleHudTests
     }
 
     [Fact]
+    public void SupportBadgesUseTheLiveDeckDecisionWithoutIssuingAnotherRequest()
+    {
+        var deck = MixedDeck();
+        var k = deck.Nodes.First(n => n.Kind == 1);
+        var hook = new Hook();
+        deck.Hook = hook;
+        var ui = new BattleDeckUiDisplay(Assets, deck, 2, 0);
+        ui.Update();
+        ui.Update();
+        Assert.Equal(SupportState.Blocked, ui.Meter(k).State);
+        deck.BattleRunning = true;
+        deck.Gauge = 0x3200;
+        ui.Update();
+        Assert.Equal(new SupportMeter(SupportState.Charging, 128), ui.Meter(k));
+        deck.GaugeFree = true;
+        ui.Update();
+        Assert.Equal(SupportState.Ready, ui.Meter(k).State);
+        deck.Cooldown = 2;
+        Assert.Equal(new SupportMeter(SupportState.Cooldown, 192), ui.Meter(k));
+        deck.Cooldown = 0;
+        Assert.Equal(0, deck.CallSupport(k));
+        ui.Update();
+        Assert.Equal(SupportState.Active, ui.Meter(k).State);
+        deck.Support = null;
+        k.Flags |= BattleDeckKoma.FlagDown;
+        ui.Update();
+        Assert.Equal(SupportState.Blocked, ui.Meter(k).State);
+        int before = hook.Calls.Count;
+        Assert.True(deck.Seals.Place(0, k.Node));
+        Assert.Equal("L+A", SupportStrip.Label(deck, k));
+        Assert.True(deck.Seals.Place(7, k.Node));
+        Assert.Equal("R+Y", SupportStrip.Label(deck, k));
+        var strip = new SupportStrip(ui);
+        strip.Draw(new FakeScreen(), 0, false);
+        strip.Draw(new FakeScreen(), 0, true);
+        Assert.Equal(before, hook.Calls.Count);
+    }
+
+    [Fact]
+    public void DamageTrailHoldsAcrossHitsAndClearsOnRecoverySwitchOrKo()
+    {
+        DamageTrail trail = new();
+        trail.Step(0, 480, 480);
+        trail.Step(0, 480, 380);
+        trail.Step(0, 480, 300);
+        for (int i = 0; i < 24; i++) trail.Step(0, 480, 300);
+        Assert.Equal(480, trail.End);
+        trail.Step(0, 480, 300);
+        Assert.Equal(470, trail.End);
+        trail.Step(0, 480, 330);
+        Assert.Equal(330, trail.End);
+        trail.Step(1, 480, 120);
+        Assert.Equal(120, trail.End);
+        trail.Step(1, 480, 0);
+        Assert.Equal(0, trail.End);
+    }
+
+    [Fact]
+    public void DrawingHudTilesDoesNotAdvanceTheTrailOrChangeHp()
+    {
+        var deck = MixedDeck();
+        var k = deck.Current!;
+        k.Hp = k.MaxHp = 0x2000;
+        var w = new BattleHudWindow(Assets, Tables.Value, 0, 0, 2, deck);
+        w.Show(true);
+        for (int i = 0; i < 10; i++) w.Update();
+        k.Hp = 0x1000;
+        w.Update();
+        uint[] Picture(BattleHudSettings options)
+        {
+            var screen = new FakeScreen();
+            w.PreparePlate(options, -1, null, null);
+            w.DrawPlate(screen, options, -1, true, 0, 0);
+            return screen.Pixels.ToArray();
+        }
+        var settings = BattleHudSettings.Modern;
+        var frame = Picture(settings);
+        Assert.Equal(48 * 5, frame.Count(c => c == 0xFFF66048));
+        Assert.Equal(frame, Picture(settings));
+        Assert.DoesNotContain(0xFFF66048u, Picture(settings with { DamageTrail = false }));
+        for (int i = 0; i < 60; i++) w.Update();
+        Assert.DoesNotContain(0xFFF66048u, Picture(settings));
+        Assert.Equal(0x1000, k.Hp);
+        Assert.Equal(0, w.RootY);
+    }
+
+    [Fact]
+    public void HudFitsAllFourCornersAndClockAtEverySize()
+    {
+        foreach (int detail in new[] { 1, 2 })
+        foreach (int extra in new[] { 0, 1, 46, 64, 128, 256 })
+        foreach (int margin in new[] { 0, 2, 10 })
+        for (int scale = 75; scale <= 150; scale += 5)
+        {
+            var settings = BattleHudSettings.Modern with { Scale = scale, Margin = margin };
+            var left = HudPlacement.Fit(settings, 0, extra, 109, 46, 0, detail);
+            var right = HudPlacement.Fit(settings, 1, extra, 109, 46, 0, detail);
+            var bottom = HudPlacement.Fit(settings, 3, extra, 109, 46, 0, detail);
+            Assert.Equal((margin - extra) * detail, left.X);
+            Assert.True(left.X + left.Width <= left.ClockX);
+            Assert.True(right.X >= left.ClockX + left.ClockW);
+            Assert.True(right.Y + right.Height <= bottom.Y);
+            Assert.Equal((192 - margin) * detail, bottom.Y + bottom.Height);
+            Assert.Equal((256 + extra - margin) * detail, bottom.X + bottom.Width);
+            var solo = HudPlacement.Fit(settings, -1, extra, 219, 46, 0, detail);
+            Assert.True(solo.X + solo.Width <= solo.ClockX);
+        }
+    }
+
+    [Fact]
     public void MarkersClampToTheScreenEdges()
     {
         var m = new BattleHudMarker(Assets, Tables.Value, 2, false, false, 0);
@@ -267,10 +378,26 @@ public sealed class BattleHudTests
         Assert.Equal((0, 0xC0), (p1.Marker.X >> 12, p1.Marker.Y >> 12));
         Assert.Equal(edge.MotionBase + 1 + 0x20, p1.Marker.MotionId);  // far from the centre
         Assert.Equal((edge.Dx, 0xC0 + edge.Dy), (p1.Rank.X >> 12, p1.Rank.Y >> 12));
+        // FUN_021686D8 compares strictly above the 208.0f literal at 0x02168B84.
+        m.SetPosition(1, -80, 120);
+        m.Update();
+        Assert.Equal(Tables.Value.MarkerEdges[1].MotionBase + 1, p1.Marker.MotionId);
+        m.SetPosition(1, -81, 120);
+        m.Update();
+        Assert.Equal(Tables.Value.MarkerEdges[1].MotionBase + 1 + 0x20, p1.Marker.MotionId);
         m.SetPosition(1, 200, 100);                                    // on screen, another player, rank 0
         m.Update();
         Assert.Equal(0x501004, p1.Rank.MotionId);
         Assert.Equal(100, p1.Rank.Y >> 12);
+
+        // on the screen the widgets hang on the camera's node (FUN_021686D8) and move on with it; at an edge they stay
+        m.SetPosition(0, -50, 100);
+        m.Update();
+        var atEdge = (p0.Marker.X, p0.Marker.Y);
+        m.FollowCamera(-3, 2);
+        Assert.Equal((197, 110), (p1.Marker.X >> 12, p1.Marker.Y >> 12));
+        Assert.Equal((197, 102), (p1.Rank.X >> 12, p1.Rank.Y >> 12));
+        Assert.Equal(atEdge, (p0.Marker.X, p0.Marker.Y));
     }
 
     [Fact]

@@ -1,6 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Jus.Game.Tests" />
+    <EmbeddedResource Include="Assets\KomaSeals.dtx" LogicalName="KomaSeals.dtx" />
+    <EmbeddedResource Include="Assets\KomaSeals.amt" LogicalName="KomaSeals.amt" />
     <ProjectReference Include="..\Jus.Video.Vx\Jus.Video.Vx.csproj" />
   </ItemGroup>
 

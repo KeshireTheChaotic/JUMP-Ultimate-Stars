@@ -218,9 +218,9 @@ public static class BattleMission
 /// <param name="Kind">+0x40: 0 battle, 1 support, 2 help.</param>
 /// <param name="Hp">+0x18 (s16).</param>
 /// <param name="MaxHp">+0x16 (s16).</param>
-/// <param name="Rank">+0x13.</param>
+/// <param name="Class">+0x13.</param>
 /// <param name="Type">The koma data (+0x34) +8 (s8).</param>
-public readonly record struct MissionKoma(int Kind, int Hp, int MaxHp, int Rank, int Type);
+public readonly record struct MissionKoma(int Kind, int Hp, int MaxHp, int Class, int Type);
 
 /// <summary>What the clear conditions read from the battle besides the rule work (<see cref="BattleRules"/>).</summary>
 public interface IMissionClearWorld
@@ -299,7 +299,7 @@ public sealed class MissionClearCheck(byte[] clearBin)
             case 9:                                                                     // 0x02160D00 → FUN_02078BA8
                 {
                     if (w.DeckKoma.Count == 0) return false;
-                    foreach (var k in w.DeckKoma) if (k.Kind == 0 && k.Rank != v) return false;
+                    foreach (var k in w.DeckKoma) if (k.Kind == 0 && k.Class != v) return false;
                     return true;
                 }
             case 10:                                                                    // 0x02160D20 → FUN_02078BEC

@@ -175,7 +175,7 @@ public sealed partial class BattleHitResolver
             if (parry) target.KnockX = (short)-target.KnockX;
             vic.Flags40 |= 0x1000;
             att.Flags40 |= 0x100000;
-            var (hx, hy) = HitPoint(g.Box, vic.PixelX, vic.PixelY, at.Box, att.PixelX, att.PixelY);
+            var (hx, hy) = HitPoint(p.BoxA, vic.PixelX, vic.PixelY, p.BoxB, att.PixelX, att.PixelY);   // 0x02081CDC: the pair's rects (+0x11 / +0x12)
             Events?.SpawnEffect(0x21000C, hx, hy);
             Events?.PlaySe(0x7A, 0x2B);
         }
@@ -302,7 +302,8 @@ public sealed partial class BattleHitResolver
 }
 
 /// <summary>An <see cref="IBattleHitEvents"/> from delegates (the scene's sound and effect calls).</summary>
-public sealed class BattleHitEventCallbacks(Action<int, int> se, Action<uint, int, int>? effect = null, BattleEffects? effects = null) : IBattleHitEvents
+public sealed class BattleHitEventCallbacks(Action<int, int> se, Action<uint, int, int>? effect = null, BattleEffects? effects = null,
+    BattleHitReport? report = null) : IBattleHitEvents
 {
     public void PlaySe(int arc, int n) => se(arc, n);
     public void SpawnEffect(uint id, int x, int y) => SpawnEffect(id, x, y, false);
@@ -312,7 +313,8 @@ public sealed class BattleHitEventCallbacks(Action<int, int> se, Action<uint, in
         effect?.Invoke(id, x, y);
         if (effects?.Spawn(id, x, y) is { } e) e.Flipped = flipped;
     }
-    public void HitReport(BattleHitObject attacker, int arg0, int arg1, int x, int y, bool facingLeft, byte e10, byte e11, int kind) { }
+    public void HitReport(BattleHitObject attacker, int arg0, int arg1, int x, int y, bool facingLeft, byte e10, byte e11, int kind)
+        => report?.Run(attacker.Works, arg0, arg1, x, y, facingLeft, e10, e11, kind);
 }
 
 /// <summary>What the guard state calls outside the character (deck gauge, effects, sound, attacks).</summary>
@@ -367,13 +369,11 @@ public sealed class BattleGuard
     public short Max { get; set; }
     /// <summary>chara +0xF9: set up the ability flags on the next run.</summary>
     public bool Setup { get; set; }
-    /// <summary>chara +0x1E7 / +0x1E8: the parry button (input 0x40) was pressed / frames since (window 1–9, rearm after 12).</summary>
-    public bool ParryLatched { get; set; }
+    /// <summary>chara +0x1E8: frames since the parry button (input 0x40) was pressed (<see cref="BattleCharacter.Work1E7"/>; window
+    /// 1–9, rearm after 12).</summary>
     public sbyte ParryTimer { get; set; }
     /// <summary>chara +0x1E9: flash counter while the gauge is above 0x1E.</summary>
     public byte FlashTimer { get; set; }
-    /// <summary>chara +0x1EC: in guard lag.</summary>
-    public bool InLag { get; set; }
     /// <summary>chara +0xDE: FUN_0215E9A0 does not start a guard while bit 8 is set (the writers and the meaning of
     /// the byte are not known).</summary>
     public byte Flags0DE { get; set; }
@@ -423,13 +423,13 @@ public sealed class BattleGuard
         {
             c.SetMotion(3);
             ParryTimer = 0;
-            ParryLatched = false;
+            c.Work1E7 = 0;
             FlashTimer = 0;
             if (Frames > 0x1E) Frames = 0;
             c.Info?.Count(4);                                                             // FUN_0215D82C(+0x1A4, 4)
             c.Ability.ArmGuard();                                                         // FUN_0215FCD8(+0x130)
             _col.Flags78 |= 0x4000000;                                                  // FUN_0215E900(obj, 1)
-            InLag = false;
+            c.InLag = 0;                                                                  // +0x1EC, the landing lag's byte
             _hooks.Flash(c, -1);                                                          // only when a flash is on (FUN_0215D6C0)
             Setup = true;
         }
@@ -478,10 +478,10 @@ public sealed class BattleGuard
         if (Lag != 0)
         {
             Lag--;
-            InLag = true;
+            c.InLag = 1;
             return;
         }
-        InLag = false;
+        c.InLag = 0;
         if (_hooks.TryAttack(c, 2)) return;
         if (_hooks.TryDropThrough(c)) return;
         if ((c.Bits & 2) == 0 || c.Status1 == 0x1B)
@@ -490,12 +490,12 @@ public sealed class BattleGuard
             c.Land();                                                                     // FUN_0215D2E4
             return;
         }
-        if (!ParryLatched && (c.Bits & 0x40) != 0) ParryLatched = true;
-        if (!ParryLatched) return;
+        if (c.Work1E7 == 0 && (c.Bits & 0x40) != 0) c.Work1E7 = 1;
+        if (c.Work1E7 == 0) return;
         ParryTimer++;
         if (ParryTimer > 9)
         {
-            if (ParryTimer > 12) { ParryTimer = 0; ParryLatched = false; }
+            if (ParryTimer > 12) { ParryTimer = 0; c.Work1E7 = 0; }
             return;
         }
         _col.Flags40 |= 0x8000;                                                           // parry window

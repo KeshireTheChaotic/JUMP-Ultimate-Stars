@@ -91,7 +91,8 @@ public sealed class DeckCheckTests
         var s = New();
         Run(s, limit: 10);
         Assert.Equal(-1, Run(s, touchAt: (100, 100), touchFrame: 1, limit: 20));   // outside both boxes
-        Assert.True(Run(s, touchAt: (DeckCheckScene.OkX - 0x74, DeckCheckScene.OkY + 10), touchFrame: 1) > 0);
+        Assert.Equal(-1, Run(s, touchAt: (DeckCheckScene.OkX - 0x74, DeckCheckScene.OkY + 10), touchFrame: 1, limit: 20));   // 0x021B1398: the bottom edge is outside
+        Assert.True(Run(s, touchAt: (DeckCheckScene.OkX - 0x74, DeckCheckScene.OkY + 9), touchFrame: 1) > 0);
         Assert.Equal(1, _game.Globals.Director.ExitCode);
 
         var t = new DeckCheckScene(new JusGame(_p, new TestExternals()), 0);

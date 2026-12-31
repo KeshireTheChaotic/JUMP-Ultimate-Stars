@@ -52,8 +52,8 @@ public sealed class BattleAiKoma
     public readonly ushort[] LinkValueSorted = new ushort[4];  // +0xB4
     public ushort HpRatio;       // +0xBC (FUN_02175AD0 tail: HP·256 / max HP)
     public byte CellX, CellY;    // +0xC2 / +0xC3 (cell centre, pixels)
-    public sbyte SupportAttack = -1;   // +0xC4
-    public sbyte FirstAttack = -1;     // +0xC5
+    public sbyte SupportAttack;        // +0xC4 (the records start zeroed: FUN_020517FC in 0x02174330)
+    public sbyte FirstAttack;          // +0xC5
     public int SupportRecord = -1;     // [4] (record offset of the support attack)
     public sbyte TypeScore;            // +0xC6 (FUN_02173410: opponent koma types × 0x021810B0)
     /// <summary>Groups words 0x10..: {mask, sum +0xC, sum +0x10} and the two s16 scores at +0x4C/+0x4E.</summary>

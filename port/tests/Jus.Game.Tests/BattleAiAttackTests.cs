@@ -16,7 +16,7 @@ public sealed class BattleAiAttackTests
     /// <summary>Player 0's hurt box (a node with +0x10 = hurt | player bit, +0x14 = 0x200000 as FUN_0207D440 sets).</summary>
     private static void AddHurtBox(BattleColManager man, IBattleAiWorld w, int player)
     {
-        var obj = new BattleColObj { Owner = new BattleHitObject(), Position = () => w.NodePosition(player) };
+        var obj = new BattleColObj { Owner = new BattleHitObject(), Position = w.CharacterNode(player).Position };
         man.Objects.Add(obj);
         var node = man.AddWork(obj, 0x100, _ => new BattleHitBox { Owner = obj.Owner, Flags14 = 0x20000000u | 1u << player, Flags1C = 0x200000 });
         node.Count = 1;

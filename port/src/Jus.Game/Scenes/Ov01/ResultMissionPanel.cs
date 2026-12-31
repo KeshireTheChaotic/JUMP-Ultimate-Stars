@@ -404,8 +404,7 @@ public sealed class ResultMissionPanel
     public void Draw(IScreen screen)
     {
         int lx = Left.X >> 12;
-        _info.ScrollX = -(_infoNode.X >> 12);
-        _info.ScrollY = -(_infoNode.Y >> 12);
+        _info.ScrollFor(_infoNode.X, _infoNode.Y);
         _result.ScrollX = _chara.ScrollX = -lx;
         _compositor.Compose(screen, 0,
         [

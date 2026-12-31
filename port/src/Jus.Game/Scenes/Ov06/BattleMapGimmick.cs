@@ -75,10 +75,11 @@ public sealed class BattleStageObjNode(IReadOnlyList<(DstxBank Bank, AlmtMotionS
 
     public void ClearEnded() => Ended = false;
     /// <summary>vfunc 0xB8.</summary>
-    public void SetFrame(int frame) => _sprite?.SetFrame(frame);
+    public void SetFrame(int frame) { if (_sprite?.SetFrame(frame) == true) TimeSet?.Invoke(); }
+    public Action? TimeSet { get; set; }
 
     /// <summary>vfunc 0xFC = 0x0201C06C (<see cref="SpriteMotionTime.NextMarker"/>).</summary>
-    public void MarkerNext() => _sprite?.NextMarker();
+    public void MarkerNext() { if (_sprite?.NextMarker() == true) TimeSet?.Invoke(); }
 
     /// <summary>The motion task (FUN_0201C118, <see cref="SpriteMotionTime"/>).</summary>
     public void StepMotion()
@@ -284,6 +285,7 @@ public sealed class BattleMapGimmicks
         obj.Col!.Flags40 |= 0x40000000;                                               // FUN_021635A4(obj, 1)
         obj.Props?.Reset();                                                           // FUN_0207A878
         node!.Play(0x401200 + e.Image);
+        obj.BindMotion();
         node.ClearEnded();
         e.Obj = obj;
         obj.Byte39 = (byte)e.Type;
@@ -295,6 +297,7 @@ public sealed class BattleMapGimmicks
         e.Obj?.Props?.Reset();
         if (e.Node is not { } node) return;
         node.Play(0x401200 + e.Image + n);
+        e.Obj?.BindMotion();
         node.ClearEnded();
     }
 
@@ -373,6 +376,7 @@ public sealed class BattleMapGimmicks
         }
         if (!Ended(e)) return;
         e.Node?.Play(0x401200 + e.Image + e.State);
+        e.Obj?.BindMotion();
         e.Node?.ClearEnded();
     }
 
@@ -557,8 +561,8 @@ public sealed class BattleMapGimmicks
     /// <summary>
     /// FUN_020805E8 (in FUN_0207F480 after FUN_02080510): for every object of list +0xD0 (collision +0x34 bit 0x80000: the
     /// trampolines) and every contact of its engine object that is a node contact (+0x10 bit 4), the other object gets
-    /// collision +0x40 bit 0x400 when its move object is not rising (+0x34 bit 0x10) and its vy (+0x26) and ay (+0x32) are
-    /// ≥ 0. FUN_0215E470 then starts state 0xF.
+    /// collision +0x40 bit 0x400 when its move object is not rising (+0x34 bit 0x10) and its input vy (+0x2E: a jump that
+    /// starts in this frame) and ay (+0x32) are ≥ 0. FUN_0215E470 then starts state 0xF.
     /// </summary>
     public static void BouncePass(IEnumerable<BattleObj> objects)
     {
@@ -570,7 +574,7 @@ public sealed class BattleMapGimmicks
                 if ((c.Flags & 4) == 0 || c.B.Obj.Owner is not { } other) continue;
                 var m = other.Move;
                 if ((m.Flags & BattleMoveObject.FlagRising) != 0) continue;
-                if (m.Vy >= 0 && m.Ay >= 0) other.Flags40 |= 0x400;
+                if (m.InVy >= 0 && m.Ay >= 0) other.Flags40 |= 0x400;
             }
         }
     }

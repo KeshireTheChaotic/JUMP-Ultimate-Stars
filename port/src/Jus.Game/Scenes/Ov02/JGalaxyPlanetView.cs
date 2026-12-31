@@ -324,10 +324,9 @@ public sealed class JGalaxyPlanetView
             var visited=new HashSet<int>{Focus};
             while(link>=0&&link<_planets.Count&&!_planets[link].Unlocked&&visited.Add(link))
                 link=(sbyte)_rules.Data.Planets[_planets[link].Planet].Raw[dir];
-            if(input.TouchEdge()&&input.TouchY>=32)
+            if (input.TouchEdge() && TouchedPlanet(input.TouchX, input.TouchY) is >= 0 and var hit)
             {
-                int hit=_planets.FindIndex(e=>e.Unlocked&&e.Stages.Any(st=>st.Icon.Visible&&Math.Abs(st.Icon.Actor.X-input.TouchX)<=24&&Math.Abs(st.Icon.Actor.Y-input.TouchY)<=24));
-                if(hit==Focus)t|=PadButtons.A;else if(hit>=0)link=hit;
+                if (hit == Focus) t |= PadButtons.A; else link = hit;             // 0x021B6FE4: press when focused, else focus
             }
             if (link >= 0 && link < _planets.Count && link != Focus&&_planets[link].Unlocked)
             {
@@ -347,11 +346,10 @@ public sealed class JGalaxyPlanetView
             int dir = t.HasFlag(PadButtons.Left) ? 0 : t.HasFlag(PadButtons.Up) ? 1
                 : t.HasFlag(PadButtons.Right) ? 2 : t.HasFlag(PadButtons.Down) ? 3 : -1;
             int next = dir >= 0 && n > 1 ? _tables.StageLink(n, StageFocus, dir) : -1;
-            if(input.TouchEdge()&&input.TouchY>=32)
+            if (input.TouchEdge() && TouchedStage(input.TouchX, input.TouchY) is >= 0 and var hit)
             {
-                int hit=stages.FindIndex(st=>st.Icon.Visible&&Math.Abs(st.Icon.Actor.X-input.TouchX)<=24&&Math.Abs(st.Icon.Actor.Y-input.TouchY)<=24);
-                if(hit==StageFocus)t|=PadButtons.A;else if(hit>=0)next=hit;
-            }   // 0x0215B024
+                if (hit == StageFocus) t |= PadButtons.A; else next = hit;        // 0x021B6FE4
+            }
             if (next >= 0)
             {
                 sound.PlayEffect(0x78, 3);                        // global key SE 0x30078 (JGalaxy_Add)
@@ -364,6 +362,26 @@ public sealed class JGalaxyPlanetView
             }
         }
         return null;
+    }
+
+    /// <summary>The planet widgets' boxes by stage count, 0x0215C1B8 (filled in FUN_0215202C); a stage has <see cref="StageBox"/>.</summary>
+    private static readonly (int, int, int, int)[] PlanetBoxes = [(-32, -32, 32, 32), (-40, -32, 40, 32), (-40, -32, 40, 40), (-40, -40, 40, 40)];
+    private static readonly (int, int, int, int) StageBox = (-32, -32, 32, 32);                    // 0x0215C1B0
+
+    /// <summary>The pen in the overview: of the planets under it the one in front takes it (0x021B67F0; 0x0215327C gives the planets
+    /// 0x83 + rank and the stages 0x95 + slot, so no stage comes first). A locked one takes it too and does nothing (state 8).</summary>
+    private int TouchedPlanet(int x, int y)
+    {
+        var hit = _planets.Where(e => e.Alpha != 0 && Widget.InBox(x, y, WorldAt(e, -1), PlanetBoxes[e.Stages.Count - 1])).MinBy(e => e.Prio);
+        return hit is { Unlocked: true } ? _planets.IndexOf(hit) : -1;
+    }
+
+    /// <summary>The pen in the planet view: only the focused planet's stages have their boxes on (0x02154558), 0x83 + slot
+    /// (0x021535B0) in front of the locked planets.</summary>
+    private int TouchedStage(int x, int y)
+    {
+        var e = _planets[Focus];
+        return e.Alpha == 0 ? -1 : e.Stages.FindIndex(st => st.Icon.Visible && Widget.InBox(x, y, WorldAt(e, e.Stages.IndexOf(st)), StageBox));
     }
 
     private static int IconMotion((int Stage, SpriteWidget Icon, bool Cleared) s, bool zoomed)
@@ -557,20 +575,25 @@ public sealed class JGalaxyPlanetView
         }
     }
 
+    /// <summary>The node of a stage of planet e (or of the planet itself with slot −1), 20.12: parent +0xC, then the planet's own scale.</summary>
+    private (int X, int Y) WorldAt(PlanetEntry e, int slot, int dy = 0)
+    {
+        static int Fx(int a, int b) => LinearInterpolator.FxMul(a, b);
+        var (ox, oy) = slot < 0 ? (0, 0) : StageOffsets[e.Stages.Count - 1][slot];
+        int s = Fx(e.Scale, _nodeScale);
+        return ((0x80 << 12) + _nodeX + Fx(e.X, _nodeScale) + Fx(Fx(ox << 12, _stored), s),
+            (0x60 << 12) + _nodeY + Fx(e.Y, _nodeScale) + Fx(Fx(oy << 12, _stored) + dy, s));
+    }
+
     public void Draw(IScreen screen)
     {
         int nx = (0x80 << 12) + _nodeX, ny = (0x60 << 12) + _nodeY;
         int dim = Math.Max(DialogDim, Menu.Dim);
         _background.Draw(screen, (nx, ny), (_starCentreX, _starCentreY), (nx, ny), Zoom, (_cameraX, _cameraY), blend: dim == 0);
-        int Fx(int a, int b) => LinearInterpolator.FxMul(a, b);
-        // a stage of planet e (or the planet itself with slot −1): parent +0xC, then the planet's own scale
         (int X, int Y, double Scale) Place(PlanetEntry e, int slot, int dy = 0)
         {
-            var (ox, oy) = slot < 0 ? (0, 0) : StageOffsets[e.Stages.Count - 1][slot];
-            int s = Fx(e.Scale, _nodeScale);
-            int x = nx + Fx(e.X, _nodeScale) + Fx(Fx(ox << 12, _stored), s);
-            int y = ny + Fx(e.Y, _nodeScale) + Fx(Fx(oy << 12, _stored) + dy, s);
-            return (x >> 12, y >> 12, s / 4096.0);
+            var (x, y) = WorldAt(e, slot, dy);
+            return (x >> 12, y >> 12, LinearInterpolator.FxMul(e.Scale, _nodeScale) / 4096.0);
         }
         void Put(SpriteActor a, (int X, int Y, double Scale) at) { (a.X, a.Y, a.Scale) = at; a.Draw(screen); }
         bool cursor = !RevealPending || RevealFinished;

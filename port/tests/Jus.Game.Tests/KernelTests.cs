@@ -69,7 +69,8 @@ public sealed class KernelTests
                 var p = Canvas.Parameters.Slice(i * Kernel.Parameters, Kernel.Parameters);
                 if (d.Wait) used.Clear();
                 var uses = new List<(int Layer, int X0, int Y0, int X1, int Y1, bool Write)> { (p[0], p[1], p[2], p[1] + p[3], p[2] + p[4], true) };
-                if (Kernels.All[d.Kernel] == Kernels.Merge) uses.Add((p[5], 0, 0, 256, 192, false));
+                var kernel = Kernels.All[d.Kernel];
+                if (kernel == Kernels.Merge || kernel == Kernels.Scale2X || kernel == Kernels.Linear || kernel == Kernels.LinearOver) uses.Add((p[5], 0, 0, 256, 192, false));
                 if (Kernels.All[d.Kernel] == Kernels.Compose) for (int k = 5; k < 10; k++) if (p[k] >= 0) uses.Add((p[k], 0, 0, 256, 192, false));
                 foreach (var a in used)
                     foreach (var b in uses)
@@ -213,6 +214,16 @@ public sealed class KernelTests
                 default: Noise(r, s[to], 2); break;
             }
         }
+    });
+
+    [Theory, InlineData(MergeMode.Scale2X), InlineData(MergeMode.Linear), InlineData(MergeMode.LinearOver)]
+    public void FractionalSamplesAgreeAtCornersAndAcrossLayers(MergeMode mode) => Same(13, (r, s) =>
+    {
+        Noise(r, s[0]);
+        short[] cols = [0, 31, 32, 63, .. Enumerable.Range(0, 240).Select(_ => (short)r.Next(256 * 64)), 16383];
+        short[] rows = [0, 31, 32, 63, .. Enumerable.Range(0, 175).Select(_ => (short)r.Next(192 * 64)), 12287];
+        Gfx.Merge(s[1], s[0], 1, cols, 1, rows, mode);
+        Gfx.Merge(s[2], s[1], 0, cols, 0, rows, mode);
     });
 
     [Theory, InlineData(11), InlineData(12)]

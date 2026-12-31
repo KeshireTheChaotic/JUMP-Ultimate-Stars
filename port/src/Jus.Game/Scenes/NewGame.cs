@@ -109,6 +109,7 @@ public static class NewGame
                 var name = save.Image.Data.AsSpan(OwnRecord, NameSize).ToArray();
                 var id = save.Image.Data.AsSpan(ConsoleIdAt, ConsoleIdSize).ToArray();
                 ResetSave(game);
+                game.LocalPlay.SealBook.Erase();
                 name.CopyTo(save.Image.Data, OwnRecord);
                 id.CopyTo(save.Image.Data, ConsoleIdAt);
                 game.ApplyConsoleSettings();

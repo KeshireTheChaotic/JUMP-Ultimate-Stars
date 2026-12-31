@@ -34,7 +34,7 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
         {
             int x0 = FlatPolygon.Column(ox, q.X0), y0 = FlatPolygon.Line(oy, q.Y0);
             var cols = Positions(columns, ref x0, FlatPolygon.Column(ox, q.X1) - x0, q.U0, q.U1, texture.Width);
-            var rows = Positions(lines, ref y0, FlatPolygon.Line(oy, q.Y1) - y0, q.V0, q.V1, texture.Height);
+            var rows = Positions(lines, ref y0, FlatPolygon.Bottom(y0, oy, q.Y1) - y0, q.V0, q.V1, texture.Height);
             if (cols.Length > 0 && rows.Length > 0) Gfx.Blit(screen, texels, paint, x0, cols, y0, rows);
         }
     }
@@ -62,10 +62,10 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
 /// <list type="bullet">
 /// <item>Create: root node at (0, −40); one face icon per battle koma in deck order (at most 4, 0x5F1000 +
 /// character, or 0x5F2000 + character when koma +0xB high nibble ≠ 3), DrawPrio 0x49, only the first shown;
-/// five fixed sprites from <see cref="BattleHudTables.WindowSprites"/> (DrawPrio 0x48): [0] rank 0x5F001A,
+/// five fixed sprites from <see cref="BattleHudTables.WindowSprites"/> (DrawPrio 0x48): [0] type 0x5F001A,
 /// [1] gauge level 0x5F0006, [2] 0x5F001D, [3]/[4] timer tens/ones; the HP bars (two quad widgets at
 /// (0x13, 1)) and gauge bars (two at (0x1B, 10)); the status sprite 0x5F0036 at (8, 0xB8) (not under the
-/// root, hidden); window kind 4 moves the icons, level, rank and bars to y = −8; kinds 1–3 add the bottom
+/// root, hidden); window kind 4 moves the icons, level, type and bars to y = −8; kinds 1–3 add the bottom
 /// counter widget (+0x38) and its digits; kind 3 hides [2]–[4].</item>
 /// <item>Show/hide FUN_02154468 → slide FUN_02154500 (+5 px per frame until y &gt; 0, then 0 and the kind's
 /// update) / FUN_021545A0 (−5 px until below −40); the bottom widget slides the other way to +0xC8.</item>
@@ -73,18 +73,18 @@ public sealed class BattleHudQuadWidget(DsigImage texture, int palette = 0) : Wi
 /// 3 FUN_021547F0 (m:s:cs, frames), 4 FUN_021548B0 (timer only).</item>
 /// <item>Main FUN_021548BC: icon of the current koma (+0x42), gauge level (0..16 or ∞ 0x5F0017 with +0x5CE),
 /// HP bar (width = max(0x1000, min(maxHP, 0x4000))·0xC0/0x4000, fill = HP·width/max, caps and quads as
-/// read), gauge bar (58 px, fills right to left), rank, status sprite (chara +0x11D bit 1).</item>
+/// read), gauge bar (58 px, fills right to left), type, status sprite (chara +0x11D bit 1).</item>
 /// <item>Timer FUN_021550C8 (battle work +0x10 / 0x90, two digits, −1 hides the tens), digits FUN_021551D0.</item>
 /// </list>
 /// Not translated: the widgets' motion pause/resume (FUN_020282F4/FUN_02028330; every HUD motion is a held
 /// single cell). The bars' vertex colour DAT_02093D5C is white: they show the texture's palette 1 unchanged (compared with
 /// the original, 2026-12-29).
 /// </summary>
-public sealed class BattleHudWindow
+public sealed partial class BattleHudWindow
 {
     public const int Bank = 0x5F0000;
 
-    private readonly Stage _stage = new();
+    private readonly Stage _stage = new() { StepsLast = true };
     private readonly Widget _root = new();
     private readonly List<SpriteWidget> _icons = [];
     private readonly SpriteWidget[] _fixed = new SpriteWidget[5];
@@ -103,7 +103,7 @@ public sealed class BattleHudWindow
     private int _maxClamped = 0x1000, _maxPrev = -2, _hpPrev = -2, _gaugePrev = -2, _width;
     private short _levelPrev = -2, _fillPrev = -2, _emptyPrev = -2, _gFillPrev = -2, _gEmptyPrev = -2;
     private readonly short[] _digitPrev = [-2, -2, -2, -2];
-    private sbyte _rankPrev = -2, _timerPrev = -2, _iconPrev = -2;
+    private sbyte _typePrev = -2, _timerPrev = -2, _iconPrev = -2;
     private bool _statusPrev;
     private int _recentTimer, _recentC, _recentA;                  // +0xCA, +0xCC, +0xCE (kind 1)
     private byte _frame;                                            // +0xC7
@@ -136,6 +136,7 @@ public sealed class BattleHudWindow
     public SpriteWidget StatusSprite => _status;
     public IReadOnlyList<SpriteWidget> Digits => _digits;
     public int HpWidth => _width;
+    internal bool CornerLayout { get; set; }
     public (int Fill, int Empty) HpBar => (_fillPrev, _emptyPrev);
     public (int Fill, int Empty) GaugeBar => (_gFillPrev, _gEmptyPrev);
 
@@ -280,6 +281,29 @@ public sealed class BattleHudWindow
 
     public void Draw(IScreen top) => _stage.Draw(top);
 
+    // Reuse the live 0x021548BC portrait, rank, gauge and HP widgets. The lower pair
+    // slide in from below. Only one copy of the match clock belongs at top centre.
+    internal void DrawCorner(IScreen top, int corner, bool clock, SpriteWidget tag, int extension = 0, int origin = 0)
+    {
+        int x = ((corner & 1) == 0 ? 1 - extension : 149 + extension) - origin;
+        int y = corner < 2 ? RootY : 160 - RootY;
+        int previousY = _root.Y;
+        try
+        {
+            foreach (var w in _stage.DrawOrder(0))
+            {
+                if (PlayerWidget(w))
+                    _root.SetPixelPosition(x, y);
+                else if (!clock) continue;
+                else _root.SetPixelPosition(-110, previousY >> 12);
+                w.Draw(top);
+            }
+            tag.SetPixelPosition(x + 97, y + 22);
+            tag.Draw(top);
+        }
+        finally { _root.X = 0; _root.Y = previousY; }
+    }
+
     /// <summary>0x02171F14[kind].</summary>
     private void KindUpdate()
     {
@@ -368,7 +392,7 @@ public sealed class BattleHudWindow
     /// <summary>FUN_021548BC.</summary>
     private void Main()
     {
-        int maxRaw = 0x1000, hp = 0, gauge = 0, level = 0, rank = 0, icon = 0;
+        int maxRaw = 0x1000, hp = 0, gauge = 0, level = 0, type = 0, icon = 0;
         bool infinite = false;
         if (Deck is { Current: { } cur } deck)
         {
@@ -376,10 +400,11 @@ public sealed class BattleHudWindow
             hp = (short)cur.Hp;
             gauge = deck.Gauge;
             level = (sbyte)deck.GaugeLevel;
-            rank = cur.Rank & 0xFF;
+            type = cur.Class & 0xFF;
             infinite = deck.GaugeInfinite;
             icon = (sbyte)cur.Index;
         }
+        _damage.Step(icon, maxRaw, hp);
         int maxCur = maxRaw;                                                 // +0x9C before the clamp
         if (_iconPrev != (sbyte)icon)
         {
@@ -401,6 +426,7 @@ public sealed class BattleHudWindow
             _maxPrev = maxCur;
             _maxClamped = Math.Clamp(maxCur, 0x1000, 0x4000);
             _width = _maxClamped * 0xC0 / 0x4000;
+            if (CornerLayout) _width = Math.Min(_width, 82);
             int v = Math.Clamp(hp, 0, _maxClamped);
             int fill = v * _width / _maxClamped, empty = _width - fill;
             if (_fillPrev != (short)fill || _emptyPrev != (short)empty)
@@ -422,10 +448,10 @@ public sealed class BattleHudWindow
                 GaugeBars(fill, empty);
             }
         }
-        if (_rankPrev != (sbyte)rank)
+        if (_typePrev != (sbyte)type)
         {
-            _rankPrev = (sbyte)rank;
-            _fixed[0].SetMotion(0x5F001A + rank);
+            _typePrev = (sbyte)type;
+            _fixed[0].SetMotion(0x5F001A + type);
         }
         if (_statusPrev != StatusFlag)
         {

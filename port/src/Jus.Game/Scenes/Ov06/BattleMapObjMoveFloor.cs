@@ -168,6 +168,9 @@ public sealed class BattleMapMoveFloors
     /// <summary>The floor sprite's motion has ended (mode 1 tests the motion's vfunc 0x68); set by
     /// <see cref="BattleMapFloorSprites"/>, false without sprites.</summary>
     public Func<BattleMoveFloor, bool> MotionEnded { get; set; } = _ => false;
+    /// <summary>jus_ColProps_Reset 0x0207A878(floor object +0x14): the floor's collision box goes, and stays away unless the
+    /// motion that starts next brings one. Set by <see cref="BattleMapFloorCollision"/>.</summary>
+    public Action<BattleMoveFloor> ResetCollision { get; set; } = _ => { };
 
     /// <param name="speeds">The move-floor speed table (arm9 0x02092EA8, s16; a JUS table export).</param>
     /// <param name="gimmicksOn">0x020AFEBC (battle setup +0x2C).</param>
@@ -230,7 +233,7 @@ public sealed class BattleMapMoveFloors
     }
 
     /// <summary>FUN_02086178: each time the motion ends, toggle +0x35: 0 → 1 makes the floor's record
-    /// non-solid (+0x15 = 0), 1 → 0 makes it solid (+0x15 |= 4); show motion +0x30 + state.</summary>
+    /// non-solid (+0x15 = 0), 1 → 0 makes it solid (+0x15 |= 4); clear the collision box and show motion +0x30 + state.</summary>
     private void Toggle(BattleMoveFloor f)
     {
         if (!MotionEnded(f)) return;
@@ -244,6 +247,7 @@ public sealed class BattleMapMoveFloors
             _stage.SetRecordFlags(f.Record, (byte)(_stage.RecordFlags(f.Record) | 4));
             f.State = 0;
         }
+        ResetCollision(f);
         f.CurrentMotion = f.Motion + f.State;
     }
 
@@ -291,6 +295,7 @@ public sealed class BattleMapMoveFloors
                     f.Timer = 0x168;
                     _stage.SetRecordFlags(f.Record, 0);
                     f.Flags36 |= 1;
+                    ResetCollision(f);
                     f.CurrentMotion = f.Motion + 6;
                 }
                 else
@@ -317,6 +322,7 @@ public sealed class BattleMapMoveFloors
             f.State = 0;
             f.Timer = 0x78;
             _stage.SetRecordFlags(f.Record, (byte)(_stage.RecordFlags(f.Record) | 4));
+            ResetCollision(f);
             f.CurrentMotion = f.Motion + f.State;
         }
         f.Flags36 &= 0xFFFE;
@@ -376,6 +382,7 @@ public sealed class BattleMapMoveFloors
     public void SetSolid(int i, bool solid)
     {
         var f = Floors[i];
+        ResetCollision(f);
         if (!solid)
         {
             f.CurrentMotion = f.Motion + 1;

@@ -402,9 +402,18 @@ public sealed class StageViewPreview
     public void EnterScroll()
     {
         ScrollRunning = true;
+        PauseCamera();
+    }
+
+    /// <summary>The camera's task paused, FUN_021C3488(view, 0, 0) (0x021C3910 without +0xA9 bit 3, FUN_021C35FC).</summary>
+    public void PauseCamera()
+    {
         MoveBy(0, 0);
         CameraRunning = false;
     }
+
+    /// <summary>FUN_021C3430 on the second page: another task runs instead of 0x021C3AA8.</summary>
+    public void StopScroll() => ScrollRunning = false;
 
     /// <summary>FUN_021C3564's preview part: view task paused; FUN_021C3538: +0xA9 bit 3, camera resumed, +0x88 = 0,
     /// FUN_021C4D68.</summary>
@@ -469,7 +478,7 @@ public sealed class StageViewPreview
     {
         if(_smallMap)
         {
-            _smallBackdrop!.ScrollX=-(Node.X>>12);_smallBackdrop.ScrollY=-(Node.Y>>12);
+            _smallBackdrop!.ScrollX = -(Node.X / 0x1000);_smallBackdrop.ScrollY = -(Node.Y / 0x1000);
             _smallBackdrop.Draw(screen);_smallTiles!.DrawAt(screen,Node.X>>12,Node.Y>>12);
             foreach (var (f, middle, node, _) in _smallFloors)
             {

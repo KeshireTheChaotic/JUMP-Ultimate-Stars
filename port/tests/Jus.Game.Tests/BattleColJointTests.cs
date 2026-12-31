@@ -56,6 +56,11 @@ public sealed class BattleColJointTests
         joints.Step();                                                            // FUN_0207C190: the victim follows the box
         Assert.Equal((100 + 30 - 2) << 8, vic.Move.X);
         Assert.Equal((50 + 3 - 10) << 8, vic.Move.Y);
+        vic.FlippedV = true;                                                      // node +0x49: upside down, held on the other side
+        joints.Step();
+        Assert.Equal((50 - 3 - 10) << 8, vic.Move.Y);
+        vic.FlippedV = false;
+        joints.Step();
         Assert.Equal(0x20000u, vic.Flags78 & 0x20000);
 
         // the same grab box again: already joined, so nothing is applied

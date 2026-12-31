@@ -9,7 +9,12 @@ namespace Jus.Game.Assets;
 /// CharaData type (FUN_0215F3E0 → CharaData_Create's first argument; the same byte is the koma's size class /
 /// kshape.bin group that ov05 reads, FUN_02076D00 — see <see cref="KomaRecord"/>), +0xA cell id of the koma's
 /// anchor (FUN_02076E38), +0xB size nibbles.</summary>
-public readonly record struct Ov06Koma(int Id, int Series, int Kind, int Character, int CharaType, int SizeNibbles);
+public readonly record struct Ov06Koma(int Id, int Series, int Kind, int Character, int CharaType, int SizeNibbles)
+{
+    /// <summary>Deck entry +0x13 (the class: power, knowledge, laughter): the high nibble of +0xB unless it is 3, else the character's
+    /// chr_b +0 (FUN_02076E38, after FUN_02077C0C filled the entry).</summary>
+    public int Class(int chrB0) => SizeNibbles >> 4 is var own and not 3 ? own : chrB0;
+}
 
 /// <summary><c>bin/koma.bin</c> (890 × 12 bytes, not compressed).</summary>
 [Net.SharedInSnapshots]

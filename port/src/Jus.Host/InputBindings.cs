@@ -37,7 +37,7 @@ internal sealed class InputBindings
     };
 
     public static bool ValidKey(int key) => key is >= 0x08 and <= 0xFE
-        && key is not (0x1B or 0x70 or 0x71 or 0x5B or 0x5C or 0x12 or 0xA4 or 0xA5);
+        && key is not (0x1B or 0x70 or 0x71 or 0x72 or 0x73 or 0x74 or 0x75 or 0x5B or 0x5C or 0x12 or 0xA4 or 0xA5);
     public static bool IsValid(InputBindings? b) => b is not null &&
         b.Keyboard is not null && b.Controller is not null &&
         b.Keyboard.Count == Buttons.Length && b.Controller.Count == Buttons.Length &&

@@ -50,7 +50,7 @@ internal sealed class BattleAiWorld(
     public ushort Chara100(int player) => Combat(player)?.Reaction ?? 0;
     public short Chara110(int player) => Combat(player)?.DownTimer ?? 0;
     public uint Chara128(int player) => Chara(player)?.AbilityBits ?? 0;
-    public byte Chara1EC(int player) => Chara(player)?.InLanding ?? 0;
+    public byte Chara1EC(int player) => Chara(player)?.InLag ?? 0;
     /// <summary>0x0215922C (read from the overlay bytes): chara +0xA2 == 0 → 0, else status data (+0x98) +0 bit 0x20.
     /// (BattleFighterLink.Status.cs: slot 1's timer and its state.bin flags.)</summary>
     public bool Status0215922C(int player) =>
@@ -70,6 +70,12 @@ internal sealed class BattleAiWorld(
     public byte Col9C(int player) => fighter(player)?.Col?.FloorKind9C[0] ?? 0;
     public int PosX(int player) => fighter(player)?.Move.X ?? 0;
     public int PosY(int player) => fighter(player)?.Move.Y ?? 0;
+    public (Func<(int X, int Y)> Position, Func<bool> Flip) CharacterNode(int player)
+    {
+        if (fighter(player) is not { } f) return (() => (0, 0), () => false);
+        var node = f.Move.Node;                                                    // stays the same one when the character switches
+        return (() => (node.X << 4, node.Y << 4), () => node.Flipped);
+    }
     public short MoveVy(int player) => fighter(player)?.Move.Vy ?? 0;
 
     /// <summary>FUN_020837E0 → collision manager +0x144 = FUN_0207E148 (battle table ov06 0x02161C68): the nearest
@@ -121,7 +127,7 @@ internal sealed class BattleAiWorld(
     public byte CharaD9(int player) => Chara(player)?.AirActions ?? 0;                                  // +0xD9
     public uint Col158(int player) => fighter(player)?.Col?.Dealt158 ?? 0;                              // col +0x158
     public uint Col34(int player) => fighter(player)?.Col?.Flags34 ?? 0;                                // col +0x34
-    public byte Chara1E7(int player) => (byte)(Chara(player)?.FallTimer ?? 0);                          // chara +0x1E7
+    public byte Chara1E7(int player) => (byte)(Chara(player)?.Work1E7 ?? 0);                          // chara +0x1E7
 
     /// <summary>bin/chr_s.bin (*(0x0214BD80 + 0x48)), for <see cref="SupportOffset"/>.</summary>
     public BattleChrSTable? ChrS { get; init; }
@@ -207,7 +213,7 @@ internal sealed class BattleAiWorld(
             FlagsF = (byte)node.Flags,
             S10 = (sbyte)(prm?.WalkRank ?? 0),
             S11 = (sbyte)(prm?.JumpRank ?? 0),
-            Type13 = (byte)k.Rank,
+            Type13 = (byte)k.Class,
             MaxHp = () => (short)k.MaxHp,
             Hp = () => (short)k.Hp,
             Flags3C = () => (uint)k.Flags,

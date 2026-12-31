@@ -85,6 +85,9 @@ public sealed class BattleCameraTests
             int ox = (cam.NodeAX - bx) >> 12, oy = (cam.NodeAY - by) >> 12;
             Assert.InRange(ox, 0, 3);
             Assert.InRange(oy, 0, 7);
+            // The downward 2P arrow during Up+X stays put as the stage shakes.
+            Assert.Equal((154, 200), cam.MarkerPosition(426, 380));
+            Assert.Equal((154 + ox, 200 + oy), cam.ToScreen(426, 380));
             if (i == 7) Assert.Equal((0, 0), (ox, oy));   // n = 0: amplitude·0/0 = 0
         }
         Assert.Equal(0, cam.QuakeLeft);

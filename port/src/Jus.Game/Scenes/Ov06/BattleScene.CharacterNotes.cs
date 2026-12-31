@@ -36,7 +36,7 @@ public sealed partial class BattleScene
                 break;
             case 0x16:                                                                  // FUN_0215A968
                 c.Walk = (short)a4;
-                c.WalkAllowed = n.S16(6) == 0;
+                c.WalkTurns = n.S16(6) == 0;
                 c.WalkNeedsInput = n.S16(8) == 0;
                 break;
             case 0x1D: c.Buffered = 0; break;                                           // +0xC8

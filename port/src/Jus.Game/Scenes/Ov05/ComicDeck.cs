@@ -56,6 +56,7 @@ public sealed class ComicDeck
         Reset();
     }
 
+    public KomaSeals Seals { get; } = new();
     public KomaTable Komas => _komas;
     public KomaShapes Shapes => _shapes;
     /// <summary>+0x558 in order.</summary>
@@ -87,6 +88,7 @@ public sealed class ComicDeck
     {
         Array.Clear(_grid);
         _placed.Clear();
+        Seals.Clear();
         _occupied = 0;
         Name = new byte[NameSize];
         Weight = WeightClamped = Count = Unk5DE = Unk5DF = BattleCount = SupportCount = HelpCount = 0;

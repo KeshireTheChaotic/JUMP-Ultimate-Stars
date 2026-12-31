@@ -264,7 +264,7 @@ public sealed class CommonInfo
             if (_iconShown != _iconId)
             {
                 _iconShown = _iconId;
-                _icon = new SpriteActor(_iconBank, _iconMotions, 0x700000 + _iconId);
+                _icon = new SpriteActor(_iconBank, _iconMotions, 0x700000 + _iconId) { StepsLast = true };
                 _iconX = -0x80000;
                 _iconSliding = true;
             }

@@ -78,6 +78,7 @@ public sealed class BattleMapGrips
             obj.Props?.Reset();                                                       // FUN_0207A878
             var n = (BattleStageObjNode)obj.Node!;
             n.Play(r.Image + 0x300042);
+            obj.BindMotion();
             n.ClearEnded();                                                           // vfunc 0x6C
             m.Flags |= BattleMoveObject.FlagNoGravity;                                // FUN_02165D10(obj, 1)
             m.FrictionX = m.FrictionY = 0;                                            // move +0x3C = 0 (s16)
@@ -92,6 +93,7 @@ public sealed class BattleMapGrips
         if ((uint)i >= (uint)_grips.Length || _grips[i] is not { } obj) return;
         obj.Props?.Reset();
         ((BattleStageObjNode)obj.Node!).Play(on ? _records[i].Image + 0x300042 : 0x300044);
+        obj.BindMotion();
     }
 
     /// <summary>The motion of grip i (for tests).</summary>

@@ -47,6 +47,31 @@ public sealed class ComicDeckDispObjs
     /// <summary>Node +0xC8 (FUN_0207903C).</summary>
     public Widget Node { get; } = new();
 
+    // The port's extra motions share FUN_020797E4's object list, origin, priority and
+    // FUN_02079D34 placement with the existing shoulder seals. Battle only needs the stamps.
+    internal ComicDeckDispObjs(Stage stage, BattleDeck deck, int drawPrio)
+    {
+        Node.SetPixelPosition(ComicDeckDisp.OffsetX, ComicDeckDisp.OffsetY);
+        stage.Add(Node);
+        AddCombinations(deck, drawPrio, showCartridgeSeals: false);
+    }
+
+    private void AddCombinations(BattleDeck deck, int drawPrio, bool showCartridgeSeals)
+    {
+        if (!deck.Seals.Any) return;
+        foreach (var k in deck.Nodes)
+        {
+            int slot = deck.Seals.FaceOf(k.Node);
+            if (slot < 0) continue;
+            bool stacked = showCartridgeSeals && (k.Node.Flags & 0x60) != 0;
+            ShowShoulder(KomaSealArt.Bank, KomaSealArt.Motions, KomaSealArt.Badge - Bank + slot,
+                k.FirstColumn, k.FirstRow, drawPrio, stacked);
+        }
+    }
+
+    private void ShowShoulder(DstxBank bank, AlmtMotionSet motions, int motion, int x, int y, int prio, bool stacked = false) =>
+        Show(bank, motions, motion, x * 0x30 + 0x10, y * 0x30 + 8 + (stacked ? 14 : 0), prio << 12);
+
     public ComicDeckDispObjs(IAssetSource assets, Stage stage, ComicDeck page, BattleDeck deck, BattleAbilityTable abilities,
         ReadOnlySpan<byte> targetOffsets, ReadOnlySpan<byte> arrowOffsets, int drawPrio, Action<string>? log = null)
     {
@@ -64,10 +89,10 @@ public sealed class ComicDeckDispObjs
         {
             var (cx, cy) = cells[i];
             if (cx == 0xFF) continue;
-            int x = i == 0 ? cx * 0x30 + 0x1C : cx * 0x30 + 0x10;
-            int y = i == 0 ? cy * 0x30 + 0x1C : cy * 0x30 + 8;
-            Show(bank, motions, i + 4, x, y, drawPrio << 12);
+            if (i == 0) Show(bank, motions, 4, cx * 0x30 + 0x1C, cy * 0x30 + 0x1C, drawPrio << 12);
+            else ShowShoulder(bank, motions, i + 4, cx, cy, drawPrio);
         }
+        AddCombinations(deck, drawPrio, showCartridgeSeals: true);
 
         // help arrows (+0x78.., +0xD1)
         foreach (var k in deck.Nodes)

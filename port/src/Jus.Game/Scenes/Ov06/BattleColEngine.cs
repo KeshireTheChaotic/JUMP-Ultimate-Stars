@@ -34,12 +34,35 @@ public sealed class BattleColObj
 {
     public short LatchedX, LatchedY; // native +0x34/+0x36, sampled by FUN_0207B414
     public required BattleHitObject Owner;                        // +0x28
-    /// <summary>The display node position (20.12), FUN_0207AFDC.</summary>
-    public required Func<(int X, int Y)> Position;
+    /// <summary>The display node position (20.12), FUN_0207AFDC. Battle_ColObjCreate takes it once at the creation (+0x34 / +0x36), so
+    /// an object without works keeps the position it was created at.</summary>
+    public required Func<(int X, int Y)> Position
+    {
+        get;
+        init { field = value; Latch(); }
+    }
+    public void Latch()
+    {
+        var (x, y) = Position();
+        (LatchedX, LatchedY) = ((short)BattleColManager.Px(x), (short)BattleColManager.Px(y));
+    }
     public readonly List<BattleColNode> Works = [];               // +8
     public readonly LinkedList<BattleContact> Contacts = new();   // +0x10
     /// <summary>+0x70 / +0x74 of the owner: the node whose box is the body box (FUN_0207D440).</summary>
     public BattleColNode? BodyNode;
+    /// <summary>+0x70 points at the empty box 0x02092E50: the body node was removed (FUN_0207D858). It is not 0, so only a
+    /// hurt box becomes the body box again.</summary>
+    public bool BodyRemoved;
+    /// <summary>FUN_0207F480 at 0x0207F9E0, per hit pass for a field object (owner +0x34 &amp; 0x2000 without 0x1000): with no record
+    /// left it has no body box at all (+0x70 = +0x74 = 0, so the CPU does not walk round it); without a body box it takes the
+    /// first record's node.</summary>
+    public void UpdateFieldBody(BattleColNode? first)
+    {
+        if (first is null) { BodyNode = null; BodyRemoved = false; }
+        else if (Body is null) BodyNode = first;
+    }
+    /// <summary>The boxes +0x70 / +0x74 point at (null = 0: the object never had a box).</summary>
+    public (BattleBox Cur, BattleBox Prev)? Body => BodyNode is { } n ? (n.Cur, n.Prev) : BodyRemoved ? (default, default) : null;
 }
 
 /// <summary>
@@ -73,7 +96,7 @@ public sealed class BattleColManager
     private readonly List<BattleColNode>[] _buckets = [.. Enumerable.Range(0, 16).Select(_ => new List<BattleColNode>())];
 
     /// <summary>The 20.12 → px conversion of FUN_0207B414 / FUN_0207B7F0: ((v + rounding) · 0x10) &gt;&gt; 0x10.</summary>
-    private static int Px(int v) => ((v + (int)((uint)(v >> 11) >> 20)) * 0x10) >> 0x10;
+    internal static int Px(int v) => ((v + (int)((uint)(v >> 11) >> 20)) * 0x10) >> 0x10;
 
     /// <summary>Battle_ColObjAddColWork 0x0207B11C: a new node of <paramref name="type"/>, its record from the add-work
     /// callback (FUN_0207D440), node +0x10 / +0x14 = record +0x14 / +0x1C.</summary>
@@ -116,7 +139,7 @@ public sealed class BattleColManager
     /// FUN_0207D858(obj, node, record): with record +0x14 bit 0x1000000 and owner +0x64 set, FUN_0207C070(+0x64); the
     /// record leaves the frame list DAT_0214BE10 + 0x70 (built and read only inside FUN_0207F480's pass, which the port
     /// rebuilds per frame, so nothing to do here); the owner's body boxes +0x70 / +0x74 pointing at this node's boxes become
-    /// the empty box 0x02092E50 (the port: no body node); the record is unlinked from the owner's list +8 and pooled.</summary>
+    /// the empty box 0x02092E50 (<see cref="BattleColObj.BodyRemoved"/>); the record is unlinked from the owner's list +8 and pooled.</summary>
     public void RemoveWork(BattleColObj obj, BattleColNode node)
     {
         if ((node.Flags18 & 0x20) == 0) return;
@@ -130,7 +153,7 @@ public sealed class BattleColManager
         FreeContactsOf(node);
         node.Flags18 &= 0xDE;
         obj.Works.Remove(node);
-        if (obj.BodyNode == node) obj.BodyNode = null;
+        if (obj.BodyNode == node) { obj.BodyNode = null; obj.BodyRemoved = true; }
     }
 
     /// <summary>FUN_0207BC2C: every contact with this node as A or B goes back to the pool.</summary>
@@ -170,9 +193,9 @@ public sealed class BattleColManager
         int entries = 0;
         foreach (var obj in Objects)
         {
+            if (obj.Works.Count == 0) continue;                                    // +8 = 0: the position is not taken either
             var (wx, wy) = obj.Position();
-            obj.LatchedX = (short)Px(wx);
-            obj.LatchedY = (short)Px(wy);
+            obj.Latch();
             foreach (var n in obj.Works.ToArray())
             {
                 byte f = n.Flags18;
@@ -529,6 +552,8 @@ public sealed class BattleColProps
     // ---- the motion binder (jus_Class_0209cac0::vfunc_53 0x0201F11C) ----
 
     private int _motion = int.MinValue, _start = -1;
+    /// <summary>This start of the motion is applied already.</summary>
+    public bool Bound(int motionId, int startCount) => motionId == _motion && startCount == _start;
 
     /// <summary>Apply a motion's collision tracks of target 0: at a (re)start every constant track once (vfunc 0x24),
     /// then every frame the keyed tracks at <paramref name="frame"/> — CollisionType / CollisionEnable with the

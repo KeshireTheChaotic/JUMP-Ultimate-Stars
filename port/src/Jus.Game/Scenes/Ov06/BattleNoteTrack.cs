@@ -163,7 +163,7 @@ public sealed class BattleNoteTrack
     /// the end flag: a finished motion (vfunc 0x68) sets +0x90 bit 0x10000000, which the states, whose task runs before this
     /// one, see a frame later.
     /// </summary>
-    public void Update(Engine.Ov06CharaSprite sprite, bool ended, BattleMoveObject move, bool facingLeft)
+    public void Update(Engine.Ov06CharaSprite sprite, bool ended, BattleMoveObject move, Func<bool> facingLeft)
     {
         if ((Flags & MotionStopped) != 0) return;
         Update(sprite.Frame, sprite.PreviousFrame, move, facingLeft);
@@ -171,15 +171,17 @@ public sealed class BattleNoteTrack
     }
 
     /// <summary>The same with only a frame number: the time before is the one of the last call.</summary>
-    public void Update(int frame, BattleMoveObject move, bool facingLeft) => Update(frame, _lastFrame, move, facingLeft);
+    public void Update(int frame, BattleMoveObject move, bool facingLeft) => Update(frame, _lastFrame, move, () => facingLeft);
 
     /// <summary>
     /// The notes at motion time <paramref name="frame"/> with the time before the last step <paramref name="prev"/>
     /// (controller +0x38 / +0x3C, FUN_02020258 / FUN_02020064): the keys after prev up to the time; the keys at the time when
     /// both are equal (a jump or a loop); those from the time up to before prev, newest first, when it went back. Then the
-    /// held velocity when the time changed. <paramref name="facingLeft"/> mirrors the x velocities (FUN_02155C9C).
+    /// held velocity when the time changed. <paramref name="facingLeft"/> mirrors the x velocities; each note reads it
+    /// anew (FUN_02155C80 / FUN_02155C9C), so a movement note after a turn in the same frame goes the new way.
     /// </summary>
-    public void Update(int frame, int prev, BattleMoveObject move, bool facingLeft)
+    public void Update(int frame, int prev, BattleMoveObject move, bool facingLeft) => Update(frame, prev, move, () => facingLeft);
+    public void Update(int frame, int prev, BattleMoveObject move, Func<bool> facingLeft)
     {
         if ((Flags & MotionStopped) != 0) return;                                  // FUN_02155688: nothing while +0x90 bit 0x10000000
         // the slot pass, then the jump through vfunc 0xEC (before the notes are read, so they come from the new time)
@@ -189,7 +191,7 @@ public sealed class BattleNoteTrack
             int target = b.Evaluate(Flags, w);
             if (target != -1) jump = JumpToMarker?.Invoke(target);
         }
-        if (jump is { } j)
+        if (jump is { } j && j.Frame != frame)                                     // (0x0201F9B8: the same time changes nothing)
         {
             if (!j.CurrentOnly) prev = j.Frame;                                    // vfunc 0xB8 / 0xBC
             frame = j.Frame;
@@ -231,14 +233,14 @@ public sealed class BattleNoteTrack
 
     /// <summary>FUN_021567E8: the object's velocity +0x24 / +0x26 = 0, the held vx +0x9C negated, and the facing turned
     /// round (FUN_02155C80 = the node's flip → FUN_02083950(object, flip == 0)).</summary>
-    private void Turn(BattleMoveObject move, bool facingLeft, BattleNoteWatchHost h)
+    private void Turn(BattleMoveObject move, Func<bool> facingLeft, BattleNoteWatchHost h)
     {
         move.Vx = move.Vy = 0;
         _holdVx = (short)-_holdVx;
-        h.SetFacing(!facingLeft);
+        h.SetFacing(!facingLeft());
     }
 
-    private void Dispatch(BattleNote n, BattleMoveObject move, bool facingLeft)
+    private void Dispatch(BattleNote n, BattleMoveObject move, Func<bool> facingLeft)
     {
         if (n.Type == 0 && Branch is { } b && BranchWorld is { } w) { b.Arm(n, w); return; }   // FUN_02156188
         if (n.Type != 1) { Note?.Invoke(n); return; }
@@ -262,7 +264,7 @@ public sealed class BattleNoteTrack
                 if (n.S8(2) != 0)
                 {
                     short vx = (short)((n.S8(2) << 0x15) >> 0x10);
-                    move.InVx = facingLeft ? (short)-vx : vx;
+                    move.InVx = facingLeft() ? (short)-vx : vx;
                 }
                 if (n.S8(3) != 0) move.InVy = (short)(n.S8(3) * -0x7E);
                 break;
@@ -271,7 +273,7 @@ public sealed class BattleNoteTrack
                 if (n.S8(2) != 0)
                 {
                     _holdVx = (short)(n.S8(2) << 5);
-                    if (facingLeft) _holdVx = (short)-_holdVx;
+                    if (facingLeft()) _holdVx = (short)-_holdVx;
                 }
                 if (n.S8(3) != 0) _holdVy = (short)(n.S8(3) * -0x7E);
                 break;

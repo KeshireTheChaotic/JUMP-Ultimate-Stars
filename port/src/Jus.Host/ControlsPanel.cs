@@ -11,14 +11,25 @@ internal sealed class ControlsPanel(string path, Action<string> log)
     private bool _capture, _armed;
     private string _status = "";
     private HashSet<ControllerButton> _previous = [];
+    private DisplayPanel? _display;
+    public void ToggleDisplay(DisplaySettings current, Action<DisplaySettings> apply)
+    {
+        if (_display is not null) { Toggle(); return; }
+        if (!Open) Toggle();
+        _capture = false;
+        _display = new DisplayPanel(current, apply, Toggle);
+    }
+
     public void Toggle()
     {
+        _display = null;
         Open = !Open;
         _capture = false; _armed = false; _status = "";
     }
     public bool Key(int vk)
     {
         if (!Open) return false;
+        if (_display is not null) { _display.Key(vk); return true; }
         if (vk == 0x1B) { if (_capture) _capture = false; else Toggle(); return true; }
         if (vk == 0x71) { Commit(InputBindings.Defaults()); _capture = false; return true; }
         if (_capture)
@@ -46,6 +57,7 @@ internal sealed class ControlsPanel(string path, Action<string> log)
     public void Click(int x, int y)
     {
         if (!Open) return;
+        if (_display is not null) { _display.Click(x, y); return; }
         if (y >= 176) { if (x < 128) { Commit(InputBindings.Defaults()); _capture = false; } else Toggle(); return; }
         int row = (y - 8) / 14;
         if (y < 8 || row >= InputBindings.Buttons.Length || x < 64) return;
@@ -56,6 +68,16 @@ internal sealed class ControlsPanel(string path, Action<string> log)
         var pressed = held.Where(c => !_previous.Contains(c)).ToArray();
         _previous = held;
         if (!Open) return;
+        if (_display is { } display)
+        {
+            if (pressed.Contains(ControllerButton.B)) display.Key(0x1B);
+            else if (pressed.Contains(ControllerButton.A)) display.Key(0x0D);
+            else if (pressed.Contains(ControllerButton.Up)) display.Key(0x26);
+            else if (pressed.Contains(ControllerButton.Down)) display.Key(0x28);
+            else if (pressed.Contains(ControllerButton.Left)) display.Key(0x25);
+            else if (pressed.Contains(ControllerButton.Right)) display.Key(0x27);
+            return;
+        }
         if (_capture)
         {
             if (_column != 1) return;
@@ -80,19 +102,25 @@ internal sealed class ControlsPanel(string path, Action<string> log)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { _status = "Save failed; bindings unchanged"; log("Input bindings: " + ex.Message); }
     }
+    public LayoutFamily Family { get; set; } = LayoutFamily.Xbox;
+    public string PlayStatus { get; set; } = "";
     public void Draw(IScreen top, IScreen bottom, bool connected)
     {
         top.Brightness = bottom.Brightness = 0;
         top.Clear(0xFF172232); bottom.Clear(0xFF172232);
-        top.DrawText(10, 10, "JUS / Host controls", 0xFF8AD5FF);
-        top.DrawText(10, 32, connected ? "Controller connected" : "No XInput controller", 0xFFDBE8F0);
-        top.DrawText(10, 52, "Left: keyboard / Right: controller");
-        top.DrawText(10, 68, "Arrows / click; Enter / pad A edits");
-        top.DrawText(10, 84, "Esc cancels / F1 closes");
-        top.DrawText(10, 100, "F2 restores defaults");
-        top.DrawText(10, 116, "Duplicates swap assignments.");
-        top.DrawText(10, 132, "Game paused; mouse = DS touch.");
-        top.DrawText(10, 154, _capture ? (_column == 0 ? "Press new keyboard key..." : "Release pad, then press input...") : _status, 0xFFFFD580);
+        if (_display is not null) { _display.Draw(top, bottom); return; }
+        ControllerLayouts.Draw(top, Family, 136, 8);
+        top.DrawText(8, 8, "CONTROLS   F7 Display", 0xFF8AD5FF);
+        top.DrawText(8, 27, connected ? Family.ToString() : $"{Family} preview");
+        top.DrawText(8, 45, "F2   Reset bindings");
+        top.DrawText(8, 62, "F3   Button artwork");
+        top.DrawText(8, 87, "F4   Deck     F5   Players     F6   Camera", 0xFF8AD5FF);
+        top.DrawText(8, 104, PlayStatus);
+        top.DrawText(8, 121, $"Deck editor   Hold {ControllerLayouts.Label(Family, Bindings.Controller[PadButtons.L])} for shortcuts");
+        top.DrawText(8, 138, "Battle   L3 deck, right stick + R3 tap");
+        top.DrawText(8, 155, $"Enter / {ControllerLayouts.Label(Family, ControllerButton.A)} edits     Esc / F1 closes");
+        top.DrawText(8, 172, _capture ? (_column == 0 ? "Press new keyboard key..." : "Release pad, then press input...") :
+            _status == "" ? "Game              Keyboard         Controller" : _status, 0xFFFFD580);
         for (int i = 0; i < InputBindings.Buttons.Length; i++)
         {
             var b = InputBindings.Buttons[i]; int y = 8 + i * 14;
@@ -101,17 +129,11 @@ internal sealed class ControlsPanel(string path, Action<string> log)
                     bottom.Pixels.Slice(j * IScreen.Width + (_column == 0 ? 64 : 151), _column == 0 ? 87 : 105).Fill(0xFF345779);
             bottom.DrawText(5, y, b.ToString());
             bottom.DrawText(66, y, KeyName(Bindings.Keyboard[b]));
-            bottom.DrawText(153, y, ControllerName(Bindings.Controller[b]));
+            bottom.DrawText(153, y, ControllerLayouts.Label(Family, Bindings.Controller[b]));
         }
         bottom.DrawText(5, 176, "Restore defaults", 0xFF8AD5FF);
         bottom.DrawText(154, 176, "Close", 0xFF8AD5FF);
     }
-    private static string ControllerName(ControllerButton b) => b switch
-    {
-        ControllerButton.LeftShoulder => "LB", ControllerButton.RightShoulder => "RB",
-        ControllerButton.LeftTrigger => "LT", ControllerButton.RightTrigger => "RT",
-        ControllerButton.LeftStick => "L3", ControllerButton.RightStick => "R3", _ => b.ToString()
-    };
     private static string KeyName(int vk)
     {
         if (vk is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A) return ((char)vk).ToString();

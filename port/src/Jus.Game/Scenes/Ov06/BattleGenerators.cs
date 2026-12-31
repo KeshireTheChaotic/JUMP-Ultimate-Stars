@@ -179,10 +179,12 @@ public sealed class BattleGenerators
 
     /// <summary>FUN_0206CA8C(node, id) for a character at world pixel (<paramref name="charaX"/>, <paramref name="charaY"/>).</summary>
     public static BattleEffect? Spawn(BattleEffects effects, BattleGeneratorNode node, uint id, Func<(int X, int Y)> chara,
-        Func<bool> charaFlipped)
+        Func<bool> charaFlipped, uint? group)
     {
         var e = effects.Clone(id);                                                      // FUN_02010ADC → the creator's clone
         if (e is null) return null;
+        e.Group = group;                                                                // vfunc 0x94(the owner node's +0x3C)
+        e.AfterMotions = true;                                                          // 0x0206CE0C: the owner's motion priority + 0x1000
         node.Links.RemoveAll(x => x.Dead);
         node.Links.Add(e);                                                              // vfunc 0xB4
         bool flip = charaFlipped();

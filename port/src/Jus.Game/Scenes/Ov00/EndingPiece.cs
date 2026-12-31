@@ -426,8 +426,8 @@ public sealed class EndingPiece
 
     public void Draw(IScreen top, IScreen bottom)
     {
-        _infoMain.ScrollX = _infoSub.ScrollX = -(_infoNode.X >> 12);
-        _infoMain.ScrollY = _infoSub.ScrollY = -(_infoNode.Y >> 12);
+        _infoMain.ScrollX = _infoSub.ScrollX = -(_infoNode.X / 0x1000);
+        _infoMain.ScrollY = _infoSub.ScrollY = -(_infoNode.Y / 0x1000);
         // BG1 info/bg 3, BG2 2, BG3 the title 0, BG0 1 (main engine: the 3D layer)
         var (main, sub) = _swapped ? (bottom, top) : (top, bottom);
         _compositor.Compose(main, 1,

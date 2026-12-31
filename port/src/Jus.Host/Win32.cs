@@ -18,6 +18,14 @@ internal static partial class Win32
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool KillTimer(nint hwnd, nint id);
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GdiFlush();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetProcessDpiAwarenessContext(nint context);
+
     public const uint PM_REMOVE = 1;
     public const uint DIB_RGB_COLORS = 0, SRCCOPY = 0x00CC0020;
     public const int COLORONCOLOR = 3, TRANSPARENT = 1;
@@ -113,6 +121,28 @@ internal static partial class Win32
     private static bool _fullscreen;
 
     public static bool IsFullscreen => _fullscreen;
+
+    public static Resolution WindowSize(nint hwnd)
+    {
+        if (!_fullscreen)
+        {
+            GetClientRect(hwnd, out var client);
+            return new(client.right, client.bottom);
+        }
+        var frame = default(RECT);
+        AdjustWindowRect(ref frame, WS_OVERLAPPEDWINDOW, false);
+        return new(_windowedRect.right - _windowedRect.left - (frame.right - frame.left),
+            _windowedRect.bottom - _windowedRect.top - (frame.bottom - frame.top));
+    }
+
+    public static void ResizeWindow(nint hwnd, Resolution size)
+    {
+        if (!_fullscreen) { SetClientSize(hwnd, size.Width, size.Height); return; }
+        var rect = new RECT { right = size.Width, bottom = size.Height };
+        AdjustWindowRect(ref rect, WS_OVERLAPPEDWINDOW, false);
+        _windowedRect.right = _windowedRect.left + rect.right - rect.left;
+        _windowedRect.bottom = _windowedRect.top + rect.bottom - rect.top;
+    }
 
     /// <summary>Borderless fullscreen on the window's monitor, or back to the saved window. The flip-model
     /// swap chains (Vulkan / D3D12) get independent flip in a window that covers the monitor, so no
@@ -228,6 +258,9 @@ internal static partial class Win32
 
     [LibraryImport("gdi32.dll")]
     public static partial nint GetStockObject(int obj);
+
+    [LibraryImport("gdi32.dll")]
+    public static partial int PatBlt(nint dc, int x, int y, int w, int h, uint rop);
 
     [LibraryImport("gdi32.dll")]
     public static partial nint CreateSolidBrush(uint color);

@@ -1,4 +1,5 @@
 using Jus.Game;
+using Jus.Game.Engine;
 using Jus.Game.Assets;
 using Jus.Game.Scenes.Ov06;
 using Jus.Nds;
@@ -115,10 +116,31 @@ public sealed class BattleTests
         Assert.False(deckPixels.AsSpan().SequenceEqual(menuPixels));
         Assert.True(menuPixels.Distinct().Count() > 8, "pause art replaces the deck");
         Step(s, PadButtons.Down); Step(s, 0);
+        menuPixels = _p.BottomScreen.Pixels.ToArray();
         Step(s, PadButtons.A); Step(s, 0);
+        var after = _p.BottomScreen.Pixels.ToArray();
+        Assert.InRange(after.Zip(menuPixels).Count(x => x.First != x.Second), 0, after.Length / 10);    // the menu stays (0x0214F0D8)
         RunTo(s, () => false);
         Assert.True(s.Finished);
         Assert.InRange(_game.Globals.Director.ExitCode, 1, 3);           // quit / deck select / retry (pause item kinds)
+    }
+
+    [Fact]
+    public void TheStripsLieInFrontOfTheStartSign()
+    {
+        var s = Create();
+        _pStatic = _p; _prev = default;
+        const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        object Field(object o, string name) => o.GetType().GetField(name, Hidden)!.GetValue(o)!;
+        var overlays = Field(s, "_battleOverlays");
+        var strips = (List<(SpriteWidget Widget, bool Right)>)Field(overlays, "_bands");
+        RunTo(s, () => strips.Any(b => b.Widget.Visible));
+        var sign = (SpriteWidget)Field(overlays, "_start");
+        Assert.True(sign.Visible);
+        Assert.All(strips, b => Assert.Equal((sign.DrawPrio, true), (b.Widget.DrawPrio, b.Widget.Sequence > sign.Sequence)));   // 0x02153108
+        int x = strips.First(b => b.Right).Widget.X;
+        Step(s, 0); Step(s, 0);
+        Assert.Equal(x + 0x6000, strips.First(b => b.Right).Widget.X);       // 3 pixels a frame (0x021536D8)
     }
 
     [Fact]

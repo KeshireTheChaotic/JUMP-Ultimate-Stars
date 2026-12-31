@@ -63,8 +63,10 @@ public sealed class Mt19937
     public uint StateWord => _mt[0] ^ (uint)_left * 0x9E3779B1u;
 
     /// <summary>FUN_02031070.</summary>
+    public static Action? Drawn;
     public uint Next()
     {
+        Drawn?.Invoke();
         if (--_left == 0) Regenerate();
         uint y = _mt[_next++];
         y ^= y >> 11;

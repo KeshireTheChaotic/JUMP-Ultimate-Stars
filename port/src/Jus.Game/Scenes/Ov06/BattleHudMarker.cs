@@ -18,8 +18,8 @@ namespace Jus.Game.Scenes.Ov06;
 /// top = 0x18, or 10 when 0x40 &lt; x &lt; 0xD8), 8 (y &gt; 0xB8, y = 0xC0). On screen the marker sits at the
 /// character + (0, 8) and the rank at + (0, 0x16), or at + (0, 0) with 0x501004 for another player whose rank
 /// value is 0 (not symbol mode). Off screen the marker uses <see cref="BattleHudTables.MarkerEdges"/>[flags]
-/// (+0x20 when the character is more than 181 px from the screen centre, read from the assembly at
-/// 0x021688A4..0x021688C0) and the rank sits at the edge + (dx, dy). Rank value = battle work +0x4C + 4i
+/// (+0x20 when the character is more than 208 px from (128, 120), literal at
+/// 0x02168B84, compared at 0x021688A4..0x021688C0) and the rank sits at the edge + (dx, dy). Rank value = battle work +0x4C + 4i
 /// (0x501000 when 0x020AFEA0 = 9); symbol mode: +0x1C + 4i (0 hides both, 1 hides the second digit).</item>
 /// <item>Show/hide per player FUN_021685F0 / FUN_02168660 (all: FUN_02168590), the scale pulses
 /// FUN_021683B8 (1.5 ↔ 2.0, 16 frames each way) and FUN_021683E4 (back to 1.0 over 16 frames).</item>
@@ -29,6 +29,7 @@ public sealed class BattleHudMarker
 {
     public sealed class Player
     {
+        internal SpriteWidget? CornerTag { get; init; }
         public required SpriteWidget Marker { get; init; }          // +8
         public required SpriteWidget Rank { get; init; }            // +0xC
         public SpriteWidget? Second { get; init; }                  // +0x10
@@ -43,9 +44,19 @@ public sealed class BattleHudMarker
         internal int PulseScale = 0x1000, PulseCount;               // +0, +0x24
         internal int Pulse;                                         // 0 none, 1 grow, 2 shrink, 3 settle
         public int EdgeFlags { get; internal set; }
+        internal (int X, int Y) WorldPosition;
+
+        internal void FollowCamera(int dx, int dy)
+        {
+            if (!Present || Hidden || EdgeFlags != 0) return;
+            Marker.X += dx << 12;
+            Marker.Y += dy << 12;
+            Rank.X += dx << 12;
+            Rank.Y += dy << 12;
+        }
     }
 
-    private readonly Stage _stage = new();
+    private readonly Stage _stage = new() { StepsLast = true };
     private readonly Player[] _players;
     private readonly BattleHudTables _tables;
 
@@ -61,7 +72,7 @@ public sealed class BattleHudMarker
     /// <summary>0x020AFEA0 == 9: every rank sprite shows 0x501000.</summary>
     public bool Mode9 { get; set; }
 
-    public BattleHudMarker(IAssetSource assets, BattleHudTables tables, int count, bool team, bool symbolMode, int symbol)
+    public BattleHudMarker(IAssetSource assets, BattleHudTables tables, int count, bool team, bool symbolMode, int symbol, bool cornerTags = false)
     {
         _tables = tables;
         Team = team;
@@ -71,11 +82,14 @@ public sealed class BattleHudMarker
         var res = new ResourceManager(assets);
         res.Mount(team ? "battle/marker_t.aar" : "battle/marker_b.aar");
         res.Mount(symbolMode ? $"battle/symbol{symbol / 10 % 10}{symbol % 10}.aar" : "battle/rank.aar");
-        SpriteWidget Make(int bank, int motion, int prio)
+        SpriteWidget Make(int bank, int motion, int prio, ResourceManager? source = null)
         {
-            var b = new DstxBank(res.Read(bank, (byte)'@'), t => res.Read(t, (byte)'B'));
-            return new SpriteWidget(b, new AlmtMotionSet(res.Read(bank, (byte)'A')), motion) { DrawPrio = prio << 12 };
+            var archive = source ?? res;
+            var b = new DstxBank(archive.Read(bank, (byte)'@'), t => archive.Read(t, (byte)'B'));
+            return new SpriteWidget(b, new AlmtMotionSet(archive.Read(bank, (byte)'A')), motion) { DrawPrio = prio << 12 };
         }
+        var tags = cornerTags && team ? new ResourceManager(assets) : null;
+        tags?.Mount("battle/marker_b.aar");
         _players = new Player[count];
         for (int i = 0; i < count; i++)
         {
@@ -93,9 +107,18 @@ public sealed class BattleHudMarker
             _players[i] = new Player
             {
                 Marker = marker, Rank = rank, Second = second, Colour = colour,
+                CornerTag = cornerTags ? Make(0x500000, 0x500000 + i, 0x4C, tags) : null,
                 MarkerMotion = 0x500000 + colour, MarkerSet = 0x500000 + colour,
             };
         }
+    }
+
+    /// <summary>The widget's group: 1 &lt;&lt; its player (Battle_MarkerCreate, vfunc 0x94), so a blinded player sees only the own one.</summary>
+    public uint? Group(Widget w)
+    {
+        for (int i = 0; i < _players.Length; i++)
+            if (ReferenceEquals(_players[i].Marker, w) || ReferenceEquals(_players[i].Rank, w) || ReferenceEquals(_players[i].Second, w)) return 1u << i;
+        return null;
     }
 
     /// <summary>FUN_02168590(marker, show): show every player (except hidden ones) or hide all.</summary>
@@ -138,6 +161,15 @@ public sealed class BattleHudMarker
         _players[i].Present = true;
         _players[i].ScreenX = screenX;
         _players[i].ScreenY = screenY;
+    }
+
+    /// <summary>FUN_021686D8 hangs the marker and the rank of a player on the screen on the camera's world node (*(0x02172968) +4) and only
+    /// those at an edge on the screen itself: the first move on with the camera, which runs after the marker (0x99000 after 0x84000).
+    /// <paramref name="dx"/> / <paramref name="dy"/> = what the camera moved since <see cref="Update"/>, in pixels.</summary>
+    public void FollowCamera(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0) return;
+        foreach (var p in _players) p.FollowCamera(dx, dy);
     }
 
     /// <summary>One frame: FUN_021686D8, the marker widgets' pulse callbacks, the widgets.</summary>
@@ -191,7 +223,7 @@ public sealed class BattleHudMarker
             var edge = _tables.MarkerEdges[flags];
             p.MarkerMotion = edge.MotionBase + p.Colour;
             int dx = sx - 0x80, dy = sy - 0x78;
-            if (MathF.Sqrt(dx * dx + dy * dy) > 181.0f) p.MarkerMotion += 0x20;
+            if (MathF.Sqrt(dx * dx + dy * dy) > 208.0f) p.MarkerMotion += 0x20;
             p.Marker.SetPixelPosition(x, y);
             p.Rank.SetPixelPosition(x + edge.Dx, y + edge.Dy);
         }

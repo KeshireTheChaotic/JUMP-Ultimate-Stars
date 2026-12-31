@@ -150,6 +150,11 @@ public sealed class BattleCamera
         }
     }
 
+    /// <summary>FUN_021686D8 (0x021686F4..0x021687A4) tests marker edges against node B plus
+    /// (128,120). Quake displaces only node A (0x02151F34..0x02151FE8).</summary>
+    public (int X, int Y) MarkerPosition(int wx, int wy) =>
+        (wx + 0x80 + (NodeBX >> 12), wy + 0x78 + (NodeBY >> 12));
+
     /// <summary>Screen position (px) of a point given in node A's space (world px).</summary>
     public (int X, int Y) ToScreen(int wx, int wy) => (wx + (NodeAX >> 12), wy + (NodeAY >> 12));
 }

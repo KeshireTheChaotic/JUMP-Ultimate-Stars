@@ -127,6 +127,8 @@ public interface IBattleShotHost
     BattleEffect? EffectWidget(BattleObj? shooter, int id) => null;
     /// <summary>The hit-stop mask test for a task group (<see cref="BattleHitStop.Runs"/>); true outside a hit-stop.</summary>
     bool TaskRuns(uint group) => true;
+    /// <summary>0x02171098 (<see cref="BattleNoteBranch.TableAddress"/>), or null when the JUS tables lack it.</summary>
+    byte[]? NoteBranchTable => null;
     /// <summary>A data abort on the ARM9: <see cref="JusGame.Halt"/> (the game freezes).</summary>
     void Abort(string reason) => Log(reason);
     /// <summary>FUN_020836B4 → collision manager +0x10C = 0x0207E018: the stage cell at the point is clear (its kind has a
@@ -354,8 +356,7 @@ public sealed partial class BattleShotManager
     /// <item>Move +0x24 / +0x26 = speed · direction &gt;&gt; 8; FUN_0216EC88: gravity off unless record flag 4, +0x78 bit
     /// 0x4000000 cleared, record flag 0x100 → +0x26 bit 0x10, collision +0x40 |= 8.</item>
     /// </list>
-    /// The binder applies the motion's collision tracks at the motion task (as for the characters), so +0x38 has no record
-    /// bits yet here.
+    /// The motion start binds the collision tracks at once, so +0x38 has the record bits here and the shot can hit in this frame.
     /// </summary>
     private void Setup(BattleShot shot, BattleObj shooter, ref BattleShotArgs a)
     {
@@ -375,8 +376,7 @@ public sealed partial class BattleShotManager
             shot.Effect44 = shot.Rec.Effect14;
             shot.Effect = 0;
         }
-        // FUN_0216EB8C: the props are reset (FUN_0207A878; a new object has none set) and the motion plays at the node
-        // position; the node was created with that motion
+        PlayCreated(obj);                                                              // FUN_0216EB8C (the node was created with that motion)
         if ((a.Flags & 2) != 0)
         {
             shot.Shadow = MakeShadow(shooter, obj, a.Value18, a.FacingLeft);          // FUN_0216ECE4 → +0x48
@@ -698,7 +698,7 @@ public sealed partial class BattleShotManager
     private static void HitMotion(BattleObj obj, BattleShot s)
     {
         if ((s.Flags & 0x10) == 0) return;
-        (obj.Node as BattleShotNode)?.Play(s.Rec.Value18);
+        PlayOn(obj, s.Rec.Value18, false);
         s.Flags &= unchecked((ushort)~0x10);
     }
 
@@ -813,8 +813,17 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
     private int _starts;
     public Engine.Ov06CharaSprite Sprite => sprite;
     public Assets.AlmtMotionSet Motions => motions;
+    internal BattleGenerators? Generators { get; set; }
+
+    internal void StepGenerators(BattleEffects effects, BattleObj obj)
+    {
+        if (Generators is null || obj.Move is not { } move) return;
+        Generators.Evaluate(sprite.MotionId, _starts, sprite.Frame, (node, id) =>
+            BattleGenerators.Spawn(effects, node, id, () => (move.ShownX >> 8, move.ShownY >> 8), () => sprite.Flipped, TaskGroup));
+    }
     /// <summary>FUN_020282F4 / FUN_02028330: the motion does not advance while paused.</summary>
     public bool Paused { get; set; }
+    public bool Asleep => Paused;
     /// <summary>The motion object's ended flag (vfunc 0x68; vfunc 0x70 sets it, a new motion clears it).</summary>
     public bool Ended { get; set; }
     public bool FacingLeft => sprite.Flipped;
@@ -849,11 +858,14 @@ public sealed class BattleShotNode(Engine.Ov06CharaSprite sprite, Assets.AlmtMot
     /// <summary>FUN_02023700 alone: scale y; x keeps what the transform had — 1.0 when FUN_02023580 installs it (the ctor
     /// 0x0202A6B8 copies the base transform's vfuncs 0x34 / 0x38 = 0x0202A730 / 0x0202A73C, both 1.0).</summary>
     public void SetScaleY(int y) { sprite.ScaleX ??= 0x1000; sprite.ScaleY = y; }
+    public Action? TimeSet { get; set; }
+    /// <summary>vfunc 0xB8.</summary>
+    public void SetFrame(int frame) { if (sprite.SetFrame(frame)) TimeSet?.Invoke(); }
     /// <summary>Motion controller vfunc 0xEC (0x0201BFA0 → 0x0201F93C): jump to the Marker key with value n.</summary>
     public BattleMotionJump? JumpToMarker(int n)
     {
         var j = BattleNoteBranch.MarkerJump(motions, sprite.MotionId, n);
-        if (j is { } jj) sprite.SetFrame(jj.Frame, jj.CurrentOnly);
+        if (j is { } jj) { if (sprite.SetFrame(jj.Frame, jj.CurrentOnly)) TimeSet?.Invoke(); }
         return j;
     }
     /// <summary>FUN_0216E3D0 / 0x0216CB04: the node drawable's vfunc 0x10 with 0x8A000 before it is shown (FUN_0216C5F0

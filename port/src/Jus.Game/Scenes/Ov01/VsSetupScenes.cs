@@ -32,11 +32,24 @@ public sealed class VsStageSelectScene : ISceneTask
     private const int VisibleRows = 6, RowHeight = 0x18, ListY = 0x18;
     /// <summary>Its scroll bar 0x02161170 with the thumb 0x02161358, hidden while all rows fit (vfunc 0x1A8(1)).</summary>
     private readonly ScrollBar _scrollBar = new(0x90, 0xC, 0x20) { X = 0x100, Y = ListY + 4, Box = (-0xF, 0, 0, 0x90), ThumbBox = (-0xF, 0, 0, 0x20) };
-    private bool _newPreview;
     private bool _scrollPreview,_staticPreview;
+    /// <summary>The view's own task (StageView +0): idle, the wait 0x021C3A24, the way to black 0x021C3910 (its two frames without a stage
+    /// counted by <see cref="_unloaded"/>) and the way back 0x021C44EC.</summary>
+    private enum Change { None, Wait, Out, In }
+    private Change _change;                                     // not None = +0xA9 bit 0
+    private bool _changeAgain;                                  // +0xA9 bit 1: another stage since the last one was loaded
+    private bool _camera = true;                                // +0xA9 bit 3: the list's page, with the title and the camera's path
+    private int _wait, _dark, _unloaded;                        // +0xA4, -(+0xA6)
+    private int _shownStage = -1;                               // the stage loaded last (0x021C3BA8)
+    private bool _started;                                      // +0xB2 bit 2 clear
     private readonly SpriteActor _stageHeader;
+    /// <summary>The "new" mark 0x800009 (16 frames, two pictures); all rows are made at once, so they blink together.</summary>
+    private readonly SpriteActor _newMark;
     private readonly PaletteAnimation _cursorPulse;
-    private int _slide=256,_titleFrame;
+    private int _slide=256;
+    /// <summary>The time of the title's motion 0 (0x021C2B58), -1 = stopped at x 0x100.</summary>
+    private int _titleFrame;
+    private const int TitleOut = 0xF8, TitleEnd = 0x100;
     private readonly bool _group, _wifi;                        // +0xAC = 1 / 2 or 3
     private readonly Ov05.Ov05MessageWindow? _window;           // +0x40
     private readonly SelectStandbyBar? _bar;                    // +0x3C
@@ -83,6 +96,7 @@ public sealed class VsStageSelectScene : ISceneTask
         _title = VsSceneArt.Bank(res, 0x810000);
         _objects = VsSceneArt.Bank(res, 0x800000);
         _stageHeader=new SpriteActor(_objects.Bank,_objects.Motions,_group?0x800001:0x800000){X=128,Y=0};
+        _newMark=new SpriteActor(_objects.Bank,_objects.Motions,0x800009);
         _cursorPulse=new PaletteAnimation(_objects.Bank.Texture,0x11,3,5){P16=0x8df,P18=0,P1A=30,Flags1C=1};
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
@@ -109,20 +123,67 @@ public sealed class VsStageSelectScene : ISceneTask
         }
         // the list calls 0x02161D94 for its first row, then while the start row is set (vfunc 0x1A0, vfunc 0x198)
         _rows.Count = _unlocked.Length;
-        _rows.Moved = () => { _newPreview = true; SendStage(SelectedStage); };
+        _rows.Moved = () => { if (_started) ChangeStage(); SendStage(SelectedStage); };
         if (_unlocked.Length > 0) _rows.SetRow(0);
         if (_unlocked.Length > 0) _rows.Start(saved >= 0 ? saved : _unlocked.Length - 1);
         _rows.KeySound = () => game.Platform.Sound.PlayEffect(0x78, 3);                 // 0x02161458
         SetPreview();
+        _started = true;
         game.PlayMusic(0x2F, 0);
         game.Fade.Start(FadeKind.FromBlack, 1);
     }
 
+    /// <summary>ALNodeImp::Create 0x021C3BA8: the chosen stage's preview, title and icon.</summary>
     private void SetPreview()
     {
-        _newPreview = false;
-        _titleFrame=0;_previewStage = new Stage();
-        _preview = SelectedStage < 0 ? null : new StageViewPreview(_game, _previewStage, SelectedStage,_staticPreview);
+        _shownStage = SelectedStage;
+        _previewStage = new Stage();
+        _preview = _shownStage < 0 ? null : new StageViewPreview(_game, _previewStage, _shownStage, _staticPreview);
+        if (!_camera) _preview?.PauseCamera();                  // 0x021C3BA8 starts its task only with bit 3; 0x021C3910
+    }
+
+    /// <summary>FUN_021C3430: the preview changes to the row chosen; each new row starts the wait again.</summary>
+    private void ChangeStage()
+    {
+        if (_change == Change.None) _change = Change.Wait;
+        _changeAgain = true;
+        _wait = 0;
+        _preview?.StopScroll();                                 // the wait takes the place of the scroll task 0x021C3AA8
+    }
+
+    private void StepChange()
+    {
+        switch (_change)
+        {
+            case Change.Wait:                                   // 0x021C3A24 (its part for +0xA6 < 0 is never reached: the way back ends at 0)
+                if (++_wait > 0x10) { _change = Change.Out; _dark = 0; }
+                break;
+            case Change.Out when _unloaded == 0:                // 0x021C3910
+                _dark += 4;
+                if (_dark > 0xF)
+                {
+                    _preview = null;                            // FUN_021C4728, then two frames
+                    _previewStage = new Stage();
+                    _unloaded = 2;
+                }
+                break;
+            case Change.Out:
+                if (--_unloaded > 0) break;
+                _titleFrame = -1;                               // vfunc 0x70, x = 0x100
+                SetPreview();
+                _changeAgain = false;
+                _dark = 0x10;
+                _change = Change.In;
+                break;
+            case Change.In:                                     // 0x021C44EC
+                _dark -= 4;
+                if (_changeAgain) { _change = Change.Out; break; }
+                if (_dark > 0) break;
+                _change = Change.None;
+                if (_camera) _titleFrame = 0;
+                else _preview?.EnterScroll();                   // the task 0x021C3AA8 again
+                break;
+        }
     }
 
     private void Choose(int row)
@@ -170,9 +231,13 @@ public sealed class VsStageSelectScene : ISceneTask
         _game.Platform.Sound.PlayEffect(0x78, 0);
     }
 
-    /// <summary>0x021617F0.</summary>
+    /// <summary>0x021617F0. FUN_021C35FC and FUN_021C3564 wait in it until the preview's change is over, the first with the camera
+    /// already stopped.</summary>
     private void SwapScreens()
     {
+        if (_toPreview) { _camera = false; _preview?.PauseCamera(); }
+        if (_change != Change.None) return;
+        _camera = !_toPreview;
         _scrollPreview = _toPreview;
         if (_toPreview) _preview?.EnterScroll();
         else
@@ -226,7 +291,8 @@ public sealed class VsStageSelectScene : ISceneTask
         _window?.Update();
         _disconnect?.Update();
         _bar?.Update();
-        _frames++;_slide=Math.Max(0,_slide-32);_titleFrame++;_stageHeader.Update();_cursorPulse.Update();
+        _frames++;_slide=Math.Max(0,_slide-32);if(_titleFrame>=0&&_titleFrame<TitleEnd)_titleFrame++;_stageHeader.Update();_newMark.Update();_cursorPulse.Update();
+        StepChange();                                           // before the list and the buttons (melonDS: the wait counts from the next frame)
         if (_phase == 0)
         {
             if (_game.Fade.Step()) _phase = 1;
@@ -267,7 +333,6 @@ public sealed class VsStageSelectScene : ISceneTask
                 }
             }
         }
-        if (_newPreview) SetPreview();
         _scrollBar.Place(_rows.Top, _rows.Count, VisibleRows);
         _preview?.Update(input);
         _previewStage.Update();
@@ -284,7 +349,7 @@ public sealed class VsStageSelectScene : ISceneTask
             var b = _records[i];
             if (i == 3 && _wifi) continue;
             if ((input.Trigger & b.Key) != 0) return i;
-            if ((i <= 3 || !_group) && input.TouchEdge() && input.TouchX >= b.X - 0x30 && input.TouchX <= b.X && input.TouchY >= b.Y - 0x10)
+            if ((i <= 3 || !_group) && input.TouchEdge() && input.TouchX >= b.X - 0x30 && input.TouchX < b.X && input.TouchY >= b.Y - 0x10)
                 return i;
         }
         return -1;
@@ -303,8 +368,9 @@ public sealed class VsStageSelectScene : ISceneTask
 
     private void ToggleSmallMap()
     {
-        _staticPreview=!_staticPreview;SetPreview();
-        if(_scrollPreview)_preview?.EnterScroll();
+        _staticPreview = !_staticPreview;
+        ChangeStage();                                          // FUN_021C3508: the wait is over at once
+        _wait = 0xF0;
         _game.Platform.Sound.PlayEffect(0x78,0);
     }
 
@@ -328,15 +394,17 @@ public sealed class VsStageSelectScene : ISceneTask
         previewScreen.Clear(0xFF000000);
         _preview?.DrawLayers(previewScreen);
         _previewStage.Draw(previewScreen);
-        if (SelectedStage >= 0 && !_scrollPreview)
+        if (_shownStage >= 0 && !_scrollPreview && _titleFrame is >= 0 and < TitleEnd)
         {
-            int x=Math.Max(0,256-_titleFrame*32);
+            // motion 0: x 0x100 at frame 0, 0 at 8 and 0xF8, 0x100 at 0x100, linear
+            int x = _titleFrame < 8 ? 256 - _titleFrame * 32 : _titleFrame > TitleOut ? (_titleFrame - TitleOut) * 32 : 0;
             VsSceneArt.Draw(_title, _group ? 0x810002 : 0x810001, 128+x, 0, previewScreen);   // 0x021C2B58 with 2 / 1
-            VsSceneArt.Draw(_icons, Icon(SelectedStage), 14+x, 17, previewScreen);
-            VsSceneArt.Text(_font, Name(SelectedStage), previewScreen, 24+x, 10, _group ? 10 : 4);
+            VsSceneArt.Draw(_icons, Icon(_shownStage), 14+x, 17, previewScreen);
+            VsSceneArt.Text(_font, Name(_shownStage), previewScreen, 24+x, 10, _group ? 10 : 4);
         }
-        _info.ScrollX=-(_frames>>2);_info.ScrollY=_frames>>2;_info.Draw(listScreen);
+        _info.ScrollX=-(_frames + 1 >> 2);_info.ScrollY=_frames + 1 >> 2;_info.Draw(listScreen);
         if(_scrollPreview) { DrawButton(1, previewScreen); DrawButton(2, previewScreen); }
+        DsDisplay.DimGroup(previewScreen, _dark);              // FUN_021C39F8: every layer of the main engine (0x3F) darker
         int gx=_slide;
         _list.DrawAt(listScreen,gx,0,0x1C,0xAC,0,0xFF);           // BG2 only inside window 0 (0x02161470)
         _frame.DrawAt(listScreen,gx,0);
@@ -346,12 +414,15 @@ public sealed class VsStageSelectScene : ISceneTask
             int i=_rows.Top+r,id=_unlocked[i],y=ListY+r*RowHeight;
             if(i==_rows.Row)VsSceneArt.Draw(_objects,0x800002,132+gx,y+16,listScreen);
             int x=10+gx,ty=y+10;                                // the texts' margin (10, 10); the glyphs' boxes at 0x021CB4D4's calls
-            if((_game.Globals.Save.Image.Data[0x9E4+id/8]&(1<<(id%8)))!=0)
-                VsSceneArt.Draw(_objects,0x800009,x+5,ty+6,listScreen);
-            int a=(sbyte)_names[id*8+5],b=(sbyte)_names[id*8+6];
-            if(a is >=0 and <3)VsSceneArt.Draw(_objects,0x80000A+a,x+0xD6,ty+5,listScreen);
-            if(b is >=0 and <3)VsSceneArt.Draw(_objects,0x80000D+b,x+0xBE,ty+6,listScreen);
+            int shape=(sbyte)_names[id*8+5],size=(sbyte)_names[id*8+6];      // glyphs 0xF1A0 + FUN_020751B4, 0xF190 + FUN_020751C4
+            if(size is >=0 and <3)VsSceneArt.Draw(_objects,0x80000A+size,x+0xD6,ty+5,listScreen);
+            if(shape is >=0 and <3)VsSceneArt.Draw(_objects,0x80000D+shape,x+0xBE,ty+6,listScreen);
             VsSceneArt.Draw(_icons,Icon(id),x+5,ty+6,listScreen);
+            if((_game.Globals.Save.Image.Data[0x9E4+id/8]&(1<<(id%8)))!=0)   // glyph 0xF180, DrawPrio 0xA1: in front of the icon's 0xA2
+            {
+                (_newMark.X,_newMark.Y)=(x+5,ty+6);
+                _newMark.Draw(listScreen);
+            }
             VsSceneArt.Text(_font,Name(id),listScreen,x+19,ty,0);
         }
         if (_scrollBar.Visible)
@@ -391,6 +462,7 @@ public sealed class VsRuleSelectScene : ISceneTask
     private readonly ResourceManager _deckRes;
     private readonly TileBackground _info, _rules;
     private readonly (DstxBank Bank, AlmtMotionSet Motions) _bank, _buttons;
+    private readonly (DstxBank Bank, AlmtMotionSet Motions) _slotTags;
     private readonly PadRepeat _repeat = new();
     private int _phase, _frames, _exit;
     private int _focus = 2;
@@ -423,12 +495,19 @@ public sealed class VsRuleSelectScene : ISceneTask
         (236,160,13,9,16,4,0x3D,21), (207,112,14,6,8,12,0x3C,17),
         (207,136,15,11,9,13,0x3C,17), (207,160,16,12,10,3,0x3C,17),
         (104,112,8,5,11,15,0x3B,18), (104,136,9,14,12,16,0x3B,18),
-        (104,160,10,15,13,2,0x3B,18)
+        (104,160,10,15,13,2,0x3B,18),
+        // Native offline slot switches to the left of the three deck widgets.
+        (17,112,8,5,14,18,0x3D,17), (17,136,9,17,15,19,0x3D,17), (17,160,10,18,16,2,0x3D,17)
     ];
     public bool Finished { get; private set; }
     public bool InputEnabled => _phase == 1 && !_locked && _steps is null;
     public int Focus => _focus;
     public int CpuCount => _raw[0x33];
+    // Offline VS uses the original opponent deck rows (0x021641B8), including their selection flow.
+    private bool OfflineVs => !Group && !Training && !_game.Comm.Wrappers.IsActive;
+    private int LocalPlayers => OfflineVs ? _game.LocalPlay.Players : 1;
+    private int MinimumSlots => OfflineVs ? _game.LocalPlay.RequiredSlots : 1;
+    private bool LocalSlot(int slot) => OfflineVs && _game.LocalPlay.IsPlayer(slot);
     public SelectStandbyBar? Bar => _bar;
 
     private int Total => _game.Globals.Battle.I32(0);
@@ -450,6 +529,11 @@ public sealed class VsRuleSelectScene : ISceneTask
         _info = VsSceneArt.Background(res, "info/bg", Group ? "commu/com_bg.ncl" : "JArena/arena_bg.ncl");
         _rules = VsSceneArt.Background(res, "ruleselect/rule_sel00", Group ? "ruleselect/rule_t_sel00.ncl" : null);
         _bank = VsSceneArt.Bank(res, 0x850000);
+        if (OfflineVs)
+        {
+            res.Mount("battle/marker_b.aar");
+            _slotTags = VsSceneArt.Bank(res, 0x500000);
+        }
         _buttons = VsSceneArt.Bank(res, 0x510000);
         _font = AlftFont.Load(p.Assets, "font/jskfont.aft");
         _nameFont = AlftFont.Load(p.Assets, "font/DSFont.aft");
@@ -505,6 +589,7 @@ public sealed class VsRuleSelectScene : ISceneTask
     /// <summary>0x02163EE4.</summary>
     private void SetCount(int cpu)
     {
+        cpu = Math.Max(cpu, MinimumSlots - 1);
         _raw[0x33] = (byte)cpu;
         BitConverter.TryWriteBytes(_raw.AsSpan(0), Humans + cpu);
         CheckTeams();
@@ -533,8 +618,9 @@ public sealed class VsRuleSelectScene : ISceneTask
         2 or 3 => !Training,
         7 => Total > 2 && Mode != 6,
         >=8 and <=10 => Total > 2 && Mode != 6 && _raw[0x2D] != 0 && id - 7 < Total,
-        >=11 and <=13 => id - 10 >= Humans && id - 10 < Total,
+        >=11 and <=13 => id - 10 >= Humans && id - 10 < Total && !LocalSlot(id - 10),
         >=14 and <=16 => id - 13 >= Humans && id - 13 < Total,
+        >=17 and <=19 => OfflineVs && id - 16 < Total,
         _ => true
     };
 
@@ -544,7 +630,9 @@ public sealed class VsRuleSelectScene : ISceneTask
         var w = Widgets[id];
         return dir switch
         {
+            0 when OfflineVs && id is >= 14 and <= 16 => id + 3,
             0 => w.L,
+            2 when OfflineVs && id is >= 8 and <= 10 => id + 9,
             1 => Training && id is 5 or 6 ? 4 : w.U,
             2 => w.R,
             _ when id == 10 && WiFi => 3,
@@ -601,6 +689,9 @@ public sealed class VsRuleSelectScene : ISceneTask
                 int slot = _focus - 10;
                 _raw[0x34 + slot] = Levels[(Array.IndexOf(Levels,_raw[0x34 + slot])+1)%3];
                 if (_sends) comm.SendCpuLevel(slot, _raw[0x34 + slot]);
+                break;
+            case >=17 and <=19:
+                _game.LocalPlay.TogglePlayer(_focus - 16);
                 break;
             case >=14 and <=16:
                 if (_disconnect is not null && !_disconnect.TryFinish()) return;
@@ -725,6 +816,8 @@ public sealed class VsRuleSelectScene : ISceneTask
     {
         if (Finished) return;
         var input = _game.Platform.Input;
+        if (Total < MinimumSlots) SetCount(MinimumSlots - 1);
+        if (OfflineVs && !Enabled(_focus)) FocusOn(4);
         _repeat.Update(input); _frames++;_ruleHeader.Update();_confirm.Update();_focusPulse.Update();
         foreach (var s in _sparks) s.Update();
         _window.Update();
@@ -770,6 +863,7 @@ public sealed class VsRuleSelectScene : ISceneTask
             for (int i = 0; i < Widgets.Length; i++)
             {
                 if (!Enabled(i) || !Hit(i, input.TouchX, input.TouchY)) continue;
+                if (i >= 17) { FocusOn(i); Decide(); return; }
                 switch (NativeTouch.Dispatch(input, true, i == _focus, i < 2))
                 {
                     case TouchDispatch.Focus: FocusOn(i); break;
@@ -787,7 +881,7 @@ public sealed class VsRuleSelectScene : ISceneTask
     {
         var (l, t, r, b) = id switch
         {
-            0 => (-48, -16, 0, 0), 1 => (-128, -12, 0, 12), 2 => (-24, -8, 24, 8), <= 13 => (-16, -8, 16, 8), _ => (-72, -8, 72, 8)
+            0 => (-48, -16, 0, 0), 1 => (-128, -12, 0, 12), 2 => (-24, -8, 24, 8), <= 13 => (-16, -8, 16, 8), >= 17 => (-14, -10, 15, 10), _ => (-72, -8, 72, 8)
         };
         x -= Widgets[id].X; y -= Widgets[id].Y;
         return x >= l && x < r && y >= t && y < b;
@@ -827,7 +921,13 @@ public sealed class VsRuleSelectScene : ISceneTask
         var p = _game.Platform;
         var screen = p.BottomScreen;
         _help.Draw(p.TopScreen);
-        _info.ScrollX = -(_frames >> 2); _info.ScrollY = _frames >> 2;
+        void Label(IScreen target, int x, int y, int width, string label)
+        {
+            var text = new TextCanvas(_font, width, 16);
+            text.Print(label);
+            text.Draw(target, x, y);
+        }
+        _info.ScrollX = -(_frames + 1 >> 2); _info.ScrollY = _frames + 1 >> 2;
         _info.Draw(screen);
         int gx = Math.Min(0, -256 + 32 * _frames);                     // the widget +0x7C comes in, 8 frames
         _rules.DrawAt(screen, gx, 0);
@@ -865,7 +965,34 @@ public sealed class VsRuleSelectScene : ISceneTask
             _sparks[i].Draw(screen);
         }
         if (gx == 0) _confirm.Draw(screen);
+        if (LocalPlayers > 1)
+        {
+            for (int i = 1; i < total; i++)
+            {
+                if (!LocalSlot(i)) continue;
+                var level = Widgets[10 + i];
+                Gfx.Fill(screen, gx + 4, level.Y - 8, 26, 16, 0xFF172232);
+                VsSceneArt.Draw(_slotTags, 0x500000 + i, gx + 17, level.Y, screen);
+                Gfx.Fill(screen, level.X + gx - 15, level.Y - 7, 30, 14, 0xFF172232);
+                Label(screen, level.X + gx - 9, level.Y - 8, 25, "Pad");
+            }
+            Gfx.Fill(screen, gx + 178, 24, 75, 16, 0xFF172232);
+            Label(screen, gx + 182, 24, 68, $"{Total} fighters");
+        }
         var w = Widgets[_focus];
+        if (_focus >= 17)
+        {
+            int slot = _focus - 16;
+            Gfx.Fill(p.TopScreen, 14, 128, 226, 48, 0xFF000000);
+            Label(p.TopScreen, 16, 130, 222, $"Switch {slot + 1}P to {(LocalSlot(slot) ? "computer" : "player")}");
+            Label(p.TopScreen, 16, 146, 222, $"Players  {LocalPlayers}     CPU  {Total - LocalPlayers}");
+        }
+        else if (OfflineVs && _focus == 4)
+        {
+            Gfx.Fill(p.TopScreen, 14, 128, 226, 48, 0xFF000000);
+            Label(p.TopScreen, 16, 130, 222, "Choose the number of fighters.");
+            Label(p.TopScreen, 16, 146, 222, "Select a tag to switch control.");
+        }
         S(0x850000 + w.Motion,w.X,w.Y);
         _bar?.Draw(screen);
         if (gx == 0 && !WiFi) VsSceneArt.Draw(_buttons,0x510000,256,192,screen);

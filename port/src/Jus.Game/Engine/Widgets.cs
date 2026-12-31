@@ -42,6 +42,9 @@ public class Widget
     /// creation, again when DrawPrio changes (FUN_02014DC4) and when the widget becomes visible (FUN_02014AE0).</summary>
     public long Sequence { get; private set; } = Interlocked.Increment(ref _sequence);
     public Widget? Parent { get; private set; }
+    private bool _stepsLast;
+    /// <summary>The stage is updated after the logic of the frame (<see cref="SpriteActor.StepsLast"/>); set on its root.</summary>
+    public bool StepsLast { get => _stepsLast || Parent is { StepsLast: true }; set => _stepsLast = value; }
     public IReadOnlyList<Widget> Children => _children;
     public IReadOnlyList<Tween> Controllers => _controllers;
 
@@ -76,8 +79,11 @@ public class Widget
         }
     }
     public int Layer { get; set; }
-    /// <summary>Touch box relative to the widget's world position, in pixels, inclusive (ALCollision box).</summary>
+    /// <summary>Touch box relative to the widget's world position, in pixels: left and top belong to it, right and bottom do not
+    /// (ALCollisionImp::vfunc_22 0x021B1398).</summary>
     public (int X0, int Y0, int X1, int Y1)? TouchBox { get; set; }
+    /// <summary>Radius of a round touch area in pixels, 0 = none (the circle class of 0x021B0F78, test 0x021B1028).</summary>
+    public int TouchRadius { get; set; }
     /// <summary>Per-frame callback (the widget's update function pointer, e.g. TopMenu's galaxy parent 0x02155890).</summary>
     public Action<Widget>? OnUpdate { get; set; }
     /// <summary>Set by <see cref="Destroy"/>; the stage drops the widget at the end of the frame.</summary>
@@ -148,6 +154,7 @@ public class Widget
             for (int i = 0; i < _controllers.Count; i++)
             {
                 var c = _controllers[i];
+                if (c.TakeMadeWithScene() && !StepsLast) c.Step();
                 c.Step();
                 if (c.Destroyed) { _controllers.RemoveAt(i); i--; }
             }
@@ -170,10 +177,20 @@ public class Widget
 
     public bool Contains(int px, int py)
     {
-        if (TouchBox is not { } b) return false;
-        var (x, y) = WorldPosition;
-        int dx = px - (x >> 12), dy = py - (y >> 12);
-        return dx >= b.X0 && dx <= b.X1 && dy >= b.Y0 && dy <= b.Y1;
+        if (TouchRadius > 0)
+        {
+            var (cx, cy) = WorldPosition;
+            long dx = ((long)px << 12) - cx, dy = ((long)py << 12) - cy, r = (long)TouchRadius << 12;
+            return dx * dx + dy * dy < r * r;
+        }
+        return TouchBox is { } b && InBox(px, py, WorldPosition, b);
+    }
+
+    /// <summary>0x021B1398: the pen (whole pixels) in a box at a 20.12 position, right and bottom edge excluded.</summary>
+    public static bool InBox(int px, int py, (int X, int Y) at, (int X0, int Y0, int X1, int Y1) b)
+    {
+        int x = (px << 12) - at.X, y = (py << 12) - at.Y;
+        return x >= b.X0 << 12 && x < b.X1 << 12 && y >= b.Y0 << 12 && y < b.Y1 << 12;
     }
 }
 
@@ -193,7 +210,7 @@ public sealed class SpriteWidget(DstxBank bank, AlmtMotionSet motions, int motio
     public override IAlMotion? Motion => (IAlMotion?)DynamicMotions ?? (_player ??= new SpriteMotionPlayer(Actor));
 
     /// <summary>The motion step (the update 0x021B54C4 follows in <see cref="Widget.Tick"/>).</summary>
-    protected override void Step() => Actor.Update();
+    protected override void Step() { Actor.StepsLast = StepsLast; Actor.Update(); }
 
     public override void Draw(IScreen screen)
     {
@@ -274,6 +291,13 @@ public sealed class Tween
 
     public IReadOnlyList<int> Value => _value;
 
+    /// <summary>Set while a scene is created (jus_Scene_Update 0x0206E1DC). A scene's task runs for the first time in the frame after
+    /// that, but its controllers (0x020A1094, 0xC0000) already in the same one. The port runs the scene at once, so the controllers made
+    /// with it take two steps in its first frame (compared in melonDS, 2026-12-31: the info/bg picture against the signs).</summary>
+    [ThreadStatic] internal static bool SceneStarting;
+    private bool _madeWithScene = SceneStarting;
+    internal bool TakeMadeWithScene() { bool made = _madeWithScene; _madeWithScene = false; return made; }
+
     public void Step()
     {
         if (!Running || Destroyed) return;
@@ -330,6 +354,8 @@ public sealed class Tween
 public sealed class Stage
 {
     public Widget Root { get; } = new();
+    /// <summary>Set where <see cref="Update"/> runs after the logic that starts motions (<see cref="SpriteActor.StepsLast"/>).</summary>
+    public bool StepsLast { get => Root.StepsLast; init => Root.StepsLast = value; }
 
     public T Add<T>(T widget) where T : Widget => Root.Add(widget);
 

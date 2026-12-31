@@ -114,7 +114,7 @@ public sealed class SceneDirector
             if (G.Save.AutoSaveRequested && D.AutoSavePending)
             {
                 CurrentOverlay = 1;                                // jus_Overlay_SelectScene(1): AutoSaveLoad is in ov01
-                Current = _createAutoSave(this, D.AutoSaveArg);
+                Current = Start(() => _createAutoSave(this, D.AutoSaveArg));
                 SceneCreated?.Invoke(null);
             }
             else
@@ -122,11 +122,18 @@ public sealed class SceneDirector
                 D.AutoSavePending = false;
                 var info = SceneTable.All[D.SceneId];
                 if (info.Overlay >= 0) CurrentOverlay = info.Overlay;
-                Current = _createScene(this, info.Id);
+                Current = Start(() => _createScene(this, info.Id));
                 D.SceneChangeRequested = false;
                 SceneCreated?.Invoke(info.Id);
             }
         }
+    }
+
+    private static T Start<T>(Func<T> create)
+    {
+        Engine.Tween.SceneStarting = true;
+        try { return create(); }
+        finally { Engine.Tween.SceneStarting = false; }
     }
 
     /// <summary>FUN_0206e524(go, scene, next, back, arg): set a scene's navigation parameters

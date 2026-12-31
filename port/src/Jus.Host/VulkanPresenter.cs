@@ -13,10 +13,13 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
 {
     private const int W = IScreen.Width, H = IScreen.Height * 2;
     private readonly nint _hwnd, _instance, _phys, _device, _queue, _cmd;
-    private readonly ulong _surface, _pool, _staging, _stagingMem, _src, _srcMem, _readback, _readbackMem;
+    private readonly ulong _surface, _pool, _staging, _stagingMem, _src, _srcMem;
+    private ulong _readback, _readbackMem;
+    private int _readbackPixels;
     private readonly ulong _imageReady, _renderDone, _fence;
     private readonly uint _family;
-    private readonly uint* _mapped, _readbackMapped;
+    private readonly uint* _mapped;
+    private uint* _readbackMapped;
     private ulong _swapchain;
     private ulong[] _images = [];
     private int _sw, _sh;
@@ -85,31 +88,47 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
         Check(vkAllocateCommandBuffers(_device, &cai, &cmd), "vkAllocateCommandBuffers");
         _cmd = cmd;
 
-        (_staging, _stagingMem, nint mapped) = HostBuffer(W * H * 4);
+        (_staging, _stagingMem, nint mapped) = HostBuffer(PresenterFactory.AtlasPixels * 4);
         _mapped = (uint*)mapped;
-        (_src, _srcMem) = DeviceImage(W, H);
+        (_src, _srcMem) = DeviceImage(PresenterFactory.AtlasWidth, PresenterFactory.AtlasHeight);
         var semi = new VkSemaphoreCreateInfo { sType = 9 };
         Check(vkCreateSemaphore(_device, &semi, null, out _imageReady), "vkCreateSemaphore");
         Check(vkCreateSemaphore(_device, &semi, null, out _renderDone), "vkCreateSemaphore");
         var fci = new VkFenceCreateInfo { sType = 8, flags = 1 };
         Check(vkCreateFence(_device, &fci, null, out _fence), "vkCreateFence");
-        (_readback, _readbackMem, nint rbMapped) = HostBuffer(4096 * 4096 * 4 / 16);   // up to ~2048x2048 captures
-        _readbackMapped = (uint*)rbMapped;
+        EnsureReadback(W * H);
         CreateSwapchain();
+    }
+
+    // ReadFinished normally needs only a DS screen pair. Grow after waiting on the
+    // previous frame's fence so a large capture never overwrites a smaller buffer.
+    private void EnsureReadback(int pixels)
+    {
+        if (pixels <= _readbackPixels) return;
+        var (buffer, memory, address) = HostBuffer(4L * pixels);
+        if (_readback != 0)
+        {
+            vkDestroyBuffer(_device, _readback, null);
+            vkFreeMemory(_device, _readbackMem, null);
+        }
+        _readback = buffer;
+        _readbackMem = memory;
+        _readbackMapped = (uint*)address;
+        _readbackPixels = pixels;
     }
 
     public void CaptureNext(string path) => _capture = path;
 
-    public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom)
+    public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom, ReadOnlySpan<uint> right = default)
     {
         ulong fence = _fence;
         vkWaitForFences(_device, 1, &fence, 1, ulong.MaxValue);
-        PresenterFactory.Stack(top, bottom, new Span<uint>(_mapped, W * H));
-        Show(drawn: false);
+        PresenterFactory.Stack(top, bottom, right, new Span<uint>(_mapped, PresenterFactory.AtlasPixels));
+        Show(drawn: false, top.Length == W * H / 2 ? 1 : 2, panorama: !right.IsEmpty);
     }
 
     /// <summary>Shows the uploaded screens, or those drawn on the card.</summary>
-    private void Show(bool drawn)
+    private void Show(bool drawn, int scale, int[]? quadrants = null, bool panorama = false)
     {
         Win32.GetClientRect(_hwnd, out var rc);
         bool shown = rc.right > 0 && rc.bottom > 0;                                // not minimised
@@ -125,9 +144,9 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
         vkResetFences(_device, 1, &fence);
         ulong dst = _images[index];
         int sw = _sw, sh = _sh;
-        var (x, y, w, h) = PresenterFactory.Layout(sw, sh);
+        var layout = PresenterFactory.Layout(sw, sh, scale, panorama);
         string? capture = _capture;
-        bool canCapture = capture is not null && (long)_sw * _sh * 4 <= 4096L * 4096 * 4 / 16;
+        if (capture is not null) EnsureReadback(checked(sw * sh));
 
         vkResetCommandBuffer(_cmd, 0);
         var begin = new VkCommandBufferBeginInfo { sType = 42, flags = 1 };
@@ -135,8 +154,17 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
         if (drawn) Record();
         // staging or layer buffer → source image
         Barrier(_src, _srcInitialised ? 6 : 0, 7, 0x1000, 0x1000);
-        var copy = new VkBufferImageCopy { imageSubresource = Color(), imageExtent = new(W, H, 1) };
-        vkCmdCopyBufferToImage(_cmd, drawn ? _layers : _staging, _src, 7, 1, &copy);
+        for (int i = 0; i < (quadrants?.Length ?? 1); i++)
+        {
+            var copy = new VkBufferImageCopy
+            {
+                imageSubresource = Color(),
+                imageExtent = quadrants is null ? new((uint)(W * scale), (uint)(IScreen.Height * scale * (panorama ? 3 : 2)), 1) : new(W, H / 2, 1),
+                imageOffset = new(i % scale * W, i / scale * (H / 2), 0),
+                bufferOffset = (ulong)(quadrants?[i] ?? 0) * W * (H / 2) * 4
+            };
+            vkCmdCopyBufferToImage(_cmd, drawn ? _layers : _staging, _src, 7, 1, &copy);
+        }
         Barrier(_src, 7, 6, 0x1000, 0x1000);
         _srcInitialised = true;
         // clear the swap-chain image, blit the screens into the layout rectangle
@@ -145,13 +173,18 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
         var range = new VkImageSubresourceRange { aspectMask = 1, levelCount = 1, layerCount = 1 };
         vkCmdClearColorImage(_cmd, dst, 7, &black, 1, &range);
         Barrier(dst, 7, 7, 0x1000, 0x1000);
-        var blit = new VkImageBlit
+        for (int i = 0; i < layout.Count; i++)
         {
-            srcSubresource = Color(), src0 = new(0, 0, 0), src1 = new(W, H, 1),
-            dstSubresource = Color(), dst0 = new(x, y, 0), dst1 = new(x + w, y + 2 * h, 1),
-        };
-        vkCmdBlitImage(_cmd, _src, 6, dst, 7, 1, &blit, 0 /* nearest */);
-        if (canCapture)
+            var rect = layout[i];
+            var blit = new VkImageBlit
+            {
+                srcSubresource = Color(), src0 = new(rect.SourceX, rect.SourceY, 0),
+                src1 = new(rect.SourceX + rect.SourceW, rect.SourceY + rect.SourceH, 1),
+                dstSubresource = Color(), dst0 = new(rect.X, rect.Y, 0), dst1 = new(rect.Right, rect.Bottom, 1),
+            };
+            vkCmdBlitImage(_cmd, _src, 6, dst, 7, 1, &blit, 0 /* nearest */);
+        }
+        if (capture is not null)
         {
             Barrier(dst, 7, 6, 0x1000, 0x1000);
             var back = new VkBufferImageCopy { imageSubresource = Color(), imageExtent = new((uint)sw, (uint)sh, 1) };
@@ -172,7 +205,7 @@ internal sealed unsafe partial class VulkanPresenter : IDrawingPresenter
             swapchainCount = 1, pSwapchains = &swapchain, pImageIndices = &index };
         r = vkQueuePresentKHR(_queue, &present);
         if (r == -1000001004 || r == 1000001003) _sw = -1;                         // rebuild next frame
-        if (canCapture)
+        if (capture is not null)
         {
             vkWaitForFences(_device, 1, &fence, 1, ulong.MaxValue);
             Bmp.Write(capture!, new ReadOnlySpan<uint>(_readbackMapped, sw * sh), sw, sh);

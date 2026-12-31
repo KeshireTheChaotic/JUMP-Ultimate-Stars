@@ -32,18 +32,24 @@ public sealed class OnlineBattleTests(Xunit.Abstractions.ITestOutputHelper outpu
 
     private static PadButtons None(WirelessMachine m) => 0;
 
+    /// <summary>A stage with an edge a character falls off soon.</summary>
+    private const int Stage = 5;
+
     private void Battle(WirelessMachine host, int time, params WirelessMachine[] all)
     {
         Until(() => host.Task is VsRuleSelectScene { InputEnabled: true }, "the rule select", pad: None);
         BitConverter.TryWriteBytes(host.Globals.Battle.Raw.AsSpan(0x1C), time);
         host.Game.Comm.Wrappers.SendSetting1C(time);
+        BitConverter.TryWriteBytes(host.Globals.Battle.Raw.AsSpan(0xC), Stage);
+        host.Game.Comm.Wrappers.SendStage(Stage);
         if (((VsRuleSelectScene)host.Task!).Bar!.Counting) Press(PadButtons.Start, host);
         Until(() => all.All(m => m.Task is VsCallScene), "the VS call", pad: None);
         Assert.All(all, m => Assert.Equal(all.Length, m.Globals.Battle.I32(4)));
         Assert.Single(all.Select(m => m.Game.Comm.Wrappers.WiFiMode).Distinct());
         Until(() => all.All(m => m.Task is NetBattle { Session.Running: true }), "the battle", pad: None);
-        int t = 0;
-        Until(() => all.All(m => m.Task is ResultScene), "the result", 60000, m => ((t++ / 40 + (m == host ? 1 : 0)) % 3) switch { 0 => PadButtons.Right, 1 => PadButtons.Y, _ => PadButtons.Left });
+        Assert.All(all, m => Assert.Equal(Stage, m.Globals.Battle.I32(0xC)));
+        int t = 0;                                                                    // the host runs off the stage: a draw would go on with sudden death
+        Until(() => all.All(m => m.Task is ResultScene), "the result", 60000, m => m != host ? 0 : t++ / 16 % 3 == 0 ? PadButtons.Left | PadButtons.A : PadButtons.Left);
         Assert.Single(all.Select(m => Convert.ToHexString(m.Globals.Stage.Raw)).Distinct());
         Until(() => ((ResultScene)host.Task!).NextEnabled, "the result's button", pad: None);
         Press(PadButtons.A, host);
@@ -54,6 +60,8 @@ public sealed class OnlineBattleTests(Xunit.Abstractions.ITestOutputHelper outpu
     public void FriendsPlayABattleAndChooseAgain()
     {
         var (a, b) = Pair();
+        // A presentation choice stays local even when the guest is the second seat.
+        b.Game.LocalPlay.Hud = BattleHudSettings.Modern with { Scale = 85, Margin = 7 };
         var decks = (DeckSelectScene)a.Task!;
         Assert.InRange(decks.Mode, 2, 3);
         Assert.True(decks.Bar!.Counting && ((DeckSelectScene)b.Task!).Bar!.Counting);
@@ -68,7 +76,7 @@ public sealed class OnlineBattleTests(Xunit.Abstractions.ITestOutputHelper outpu
         Frames(30);
         Assert.True(a.Task is VsStageSelectScene { InputEnabled: true, Bar.Counting: true });
         Press(PadButtons.A, a);
-        Battle(a, 300, a, b);
+        Battle(a, 600, a, b);
     }
 
     /// <summary>To the VS call by the quickest way.</summary>

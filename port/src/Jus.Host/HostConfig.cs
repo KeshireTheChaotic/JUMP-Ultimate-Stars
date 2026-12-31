@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jus.Game;
 
 namespace Jus.Host;
 
@@ -13,9 +14,23 @@ internal sealed class HostConfig
     public string Draw { get; set; } = "gpu";
     /// <summary>Initial window size as a multiple of the 256x384 screen pair (1..8).</summary>
     public int Scale { get; set; } = 2;
+    public string? Resolution { get; set; }
+    public string Screens { get; set; } = "Auto";
+    public string Upscaler { get; set; } = "Integer";
+    public bool WideBattle { get; set; } = true;
+    public bool PlayerOutlines { get; set; } = true;
+    public bool SupportIndicators { get; set; } = true;
+    public bool DamageTrail { get; set; } = true;
+    public int HudScale { get; set; } = 100;
+    public int HudMargin { get; set; } = 2;
     /// <summary>Start in borderless fullscreen (F11 / Alt+Enter toggles).</summary>
     public bool Fullscreen { get; set; }
     public bool Mute { get; set; }
+    public bool HideDeck { get; set; }
+    public bool SharedCamera { get; set; } = true;
+    public int LocalPlayers { get; set; } = 1;
+    public string ControllerLayout { get; set; } = "auto";
+    public string? BluetoothDeck { get; set; }
     /// <summary>Extracted game data directory; null = Data beside JUS.exe, then JUS_DATA_ROOT.</summary>
     public string? Data { get; set; }
     /// <summary>A ROM to read instead of extracted data (exclusive with <see cref="Data"/>).</summary>
@@ -72,6 +87,15 @@ internal sealed class HostConfig
         Draw = (Draw ?? "gpu").ToLowerInvariant();
         if (Draw is not ("gpu" or "cpu")) { log($"jus.json: unknown draw '{Draw}', using gpu."); Draw = "gpu"; }
         if (Scale is < 1 or > 8) { log($"jus.json: scale {Scale} out of range 1..8, using 2."); Scale = 2; }
+        if (Resolution is not null && !Jus.Host.Resolution.TryParse(Resolution, out _))
+        {
+            log($"jus.json: invalid resolution '{Resolution}', using Scale.");
+            Resolution = null;
+        }
+        try { Screens = Jus.Host.Resolution.ParseMode<ScreenArrangement>(Screens ?? "").ToString(); }
+        catch (ArgumentException e) { log("jus.json: " + e.Message); Screens = "Auto"; }
+        try { Upscaler = Jus.Host.Resolution.ParseMode<Jus.Host.Upscaler>(Upscaler ?? "").ToString(); }
+        catch (ArgumentException e) { log("jus.json: " + e.Message); Upscaler = "Integer"; }
         WifiServer = Blank(WifiServer);
         PlayerName = string.IsNullOrWhiteSpace(PlayerName) ? null : PlayerName.Trim();
         if (PlayerName?.Length > 10) log("jus.json: PlayerName is longer than 10 characters; the rest is left out.");
@@ -92,8 +116,18 @@ internal sealed class HostConfig
         SavePath = cli.SavePath ?? Save,
         SaveSeed = cli.SaveSeed ?? SaveSeed,
         Scale = cli.Scale ?? Scale,
+        WindowSize = cli.WindowSize ?? (cli.Scale is null && Jus.Host.Resolution.TryParse(Resolution, out var size) ? size : null),
+        Screens = cli.Screens ?? Enum.Parse<ScreenArrangement>(Screens),
+        Scaling = cli.Scaling ?? Enum.Parse<Jus.Host.Upscaler>(Upscaler),
+        WideBattle = cli.WideBattle ?? WideBattle,
+        Hud = cli.Hud ?? new BattleHudSettings(PlayerOutlines, SupportIndicators, DamageTrail, HudScale, HudMargin).Normalized(),
         Fullscreen = cli.Fullscreen ?? Fullscreen,
         WifiServer = cli.WifiServer ?? WifiServer,
         PlayerName = cli.PlayerName ?? PlayerName,
+        HideDeck = cli.HideDeck ?? HideDeck,
+        SharedCamera = cli.SharedCamera ?? SharedCamera,
+        LocalPlayers = cli.LocalPlayers ?? Math.Clamp(LocalPlayers, 1, 4),
+        Layout = cli.Layout ?? (Enum.TryParse<LayoutFamily>(ControllerLayout, true, out var f) && Enum.IsDefined(f) ? f : LayoutFamily.Auto),
+        BluetoothDeck = cli.BluetoothDeck ?? Blank(BluetoothDeck),
     };
 }

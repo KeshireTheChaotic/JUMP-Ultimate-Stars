@@ -147,7 +147,7 @@ public sealed class TopMenuScene : ISceneTask
             _unlocked[i] = it.Flag == 0 || (flags & (uint)it.Flag) != 0;
             int id = 0x50000C + (_unlocked[i] ? i : it.Alt);
             // ALCollision box 0x18000 (radius 24) around each button (func 0x021B0F78); not visible before its show message
-            var b = _menu.Add(new SpriteWidget(bank, motions, id) { Layer = MenuPlane, DrawPrio = 0x80000, TouchBox = (-24, -24, 24, 24), Visible = false });
+            var b = _menu.Add(new SpriteWidget(bank, motions, id) { Layer = MenuPlane, DrawPrio = 0x80000, TouchRadius = 24 /* FUN_02153CFC */, Visible = false });
             b.SetPixelPosition(it.X, it.Y);
             // 0x021B7A58 while the button is created: the group's first child gets the focus, all get the active flag. The handlers
             // come later, so item 0 has the focus without its pulse until the focus comes back to it.
@@ -195,7 +195,7 @@ public sealed class TopMenuScene : ISceneTask
         // top_jp: ALWidgetImp::Create(work, 0x530000, &0x02160024, group +0x2C, display 0x0203B3E4, 0x60, 0x530000);
         // ALCollision 0xD000 like the buttons' 0x18000 (±24) → ±13
         _topJp = _stage.Add(new SpriteWidget(new DstxBank(res.Read(0x530000, (byte)'@')), new AlmtMotionSet(res.Read(0x530000, (byte)'A')), 0x530000)
-            { Layer = ObjPlane, DrawPrio = 0x60000, TouchBox = (-13, -13, 13, 13) });
+            { Layer = ObjPlane, DrawPrio = 0x60000, TouchRadius = 13 });
         _topJp.SetPixelPosition(TopJpX, TopJpY);
         _topJp.State.SetTouchMotion(0x530000);                                    // FUN_021B4034(record +8)
         _topJp.State.SetPressedMotion(0x530001);                                  // FUN_021B3FC4(0x530001)
@@ -286,7 +286,7 @@ public sealed class TopMenuScene : ISceneTask
                 return;
             }
         }
-        if ((trgOrRepeat & 0x20) != 0) { Back(); return; }            // B (widget 0x510000, key 0x20)
+        if ((trg & 0x20) != 0) { Back(); return; }                    // B (widget 0x510000, key 0x20; 0x021B54C4: no repeat)
         var it = Items[_cursor];
         int next = (trgOrRepeat & 0x3) != 0 ? it.UpDown : (trgOrRepeat & 0x8) != 0 ? it.Left : (trgOrRepeat & 0x4) != 0 ? it.Right : _cursor;
         if (next != _cursor) _buttons[next].State.SetState(_buttons[next], 1);

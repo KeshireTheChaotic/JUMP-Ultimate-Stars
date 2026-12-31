@@ -132,6 +132,9 @@ public sealed class JusGame
     private ISceneTask Battle(Scenes.Ov06.BattleSetup setup) => new Scenes.Ov06.BattleLoading(this, () =>
         setup.Net ? new Net.NetBattle(this, setup, StageTable) : new Scenes.Ov06.BattleScene(this, setup, StageTable));
 
+    /// <summary>Native host options. Default values retain the original single-console behaviour.</summary>
+    public LocalPlay LocalPlay { get; } = new();
+
     public IPlatform Platform { get; private set; }
 
     /// <summary>Run with another platform object until the result is disposed (a network battle's

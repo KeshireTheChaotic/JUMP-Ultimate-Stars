@@ -1,16 +1,24 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Jus.Game;
+using Jus.Game.Scenes.Ov05;
+using Jus.Game.Scenes.Ov06;
 
 namespace Jus.Host;
 
-/// <summary>Native Windows host: a Win32 window showing both screens (top above bottom),
+/// <summary>Native Windows host: a Win32 window showing both screens,
 /// keyboard/mouse input, the save file, and the frame loop at the original refresh rate.
 ///
 /// Usage: JUS.exe [--frames N] [--press "A@30,Right@40,..."] [--snapshot dir]
 ///   --data dir    extracted game data (otherwise Data beside the executable, else JUS_DATA_ROOT); no ROM needed;
 ///   --rom path    explicitly use a ROM instead; --save-seed path seeds the first local save.
 ///   --mute        no audio output (scripted --frames runs are always silent).
+///   --local-players 1..4     offline J Arena versus seats.
+///   --shared-camera / --classic-camera, --hide-deck / --show-deck
+///   --controller-layout auto|xbox|nintendo|playstation
+///   --bluetooth-deck name    paired Android device running JUS Deck.
+///   --resolution WIDTHxHEIGHT     window client size in physical pixels
+///   --screens auto|stacked|side-by-side   --upscaler integer|fit   --wide-battle / --original-aspect
 ///   --scale N     initial window size N x (256x384); --fullscreen / --windowed (F11 or Alt+Enter toggles).
 ///   Settings: %LOCALAPPDATA%\JUS\jus.json (created on first run; see <see cref="HostConfig"/>); the
 ///   command line overrides it, and scripted --frames runs ignore it.
@@ -39,10 +47,15 @@ internal static class Program
     private static ControlsPanel? _controls;
     private static GdiScreen? _controlsTop, _controlsBottom;
     private static bool _scripted, _ignoreMouseUntilUp;
+    private static bool _hideDeck, _wideBattle;
+    private static int _detail = 1;
+    private static LayoutFamily _layout;
+    private static JusGame? _game;
 
     [STAThread]
     private static int Main(string[] args)
     {
+        Win32.SetProcessDpiAwarenessContext(-4); // Per-monitor V2. Keep one output pixel per physical pixel.
         Options opt;
         try { opt = Options.Parse(args); }
         catch (Exception ex) when (ex is FormatException or IndexOutOfRangeException or ArgumentException or OverflowException)
@@ -96,7 +109,14 @@ internal static class Program
             return 2;
         }
 
-        _hwnd = CreateWindow(opt.Scale ?? 2);
+        int scale = opt.Scale ?? 2;
+        var initial = opt.WindowSize ?? new Resolution(IScreen.Width * scale, IScreen.Height * 2 * scale);
+        PresenterFactory.Arrangement = opt.Screens ?? ScreenArrangement.Auto;
+        PresenterFactory.Scaling = opt.Scaling ?? Upscaler.Integer;
+        _wideBattle = opt.WideBattle ?? true;
+        _hwnd = CreateWindow(initial);
+        if (opt.WindowSize is not null && Win32.WindowSize(_hwnd) != initial)
+            Win32.SetClientSize(_hwnd, initial.Width, initial.Height);
         if (opt.Fullscreen == true) Win32.SetFullscreen(_hwnd, true);
         nint dc = Win32.GetDC(_hwnd);
         using var controlsTop = new GdiScreen(dc);
@@ -108,8 +128,10 @@ internal static class Program
         _screens = screens;
         Win32.ReleaseDC(_hwnd, dc);
         _controls = new ControlsPanel(Path.Combine(data, "controls.json"), logLine);
-        var controller = new XInputController();
-        bool controllerNeedsNeutral = true;
+        using var controller = new Gamepads(!_scripted, logLine);
+        using var deck = !_scripted && opt.BluetoothDeck is { Length: > 0 } name ? new BluetoothDeck(name) : null;
+        _hideDeck = opt.HideDeck ?? false;
+        _layout = opt.Layout ?? LayoutFamily.Auto;
 
         string? seed = opt.SaveSeed ?? (opt.Rom is { } rom
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rom))!, "JUS.sav") : null);
@@ -117,14 +139,21 @@ internal static class Program
         // native SDAT player on the default output device; scripted runs (--frames) and --mute stay silent
         using var sound = opt.Frames is null && !opt.Mute ? HostSound.TryCreate(assets, output: true, logLine) : null;
         _platform = new HostPlatform(screens.Top, screens.Bottom, save, assets, sound ?? (ISound)new LoggingSound(logLine), logLine) { OwnerName = opt.PlayerName, FixedClock = opt.Seed };
-        var game = new JusGame(_platform);
+        var game = _game = new JusGame(_platform);
+        game.LocalPlay.Players = opt.LocalPlayers ?? 1;
+        game.LocalPlay.SharedCamera = opt.SharedCamera ?? true;
+        game.LocalPlay.DeckShortcuts = true;
+        game.LocalPlay.Hud = opt.Hud ?? BattleHudSettings.Original;
+        if (!_scripted) save.AttachSeals(game.LocalPlay.SealBook);
+        string? lastLink = null;
+        bool deckToggleHeld = false;
         // local wireless: other machines on the own network; nothing is opened before a communication menu asks for it
         using var lan = new Net.LanNetwork();
         game.Comm.Network = lan;
         var wifiServer = Net.Wfc.WfcServer.Parse(opt.WifiServer);
         game.WfcService = () => new Net.Wfc.WfcService(wifiServer) { Log = logLine };
         game.Director.SceneCreated += id => Win32.SetWindowText(_hwnd,
-            id is { } s ? $"JUS - scene {(int)s:D2} {s} (F1: Controls)" : "JUS - saving (F1: Controls)");
+            id is { } s ? $"JUS - scene {(int)s:D2} {s} (F1 Controls   F7 Display)" : "JUS - saving (F1 Controls   F7 Display)");
 
         game.Start();
 
@@ -160,29 +189,58 @@ internal static class Program
                 next = Math.Max(next + FrameSeconds, now - FrameSeconds);   // don't spiral after a stall
 
                 bool focused = !_scripted && Win32.GetForegroundWindow() == _hwnd;
-                var physicalPad = _scripted ? new HashSet<ControllerButton>() : controller.Poll();
-                if (!focused) controllerNeedsNeutral = true;
-                if (focused && physicalPad.Count == 0) controllerNeedsNeutral = false;
-                var panelPad = focused && !controllerNeedsNeutral ? physicalPad : new HashSet<ControllerButton>();
+                if (!_scripted) controller.Poll(focused);
+                var primary = controller.Pads[controller.First];
+                _controls.Family = _layout == LayoutFamily.Auto && primary.Connected ? primary.Family
+                    : _layout == LayoutFamily.Auto ? LayoutFamily.Xbox : _layout;
+                var local = game.LocalPlay;
+                bool toggle = primary.Held.Contains(ControllerButton.LeftStick);
+                if (toggle && !deckToggleHeld && !_controls.Open && game.Director.Current is BattleScene &&
+                    !_controls.Bindings.Controller.ContainsValue(ControllerButton.LeftStick)) _hideDeck = !_hideDeck;
+                deckToggleHeld = toggle;
+                if (_controls.Open)
+                {
+                    bool shared = local.SharedCamera || game.Director.Current is BattleScene { LocalPlayers: > 1 };
+                    _controls.PlayStatus = $"{(_hideDeck ? "Hidden" : "Shown")}      {local.Players}P / {controller.Count} pads      {(shared ? "Shared" : "Classic")}";
+                }
+                if (deck is not null && lastLink != deck.Status)
+                {
+                    lastLink = deck.Status;
+                    logLine($"Bluetooth deck: {lastLink}");
+                }
                 bool wasOpen = _controls.Open;
-                _controls.Poll(panelPad);
+                _controls.Poll(primary.Held);
+                var touch = deck?.Touch(focused && !wasOpen && !_controls.Open) ?? default;
                 if (wasOpen && !_controls.Open) _platform.SuppressUntilNeutral();
                 if (_controls.Open)
                 {
                     // the other machines of a group don't wait while the panel is open
                     if (game.Comm.Wrappers.IsActive)
                     {
-                        _platform.BeginFrame(0, false, _controls.Bindings, new HashSet<ControllerButton>(), false);
+                        _platform.BeginFrame(game, 0, false, _controls.Bindings, controller.Pads, false);
                         game.Frame();
                     }
-                    _controls.Draw(controlsTop, controlsBottom, controller.Connected);
+                    _controls.Draw(controlsTop, controlsBottom, primary.Connected);
                     Present();
                     return;
                 }
+                local.SideColumns = default;
+                if (_hideDeck && _wideBattle)
+                {
+                    Win32.GetClientRect(_hwnd, out var client);
+                    var plain = DisplayLayout.Create(client.right, client.bottom, PresenterFactory.Arrangement, PresenterFactory.Scaling, true, 1, true);
+                    var zoomed = DisplayLayout.Create(client.right, client.bottom, PresenterFactory.Arrangement, PresenterFactory.Scaling, true, 2, true);
+                    local.SideColumns = (plain.Left.SourceW, zoomed.Left.SourceW / 2);
+                }
                 var injected = opt.Injected(frames);
-                _platform.BeginFrame(injected & ~TouchBit, (injected & TouchBit) != 0,
-                    _controls.Bindings, physicalPad, focused);
+                _platform.BeginFrame(game, injected & ~TouchBit, (injected & TouchBit) != 0,
+                    _controls.Bindings, controller.Pads, focused, touch);
                 game.Frame();
+                if (game.Director.Current is DeckMakeScene { PlacingSeal: false } editor &&
+                    (_platform.Input.Held.HasFlag(PadButtons.L) || editor.SealPanelOpen && _platform.Input.Held.HasFlag(PadButtons.R)))
+                    ControllerLayouts.DrawShortcuts(screens.Top, _controls.Family, _controls.Bindings, editor.Editing,
+                        editor.SealPanelOpen, _platform.Input.Held.HasFlag(PadButtons.R));
+                if (deck?.WantsFrame == true && frames % 4 == 0) deck.Publish(screens.Read().Bottom);
                 if (opt.Resizes.TryGetValue(frames, out var size)) Win32.SetClientSize(_hwnd, size.W, size.H);
                 if (opt.PresentCapture is { } cap && opt.Frames is { } end && frames == end - 1) _presenter.CaptureNext(cap);
                 Present();
@@ -214,7 +272,7 @@ internal static class Program
         Bmp.Write(Path.Combine(dir, prefix + "bottom.bmp"), bottom);
     }
 
-    private static nint CreateWindow(int scale)
+    private static nint CreateWindow(Resolution size)
     {
         _wndProc = WndProc;
         nint instance = Win32.GetModuleHandle(0);
@@ -230,7 +288,7 @@ internal static class Program
             lpszClassName = Marshal.StringToHGlobalUni(cls),
         };
         if (Win32.RegisterClassEx(wc) == 0) throw new InvalidOperationException($"RegisterClassEx failed: {Marshal.GetLastPInvokeError()}");
-        var r = new Win32.RECT { right = IScreen.Width * scale, bottom = IScreen.Height * 2 * scale };
+        var r = new Win32.RECT { right = size.Width, bottom = size.Height };
         Win32.AdjustWindowRect(ref r, Win32.WS_OVERLAPPEDWINDOW, false);
         nint hwnd = Win32.CreateWindowEx(0, cls, "JUS", Win32.WS_OVERLAPPEDWINDOW | Win32.WS_VISIBLE,
             Win32.CW_USEDEFAULT, Win32.CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, instance, 0);
@@ -239,31 +297,52 @@ internal static class Program
     }
 
     /// <summary>Where the two screens sit in the client area (aspect-preserving, centred).</summary>
-    private static (int X, int Y, int W, int H) Layout()
+    private static DisplayLayout Layout(int detail = 1)
     {
         Win32.GetClientRect(_hwnd, out var rc);
         int cw = Math.Max(1, rc.right), ch = Math.Max(1, rc.bottom);
-        double scale = Math.Min(cw / (double)IScreen.Width, ch / (double)(IScreen.Height * 2));
-        int w = (int)(IScreen.Width * scale), h = (int)(IScreen.Height * scale);
-        return ((cw - w) / 2, (ch - 2 * h) / 2, w, h);
+        return PresenterFactory.Layout(cw, ch, detail);
     }
 
     /// <summary>Hand both screens (brightness applied) to the selected presenter.</summary>
     private static void Present()
     {
         if (_screens is null || _presenter is null) return;
-        if (_controls?.Open == true && _controlsTop is not null && _controlsBottom is not null)
+        bool panel = _controls?.Open == true;
+        bool single = _hideDeck && !panel && _game?.Director.Current is BattleScene { CanHideDeck: true };
+        if (single && !PresenterFactory.TopOnly) _platform?.Touch(false, 0, 0);
+        PresenterFactory.TopOnly = single;
+        _detail = 1;
+        if (panel && _controlsTop is not null && _controlsBottom is not null)
         {
             _screens.Skip();
             _presenter.Present(_controlsTop.Presented, _controlsBottom.Presented);
         }
-        else _screens.Present();
+        else
+        {
+            var battle = _game?.Director.Current as BattleScene;
+            var zoom = battle?.ZoomTiles;
+            var sides = single && _wideBattle && battle?.PartyCamera is not null ? battle.SideTiles : null;
+            // At native size the filtered 256×192 view retains all four samples.
+            // Point sampling the large texture here would discard three of them.
+            if (zoom is not null && Layout().Top.W < 2 * IScreen.Width)
+            {
+                zoom = null;
+                sides = null;
+            }
+            _detail = zoom is not null ? 2 : 1;
+            _screens.Present(zoom, sides);
+        }
     }
 
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         switch (msg)
         {
+            case 0x0024: // WM_GETMINMAXINFO. Allow 4K and ultrawide client areas on smaller desktops.
+                Marshal.WriteInt32(lParam, 32, 8448);
+                Marshal.WriteInt32(lParam, 36, 8448);
+                return 0;
             case Win32.WM_CLOSE:
                 _quit = true;
                 Win32.DestroyWindow(hwnd);
@@ -286,6 +365,39 @@ internal static class Program
                 if (vk == 0x7A || (vk == 0x0D && msg == Win32.WM_SYSKEYDOWN && ((long)lParam & (1L << 29)) != 0))
                 {
                     if (!repeat) Win32.SetFullscreen(hwnd, !Win32.IsFullscreen);
+                    return 0;
+                }
+                if (vk is >= 0x72 and <= 0x75 && _game is { } game)
+                {
+                    if (repeat) return 0;
+                    switch (vk)
+                    {
+                        case 0x72: _layout = (LayoutFamily)(((int)_layout + 1) % 4); break;
+                        case 0x73: _hideDeck = !_hideDeck; break;
+                        case 0x74 when game.Director.Current is not (BattleScene or BattleLoading) && !game.Comm.Wrappers.IsActive:
+                            game.LocalPlay.Players = game.LocalPlay.Players % 4 + 1; break;
+                        case 0x75: game.LocalPlay.SharedCamera = !game.LocalPlay.SharedCamera; break;
+                    }
+                    return 0;
+                }
+                if (vk == 0x76 && _controls is not null &&
+                    (_controls.Open || !_controls.Bindings.Keyboard.ContainsValue(vk)))
+                {
+                    if (!repeat)
+                    {
+                        var current = new DisplaySettings(Win32.WindowSize(hwnd), PresenterFactory.Arrangement, PresenterFactory.Scaling, _wideBattle)
+                        { Hud = _game?.LocalPlay.Hud ?? BattleHudSettings.Modern };
+                        _controls.ToggleDisplay(current, choice =>
+                        {
+                            PresenterFactory.Arrangement = choice.Screens;
+                            PresenterFactory.Scaling = choice.Scaling;
+                            _wideBattle = choice.Wide;
+                            if (_game is not null) _game.LocalPlay.Hud = choice.Hud;
+                            if (choice.Size != current.Size) Win32.ResizeWindow(hwnd, choice.Size);
+                        });
+                        _platform?.SuppressUntilNeutral();
+                        if (_controls.Open) _controls.Draw(_controlsTop!, _controlsBottom!, false);
+                    }
                     return 0;
                 }
                 if (vk == 0x70)
@@ -332,11 +444,9 @@ internal static class Program
             case Win32.WM_LBUTTONDOWN or Win32.WM_MOUSEMOVE or Win32.WM_LBUTTONUP:
                 if (_platform is not null)
                 {
-                    var (x, y, w, h) = Layout();
                     int mx = Win32.LoWord(lParam), my = Win32.HiWord(lParam);
                     bool down = msg != Win32.WM_LBUTTONUP && ((long)wParam & 1) != 0;
-                    int tx = (mx - x) * IScreen.Width / Math.Max(1, w), ty = (my - y - h) * IScreen.Height / Math.Max(1, h);
-                    bool inside = tx is >= 0 and < IScreen.Width && ty is >= 0 and < IScreen.Height;
+                    bool inside = Layout(_detail).Deck.MapTouch(mx, my, out int tx, out int ty);
                     if (_scripted) return 0;
                     if (_ignoreMouseUntilUp)
                     {
@@ -369,6 +479,11 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
     public Dictionary<long, (int W, int H)> Resizes { get; init; } = [];
     /// <summary>--scale N: initial window size as N x (256x384); null = jus.json / 2.</summary>
     public int? Scale { get; init; }
+    public Resolution? WindowSize { get; init; }
+    public ScreenArrangement? Screens { get; init; }
+    public Upscaler? Scaling { get; init; }
+    public bool? WideBattle { get; init; }
+    public BattleHudSettings? Hud { get; init; }
     /// <summary>--draw: gpu or cpu; null = jus.json / the graphics card.</summary>
     public string? Draw { get; init; }
 
@@ -383,13 +498,27 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
     /// <summary>--player-name; null = jus.json / the save's name.</summary>
     public string? PlayerName { get; init; }
 
+    public bool? HideDeck { get; init; }
+    public bool? SharedCamera { get; init; }
+    public int? LocalPlayers { get; init; }
+    public LayoutFamily? Layout { get; init; }
+    public string? BluetoothDeck { get; init; }
+
     public static Options Parse(string[] args)
     {
         string? wifiServer = null, playerName = null, draw = null;
         long? frames = null; string? snap = null, rom = null, data = null, saveSeed = null, renderer = null, capture = null, savePath = null;
         bool mute = false;
+        bool? hideDeck = null, shared = null;
+        int? localPlayers = null;
+        LayoutFamily? layout = null;
+        string? bluetooth = null;
         uint? seed = null;
         int? scale = null; bool? fullscreen = null;
+        Resolution? windowSize = null;
+        ScreenArrangement? screens = null;
+        Upscaler? scaling = null;
+        bool? wide = null;
         var resizes = new Dictionary<long, (int, int)>();
         var presses = new Dictionary<long, PadButtons>();
         var at = new HashSet<long>();
@@ -405,10 +534,32 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                 case "--save-seed": saveSeed = args[++i]; break;
                 case "--save": savePath = args[++i]; break;   // backup file to use instead of %LOCALAPPDATA%\JUS\JUS.sav
                 case "--mute": mute = true; break;
+                case "--hide-deck": hideDeck = true; break;
+                case "--show-deck": hideDeck = false; break;
+                case "--classic-camera": shared = false; break;
+                case "--shared-camera": shared = true; break;
+                case "--local-players":
+                    localPlayers = int.Parse(args[++i]);
+                    if (localPlayers is < 1 or > 4) throw new ArgumentException("--local-players requires 1 through 4.");
+                    break;
+                case "--controller-layout":
+                    layout = Enum.Parse<LayoutFamily>(args[++i], true);
+                    if (!Enum.IsDefined(layout.Value)) throw new ArgumentException("Unknown controller layout");
+                    break;
+                case "--bluetooth-deck": bluetooth = args[++i]; break;
                 case "--seed": seed = uint.Parse(args[++i]); break;
                 case "--wifi-server": wifiServer = args[++i]; break;
                 case "--player-name": playerName = args[++i]; break;
-                case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); break;
+                case "--resolution":
+                    if (!Resolution.TryParse(args[++i], out var resolution))
+                        throw new ArgumentException("--resolution expects WIDTHxHEIGHT, for example 3840x2160.");
+                    windowSize = resolution;
+                    break;
+                case "--screens": screens = Resolution.ParseMode<ScreenArrangement>(args[++i]); break;
+                case "--upscaler": scaling = Resolution.ParseMode<Upscaler>(args[++i]); break;
+                case "--wide-battle": wide = true; break;
+                case "--original-aspect": wide = false; break;
+                case "--scale": scale = Math.Clamp(int.Parse(args[++i]), 1, 8); windowSize = null; break;
                 case "--fullscreen": fullscreen = true; break;
                 case "--windowed": fullscreen = false; break;
                 case "--draw":
@@ -436,7 +587,8 @@ internal sealed record Options(long? Frames, string? Snapshot, Dictionary<long, 
                     break;
             }
         }
-        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { Seed = seed, Draw = draw, Resizes = resizes, Scale = scale, Fullscreen = fullscreen, WifiServer = wifiServer, PlayerName = playerName };
+        return new(frames, snap, presses, at, rom, data, saveSeed, mute, renderer, capture, savePath) { HideDeck = hideDeck, SharedCamera = shared, LocalPlayers = localPlayers, Layout = layout,
+            BluetoothDeck = bluetooth, Seed = seed, Draw = draw, Resizes = resizes, Scale = scale, WindowSize = windowSize, Screens = screens, Scaling = scaling, WideBattle = wide, Fullscreen = fullscreen, WifiServer = wifiServer, PlayerName = playerName };
     }
 
     /// <summary>Frames an injected press is held: scenes such as the Opening sample the pad once per

@@ -490,9 +490,8 @@ public sealed class ResultScene : ISceneTask
     private void Draw()
     {
         var p = _game.Platform;
-        _vs.ScrollX = -(_vsNode.X >> 12);
-        _info.ScrollX = -(_infoNode.X >> 12);
-        _info.ScrollY = -(_infoNode.Y >> 12);
+        _vs.ScrollX = -(_vsNode.X / 0x1000);
+        _info.ScrollFor(_infoNode.X, _infoNode.Y);
         _compositor.Compose(p.TopScreen, 0,
         [
             new(1, 1, DrawDirs),

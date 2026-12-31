@@ -162,6 +162,8 @@ public sealed class DeckSelectScene : ISceneTask
     private int ListCount=>_pages[_tab].Count+(HasNewRow?1:0);
     private bool NewRow=>HasNewRow&&_cursor==_pages[_tab].Count;
     private int[] Actions=>_mode!=7?[4,5]:NewRow?[6,5]:_pages[0].Count>=DeckSaveData.MaxDecks?[0,1,3,4,5]:_pages[0].Count<2?[0,1,2,4,5]:[0,1,2,3,4,5];
+    /// <summary>One sprite per glyph motion. It runs from the scene's start, and every row shows a copy of it, so the "new" marks
+    /// (0x880019 / 0x88001A, 24 frames) blink together; a tab change does not restart them (seen in melonDS).</summary>
     private readonly Dictionary<int, SpriteActor> _glyphActors = [];
     private readonly TextCanvas?[] _rowText = new TextCanvas?[VisibleRows];
 
@@ -336,6 +338,7 @@ public sealed class DeckSelectScene : ISceneTask
         for (int i = 0; i < 0x15; i++) _font.RegisterInlineGlyph(0xF180 + i, new RowGlyph(0x88002F + i, 0), -11, -13, 4, 8);
         _font.RegisterInlineGlyph(0xF280, new RowGlyph(0x88002F, 0), -11, -13, 4, 8);
         for (int i = 0; i < 0x14; i++) _font.RegisterInlineGlyph(0xF281 + i, new RowGlyph(0x880044 + i, 0), -11, -13, 4, 8);
+        foreach (int mark in new[] { 0x880019, 0x88001A }) _glyphActors[mark] = new SpriteActor(_glyphBank.Bank, _glyphBank.Motions, mark);
         _font.RegisterInlineGlyph(0xF3C0, new RowGlyph(0x880019, -0x18), 0, -15, 0, 8);   // sprite x = −0x18000 (FUN_0214F764)
         _font.RegisterInlineGlyph(0xF380, new RowGlyph(0x880019, 0), -2, -15, 24, 8);
         _font.RegisterInlineGlyph(0xF390, new RowGlyph(0x88001A, 0), -2, -15, 24, 8);
@@ -471,7 +474,7 @@ public sealed class DeckSelectScene : ISceneTask
         _show.Bind(1);                                                  // FUN_02150094: SetState(+0x60, 0x10)
         _show.Restart();
         game.Fade.Start(FadeKind.FromBlack, 1);                         // FUN_02073EBC(2, 1)
-        if (_mode < 0xD) game.PlayMusic(_mode switch { 7 => 4, 8 => 5, _ => 0x2F }, 0);   // 0x02158A00
+        if (_mode < 0xD) game.PlayMusic(_mode switch { < 7 => 0x2F, 7 => 4, _ => 5 }, 0);   // 0x02158A00, jump table 0x02158A18: 8 to 12 share 5
         AlWidgetState.InputLockAll = true;                              // 0x021B65BC
     }
 
@@ -590,7 +593,7 @@ public sealed class DeckSelectScene : ISceneTask
                 {
                     _bar?.End();                                        // 0x02159FD0
                     _disconnect?.End();
-                    _game.Platform.Sound.FadeOutMusic(0);
+                    _game.Platform.Sound.ReleaseSceneSoundData();       // FUN_020735E4; the music goes on
                     _game.Globals.Director.ExitCode = _exitCode;
                     AlWidgetState.InputLockAll = false;
                     Finished = true;
@@ -605,6 +608,7 @@ public sealed class DeckSelectScene : ISceneTask
         }
         _scrollBar.Place(_scroll, ListCount, VisibleRows);              // vfunc 0x178 = 0x021AEAE8
         _skinGlow.Update();
+        foreach (var a in _glyphActors.Values) a.Update();
         _disp.Update();
         _sub.Update();
         _main.Update();
@@ -616,18 +620,18 @@ public sealed class DeckSelectScene : ISceneTask
         if (AlWidgetState.InputLockAll || _locked) return;
         uint trg = (uint)input.Trigger;
         if(ManagementOpen){ManageInput(input,trgOrRepeat);return;}
-        // the buttons' shortcut keys (FUN_021B6470 on 0x80000002)
-        if ((trgOrRepeat & (uint)PadButtons.B) != 0 && Pressable(_bButton)) { Press(_bButton); return; }
-        if ((trgOrRepeat & (uint)PadButtons.Start) != 0 && Pressable(_startButton)) { Press(_startButton); return; }
+        // the buttons' shortcut keys (ALWidgetBaseImp's step 0x021B54C4: only a new press, since +0xA5 is 0; seen in melonDS)
+        if ((trg & (uint)PadButtons.B) != 0 && Pressable(_bButton)) { Press(_bButton); return; }
+        if ((trg & (uint)PadButtons.Start) != 0 && Pressable(_startButton)) { Press(_startButton); return; }
         if ((trg & (uint)PadButtons.Y) != 0 && _y2Button.Visible && Pressable(_y2Button)) { Press(_y2Button); return; }
         if (Group)
         {
-            if ((trgOrRepeat & (uint)PadButtons.Y) != 0 && Pressable(_y1Button)) { Press(_y1Button); return; }
-            if (_okButton is { } ok && Pressable(ok) && ((trgOrRepeat & (uint)PadButtons.Start) != 0
+            if ((trg & (uint)PadButtons.Y) != 0 && Pressable(_y1Button)) { Press(_y1Button); return; }
+            if (_okButton is { } ok && Pressable(ok) && ((trg & (uint)PadButtons.Start) != 0
                 || input.TouchEdge() && ok.Contains(input.TouchX, input.TouchY))) { Press(ok); return; }
         }
         for (int i = 0; i < 3; i++)
-            if (_tabKey[i] != 0 && (trgOrRepeat & (uint)_tabKey[i]) == (uint)_tabKey[i] && Pressable(_tabs[i]))
+            if (_tabKey[i] != 0 && (trg & (uint)_tabKey[i]) == (uint)_tabKey[i] && Pressable(_tabs[i]))
             {
                 Press(_tabs[i]);
                 _tabs[i].State.ForceEnd(_tabs[i]);                      // FUN_021B7170 in the handler
@@ -758,7 +762,7 @@ public sealed class DeckSelectScene : ISceneTask
         _game.Platform.Sound.PlayEffect(0x78, 3);
     }
 
-    /// <summary>0x021594EC.</summary>
+    /// <summary>0x021594EC: it also empties the list and fills it again.</summary>
     private void TabState()
     {
         for (int i = 0; i < 3; i++)
@@ -880,6 +884,8 @@ public sealed class DeckSelectScene : ISceneTask
         }
         var record = _pages[_tab][_cursor].Record;
         _shownDeck.Load(record);                                        // FUN_020769CC
+        if (_tab == 0)
+            _game.LocalPlay.SealBook.Restore(_pages[_tab][_cursor].Index, record, _shownDeck.Seals, _shownDeck.Placed);
         _disp.Show(_shownDeck, _abilities, tables, _game.Platform.Log); // FUN_0207974C + FUN_0215F3F0
         bool usable = (_shownDeck.Validity() & 0x1F) == 0 && _shownDeck.CheckRecord(StoredRecord(_shownDeck, record));
         _plate.Visible = !usable;
@@ -1171,7 +1177,7 @@ public sealed class DeckSelectScene : ISceneTask
     // 0215B31C / 0215B8BC: list A opens original contextual actions. The new row is not a save record.
     private void ManageInput(InputState input,uint keys)
     {
-        if ((keys & (uint)PadButtons.B) != 0)                           // 0x0215A4FC, the shortcut key of +0x8C
+        if ((input.Trigger & PadButtons.B) != 0)                        // 0x0215A4FC, the shortcut key of +0x8C
         {
             Effect(1);
             CloseActions();
@@ -1265,6 +1271,7 @@ public sealed class DeckSelectScene : ISceneTask
             if(index>=0)
             {
                 record.CopyTo(image,DeckSaveData.DeckOffset(index));
+                _game.LocalPlay.SealBook.Copy(_cursor, index);
                 save.AutoSaveRequested=true;_game.Globals.Battle.Raw[0x20]=0;_game.Globals.Battle.Raw[0x24]=(byte)index;Leave(3);
             }
             return;
@@ -1274,6 +1281,7 @@ public sealed class DeckSelectScene : ISceneTask
             int count=image[DeckSaveData.CountOffset];
             for(int i=_cursor;i<count-1;i++)DeckSaveData.Deck(image,i+1).CopyTo(DeckSaveData.Deck(image,i));
             image[DeckSaveData.CountOffset]=(byte)(count-1);
+            _game.LocalPlay.SealBook.Delete(_cursor, count);
             var last=DeckSaveData.Deck(image,count-1);ComicDeck.ClearRecord(last);
             byte[] defaultName=ShiftJis.Encode(_game.Tables!.DefaultDeckName);
             defaultName.AsSpan(0,Math.Min(0x1A,defaultName.Length)).CopyTo(last[0x40..]);
@@ -1284,6 +1292,7 @@ public sealed class DeckSelectScene : ISceneTask
         {
             byte[] record=DeckSaveData.Deck(image,_swapSource).ToArray();
             DeckSaveData.Deck(image,_cursor).CopyTo(DeckSaveData.Deck(image,_swapSource));
+            _game.LocalPlay.SealBook.Swap(_swapSource, _cursor);
             record.CopyTo(DeckSaveData.Deck(image,_cursor));_swapSource=-1;
         }
         else return;
@@ -1450,8 +1459,7 @@ public sealed class DeckSelectScene : ISceneTask
         _board?.Draw(top);
         _newComer?.Draw(top);
         // bottom (sub engine): info/bg (BG3), deck_sel01 (BG2, y = 8), deck_sel00 (BG1), the rows, then the OBJs
-        _info.ScrollX = -(_infoNode.X >> 12);
-        _info.ScrollY = -(_infoNode.Y >> 12);
+        _info.ScrollFor(_infoNode.X, _infoNode.Y);
         _info.Draw(bottom);
         if (_passwordPage is { Shown: true } page) page.Draw(bottom);
         else DrawList(bottom);
@@ -1460,7 +1468,7 @@ public sealed class DeckSelectScene : ISceneTask
 
     private void DrawList(IScreen bottom)
     {
-        int gx = _group60.X >> 12;
+        int gx = _group60.X / 0x1000;                                   // FUN_0203D658
         _sel01.ScrollX = -gx;
         _sel01.ScrollY = -8;
         _sel01.DrawWrappedAt(bottom, 0, 0, 0x23, 0xB0, 0, 0xFF);        // window 1 (0x02158580, table 0x0216DE4C); outside it only planes 0x1A

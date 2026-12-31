@@ -1,5 +1,80 @@
 # Battle (overlay 6): function map
 
+## Native local play on port/modern-qol
+
+- Host F7 → Battle HUD sets `LocalPlay.Hud`. The original view remains the headless
+  default. Player silhouettes use four one-pixel offsets of the current SP01 cell
+  (0x0203F5C8), drawn behind the original within its own OBJ group (0x0215F578).
+  Visibility, flips, cell offsets and the per-player group test still apply.
+- `BattleHudReadout.cs` projects the original 0x02153F68 widgets into the visible
+  area. The scale is bounded by the width of the panels and a single clock. Zoomed
+  views sample the HUD directly per quadrant. At native resolution, shrinking a
+  panel uses LinearOver with 6-bit fractions and half-coverage clipping. Support
+  labels keep their minimum pixel height. The HP trail advances with 0x021548BC
+  during window updates, including rollback, independently of the number of draws.
+  Its 24-frame hold and decay are presentation choices only.
+- Support availability reuses the bottom screen's 0x02152974 decision from
+  0x02078038, including request 8 (0x021574CC) and the 0x020782F4 gauge check.
+  The HUD reads this decision without calling another hook. The 8-frame lockout
+  (+0x5FA, 0x02078A04 / 0x02078A30, ticked by 0x02076510) gates touch. The end
+  callback 0x021579E0 clears +0x570. The HUD never estimates a support lifetime.
+
+- `BattleScene.Local.cs` and `SharedCamera.cs` handle presentation. The camera task 0x02151E2C
+  still consumes its original random numbers. The shared view fits the displayed positions from
+  0x0208317C, excludes eliminated fighters (0x0215CD2C) and respects sudden-death ranks.
+  The shared view uses the inner edges of the outer wall records (0x021671E8) or the scenery
+  layer for a wall-less stage. It reads full stage maps with live wall and cell replacements
+  instead of reusing a 64 × 64 streaming ring (0x0203C5AC) between tiles. Parallax and priority
+  bands are reprojected without advancing animations.
+- Four native-sized quadrants preserve a 512 × 384 view on GDI, Vulkan and Direct3D 12.
+  The Scale2x and linear kernels use the same 6-bit fractional coordinates as the CPU filter.
+  A one-pixel overlap supplies neighbour samples across tile boundaries. Native snapshots
+  average the four samples before adding the HUD. Classic camera rendering is unchanged.
+- In wide shared battles, DrawSides continues the tile coordinates on both sides of the
+  centre view. Each strip uses the same 0x0203C5AC map data and live replacements. The
+  stage layer ends at the outer wall bounds. Scenery wraps behind it. Corner HUD widgets
+  are projected into each visible strip with a single clock at the centre. Classic,
+  tutorial and online views keep the DS projection. The host's integer upscaler copies
+  each presented source pixel into an equal square on GDI, Vulkan and Direct3D 12.
+- Offline multiplayer creates a Battle_WindowCreate (0x02153F68) window per fighter.
+  The port assigns unique corners once from the spawn points (0x02162B60), updates each
+  from its own deck, and draws a single clock. Markers (0x021686D8) stay at screen scale.
+  Reproject their latched world positions after each shared-camera zoom. At an edge,
+  +0x20 selects the smaller arrow only beyond 208 pixels from (128, 120), the float at
+  0x02168B84 compared by 0x021688AC. The close-range Naruto X replay exercises this boundary.
+- HostPlatform converts saved L/R + face assignments into a pointer press at the first cell
+  of the koma before 0x02161148. The original touch checks (0x02076510) decide whether to
+  accept it. Up alone also supplies one A press to 0x0215DB50 / 0x0215E1D0. Neither feature
+  changes the saved deck record or network packet.
+- Offline VS (kind 3 and its retry) keeps the deck copies of 0x0207069C. At the device assignment
+  in Battle_Add 0x0214CD20 the additional local slots receive independent pad and pointer states
+  through 0x02161148 instead of the ov11 virtual pads. The opponent count in RuleSelect still
+  determines the rows and deck copies. Selecting a row's 2P, 3P or 4P tag toggles the corresponding
+  bit of LocalPlay.PlayerMask. BattleScene snapshots the slots at entry. Only the physical pad
+  list is compacted, so the decks, AI, results and pointer quadrants retain their slot numbers.
+- Training comparison with melonDS, Luffy 823 and Naruto 500. FUN_02074728 mounts the
+  type-specific c.aar for the fighter. SP01.TextureID (0x0202507C) selects the active
+  bank during a special and on each effect clone. The shot tree (FUN_0216E3D0) has its
+  own GN tracks. For example, 0x6013D emits 0x60138 on frame 0 and 0x230000 on frames 1
+  and 28. FUN_021554E0 dispatches command 3 before clearing the note track. The return
+  to idle requests shot cleanup at 0x02157BE4 in time for 0x0216E5E4 on the same frame.
+  See BattleTrainingEffectTests and BattleHitReportTests.
+- Six Training replays with the classic camera covered attacks 1–14 per fighter, close
+  specials, repeated koma presses and relays. Across 5,278 unshifted frames, all 326
+  spawns agreed on tick, ID and position (236 world coordinates and 90 local offsets).
+  The active fighter's motion, state, attack, position, facing and gauge also agreed.
+  For the image comparison alone, pair melonDS capture n with native n−2 to account
+  for display latency. All 181 pairs of battle and deck screens matched at 5 bits per
+  channel. The largest 8-bit channel difference was 4. The comparison uses scratch saves.
+  - ITCM 0x01FF82F0 applies MTX_SCALE to upright SP01 sprites. FlatPolygon projects
+    their corners before sampling, including the 0xCCC hit marks from 0x02153CE8.
+    Using the rotated triangle path for those marks changed 11 captures.
+  - In Naruto's Up+X capture 78, 0x021686F4 uses camera node B for the bottom arrow.
+    Node A carries the quake (0x02151F34) and the on-screen markers (0x0216892C).
+- Each local deck uses its own 0x02152110 display. Mouse and phone coordinates map back to its
+  256 × 192 panel. Right-stick controls target the 5 × 4 grid from 0x02076510. Only P1 operates pause.
+  See `tests/Jus.Game.Tests/ModernPlayTests.cs` for the arena route, isolation and input checks.
+
 **Status 2026-11-11:** `BattleScene` wires the translated parts together.
 - Wired: character input + movement states (BattleCharacter), move objects (gravity 0x29), stage collision, the
   note track (movement notes, body boxes), camera, moving floors, rules/flow/pause and the HUD window,
@@ -697,3 +772,38 @@ Next:
 - Note commands of FUN_02157A44 in `BattleScene.CharacterNotes.cs`: 6 turn, 9 arm (0x0215C034; the next hit starts state 0x14 and the character's own effect), 0x11 gauge for the others (+0xE2, FUN_02158668), 0x12 next battle koma, 0x13 benched koma get up, 0x14 items strike, 0x16 walk, 0x1D forget the buffered attack, 0x20 benched koma's HP.
 - Collision notes 1/2 (stop at the floor's edge, +0x78 bit 0x4000000) and 1/6 (pass floors, FUN_0207D11C); camera quake (8, 4, 8) when a knocked-down character lands.
 - Known leftovers: shot type 25 past the last pool slot, a floor neighbour −1 in `BattleStageEdge.cs`, CPU sub-state 0x02180D9C (owner).
+
+### Stand-ins replaced (2026-12-30)
+
+- Hit report 0x02153CE8 (`BattleHitReport.cs`; callers FUN_02080F14 and FUN_02081DDC): the sound and the two effects of a landed hit, from the attack record's +0xE (burst: sound 0x02171E2C, effect 0x02171E6C by kind) and +0xF (mark 0x240000 | n, 0x20 px higher, colour 0x02171E0C by +0x11, scale 0x02171E1C by +0x10). From 0x40 on both name a record of the attacker's chr/effect file (PrmData +0x14), with its sound in the archive slots PrmData +0x18 = {−1, 0x7A, koma +0x1E, koma +0x20} (Battle_PrmDataInit 0x021702BC, FUN_02157314). The collision object keeps the PrmData at +0x6C (`BattleHitObject.Works`). The colours and scales are filled at run time by the static initializer 0x021716C0.
+- Training (rule 8): Battle_Add ends with FUN_0214F07C (0x0214D904), so the CPUs start with the mode of option 0, which does nothing (`BattlePause.ApplyCpuLevel`).
+- HUD window: it reads the battle work itself (+4): kind 1 FUN_0215465C +0xB8 / +0xBC / +0xC4 / +0xC5, kind 2 FUN_02154788 +0x1C / +0x20; the sprite 0x5F0036 shows while the local character is armed (+0x11D bit 1, FUN_021548BC).
+- Pause menu: FUN_0214F038 = trigger | the pad's repeat bits (+0x28), counted every frame (`PadRepeat`).
+- Compared in melonDS (2026-12-30): a three-punch combo in training gives the same fighter states in 51 of 52 frames (the port starts one frame earlier). With both random numbers seeded alike the hit point is the same (FUN_02080D28 picks it at random) and the effects lie on the same pixels, except a few edge pixels of the mark at scale 0.8. The HUD with set scores and the armed bit is equal pixel by pixel; Down held for 40 frames moves the cursor 8 times in both; the training CPU keeps its place in both.
+
+### Compared frame by frame in the tutorial levels (2026-12-30)
+
+Every character's ground and air attacks, held keys, all 372 support koma and koma switching, with the same random numbers in both programs (`harness/melonds/fight.py`: position, speed, motion time and every collision box of each frame). Found and corrected:
+
+- **Motion time.** Starting a motion (FUN_02023894 → 0x0201F11C) applies its constant tracks at once and evaluates the keyed ones at time 0. The motion task (0xA0000) evaluates at the current time and advances afterwards. Setting the time (0x0201F9B8 vfunc 0xB8, 0x0201BFF0 vfunc 0xBC, the marker jump 0x0201F93C) evaluates at once, but does nothing when the time is already the wanted one.
+- **Position.** The collision objects read the display node (FUN_0207AFDC in FUN_0207B414, 0x9D000), which gets the move position only at 0xA6000 (FUN_0208317C); +0x34 / +0x36 are latched only while the object has works. The hit point FUN_02080D28 uses these latched positions, and draws no random number for an axis whose overlap has no width. A "2DPos" track moves the node until 0xA6000.
+- **Body box** +0x70 / +0x74: the first box, or any hurt box (FUN_0207D440). When its node goes, it points at the empty box 0x02092E50 (FUN_0207D858), so only a hurt box takes its place.
+- **Koma.** One display node per battle koma of the deck (FUN_0215F138, FUN_0215F578): the CPU's probes stay on the node they were made for. Characters with a tree of their own have two nodes (CharaData +0xC, +8; FUN_0215F364). The type is the koma's own (FUN_02076E38 / FUN_02077C0C / FUN_02077CB8); +0x44 and the type rates +0x184 / +0x186 follow it (FUN_02157114).
+- **Hit.** 0x0215A978: +0x40 bit 0x40 (attack record +0x18 bit 0x400) brings in the next koma (FUN_02078660(deck, 1, 1)) before the damage. The node's +0x49 (upside down, reactions 0xE / 0xF) turns the holding joint's y offset round (0x02082780). A character lying or getting up has no hurt bits.
+- **States.** An air attack (9, 10) sets +0x1E6 = 1 (0x02159F84), so it lands with motion 7. The attack walk is 0x0215A2D0. Down + A drops through a platform (FUN_0215DCAC). The creation 0x021586D0 copies the deck's gauge level into +0xDF, so a battle starts without the gauge-up flash.
+- **Shots.** Tracks with branches (0x0216FB10) and the facing after a turn note (FUN_02155C80, live). A shot hits in the frame that creates it.
+- **Shared bytes.** Character +0x1E7, +0x1E8, +0x1E9 and +0x1EC are one set for all states; the CPU reads them.
+- **CPU.** FUN_0217335C returns 1 when the state is not in the list 0x021810EC, 0 on a match (action 9, 0x02180690: charge). FUN_0217EE38 sees shots until they are freed at 0xA3000. A support koma's probes share one node per attack (FUN_021751CC, record +0x34): a new probe moves the older ones.
+- **Drawing.** Display groups (0x02153F68, 0x02167F20, 0x02153354): a blinded player sees only their own marker and gauges. The deck screen's first frame (FUN_021527EC) only makes the entries; the blink counter +0x280 goes up after the colours (0x02152D14). The marker, crown and ring of a player on the screen hang on the camera's world node (FUN_021686D8), so they move with the camera in the same frame.
+
+### Compared: stages, statuses, pause and demos (2026-12-31)
+
+All 34 stages, all 41 statuses, the 18 start and end demos and the pause menu, with pictures of consecutive frames. Found and corrected:
+
+- **Stages.** A vanishing floor (stage 0xE) loses its collision box while it is away (jus_ColProps_Reset 0x0207A878 on the floor object +0x14). An air attack also uses up the air jump (0x02159EF8, read by 0x0215E1D0). The CPU's obstacle list takes a gimmick of kind 0, 4, 10 or unknown as an empty box (0x02173B08), so it does not walk round a trap that is off.
+- **Status signs.** One loop from the last slot to the first (`BattleScene.CharacterOverlays.cs`); a sign that goes on keeps its place in the draw list, one that is shown again goes to the end.
+- **Effects of a generator node** (FUN_0206CA8C): motion priority 0xC1000 and the owner's group, so they start in the frame they are made and stand still with their owner. They ran one frame late before.
+- **Start demo.** FUN_02153108 makes the sign first and the 12 strips after it, all 0x42000: the strips lie in front. Their tasks (0x02153570 / 0x021536D8) run before the sign's and see its counter 0x02172970 of the frame before.
+- **Pause.** "Back to the map" and Disable (0x0214E9E4) only set the task to 0x0214F0D8, which does nothing: the menu stays on the screen (`BattlePause.State.Quit`).
+
+Left, each for one to three frames: the order of two overlapping crescents when status 9 follows 8 directly (40 pixels), and one line of the clock at the top edge (25 pixels, see `docs/reference/engine.md`, 3D pictures).

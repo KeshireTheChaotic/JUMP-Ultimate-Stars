@@ -1,3 +1,5 @@
+using Jus.Game.Assets;
+using Jus.Game.Engine;
 using Jus.Game.Scenes.Ov06;
 
 namespace Jus.Game.Tests;
@@ -14,6 +16,30 @@ public class BattleStageRingTests
         Assert.Equal(63 * 176 + 63, ring.Cell(63, 63));
         // area overflow: tile (-1, 0) is ring cell 63, which holds map tile (63, 0)
         Assert.Equal(63, ring.Cell(-1, 0));
+    }
+
+    [Fact]
+    public void SharedViewNeverReplaysTheOtherEdgeOrChangesTheMap()
+    {
+        var res = new ResourceManager(RomAssetsForTests.Instance);
+        res.Mount("stage/stage.aar");
+        res.Mount("stage/bg_cs.aar");
+        var map = Ov06PackedMap.Load(res.Read(0x400000, (byte)'F'));
+        var image = BattleStageLayerView.Bank(res, 0x400100)?.Texture ?? new DsigImage(res.Read(0x400100, (byte)'B'));
+        var bg = new TileBackground(image, map);
+        var view = new BattleStageLayerView();
+        var expected = new DsSurface();
+        var shown = new DsSurface();
+        var before = map.Entries.ToArray();
+        foreach (int x in new[] { 0, 16 - map.Width * 8, 120, -512, 32 - map.Width * 8 })
+        {
+            expected.Clear(0xFF112233);
+            shown.Clear(0xFF112233);
+            bg.DrawAt(expected, x, -536);
+            view.Draw(shown, bg, 0, x, -536, null, sharedView: true);
+            Assert.True(expected.Pixels.SequenceEqual(shown.Pixels));
+        }
+        Assert.Equal(before, map.Entries);
     }
 
     [Fact]

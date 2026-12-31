@@ -190,10 +190,12 @@ internal sealed class KomaStateView
                 break;
         }
     }
+    private int _sealRevision;
     public void RefreshDeck()
     {
         var record=new byte[ComicDeck.RecordSize];_deck.Store(record);
-        if(_deckSnapshot is not null&&record.SequenceEqual(_deckSnapshot))return;
+        if(_deckSnapshot is not null&&_sealRevision == _deck.Seals.Revision&&record.SequenceEqual(_deckSnapshot))return;
+        _sealRevision = _deck.Seals.Revision;
         _deckSnapshot=record;
         var battleDeck=new BattleDeck(_deck);_statusDeck=battleDeck;
         var tables=_game.Tables;

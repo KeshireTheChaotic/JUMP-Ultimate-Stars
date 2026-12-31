@@ -62,7 +62,7 @@ public sealed class JGalaxyMenu
         Action[] handlers = [() => Choose(2, 1), () => Choose(1, 2), () => { Effect(0); Close(); }];
         for (int i = 0; i < 3; i++)
         {
-            var e = _entries[i] = _container.Add(new Widget { DrawPrio = 2 << 12, TouchBox = (-0x28, -9, 0x27, 8) });
+            var e = _entries[i] = _container.Add(new Widget { DrawPrio = 2 << 12, TouchBox = (-0x28, -9, 0x28, 9) });
             e.SetPixelPosition(Positions[i].X, Positions[i].Y);
             e.State.OnStart(4, handlers[i]);
         }

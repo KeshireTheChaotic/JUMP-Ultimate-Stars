@@ -46,7 +46,7 @@ public sealed class KomaListPanels
             return new(S(0x10),S(0x12),S(0x14),S(0x16),S(0x18),S(0x1A));
         }
         /// <summary>The box (+0x14) around (x, y), as <see cref="Widget.Contains"/>.</summary>
-        public bool Hit(int x,int y,InputState i)=>i.TouchX>=x+X0&&i.TouchX<=x+X1&&i.TouchY>=y+Y0&&i.TouchY<=y+Y1;
+        public bool Hit(int x,int y,InputState i)=>Widget.InBox(i.TouchX,i.TouchY,(x<<12,y<<12),(X0,Y0,X1,Y1));
     }
     private readonly KomaList _list;
     private readonly (DstxBank Bank,byte[] Raw) _tabs,_panels;
@@ -149,7 +149,7 @@ public sealed class KomaListPanels
         _panels=Load("deckmake/list02.dtx");
         (DstxBank,byte[]) Load(string path){var raw=res.Read(path);return (new(raw),raw);}
         _tabMap=new(_tabs.Bank.Texture,AltmMap.Load(res,"deckmake/list01.atm"));
-        _art=VsSceneArt.Bank(res,0x800000);_series=VsSceneArt.Bank(res,0xA01000);
+        _art=list.Art??VsSceneArt.Bank(res,0x800000);_series=VsSceneArt.Bank(res,0xA01000);
         _titles=game.Platform.Assets.Read("bin/title.bin");
         list.PanelRequested+=kind=>{if(kind==5)OpenSort();else FocusTabs();};
         list.FocusTaken+=()=>{if(Mode==1)Mode=0;};
@@ -180,8 +180,10 @@ public sealed class KomaListPanels
         return false;
     }
     private void ToList(){Mode=0;_list.FocusList();_list.RowEvent();}
+    private bool _tabPressed;
     private void PressTab()
     {
+        _tabPressed=true;
         if(_tabFocus==6){_list.ResetFilters();Sound(0);return;}
         AlWidgetState.InputLockAll=true;
         _tab=_tabFocus;
@@ -275,7 +277,7 @@ public sealed class KomaListPanels
         int half=_tab==4?0x10:8;                                          // FUN_02153B7C's boxes
         for(int r=0;r<4;r++)for(int c=0;c<_count[r];c++)
         {
-            if(Math.Abs(i.TouchX-CellX(c))>half||Math.Abs(i.TouchY-CellY(r))>8)continue;
+            if(!Widget.InBox(i.TouchX,i.TouchY,(CellX(c)<<12,CellY(r)<<12),(-half,-8,half,8)))continue;
             if(_tab==3&&r==0)SwitchGroup(0,c);                            // +0xAA = 1, +0xAB = 0 (FUN_02154318)
             else if(!_onClose&&(_cellRow,_cellCol)==(r,c))PressCell();
             else FocusCell(r,c);
@@ -332,7 +334,9 @@ public sealed class KomaListPanels
     /// <summary>One frame. False when the list has the focus and must be updated by the caller.</summary>
     public bool Update(InputState i)
     {
-        if(Mode==0&&!TouchTab(i))return false;
+        _tabPressed=false;
+        bool touched=Mode is 0 or 1&&TouchTab(i);                         // one message per touch
+        if(Mode==0&&!touched)return false;
         // the bottom buttons' group stays on with the tabs, off while a panel is open (+0x64's +0xA8)
         var (trg,rep)=_list.UpdateUnfocused(i,Mode==1&&!_transition);
         if(_transition)
@@ -342,11 +346,12 @@ public sealed class KomaListPanels
         }
         else if(!_list.InputBlocked)
         {
-            if(Mode==1){if(!TouchTab(i))TabKeys(i,trg,rep);}
+            if(Mode==1){if(!touched)TabKeys(i,trg,rep);}
             else if(Mode==2)SortKeys(i,trg,rep);
             else if(Mode==3){FilterKeys(trg,rep);if(!_transition)FilterTouch(i);}
         }
-        _follow.Update((_,_)=>{if(!_list.InputBlocked)Sound(3);});        // FUN_02150724
+        // FUN_02150724; the press of a tab holds the input lock until its handler FUN_021520DC, so it silences the cursor
+        _follow.Update((_,_)=>{if(!_list.InputBlocked&&!_tabPressed)Sound(3);});
         return true;
     }
 
@@ -362,12 +367,13 @@ public sealed class KomaListPanels
     }
     public void Draw(IScreen s)
     {
-        _tabMap.DrawOver(s);
-        _list.DrawFocus(s);
-        _list.DrawButtons(s);
         bool open=Mode==3&&!_closing;
+        _tabMap.DrawOver(s);
+        // the heads are states of the tab widgets, on the map's own layer: the focus frame is in front of them
         for(int k=0;k<6;k++)if(_list.FilterActive(k)||open&&k==_tab)Block(_tabs,8+k,TabX(k),0,s);   // FUN_0215224C, +0x546
         for(int k=2;k<=5;k++)if(_listMode==1&&14+k<_tabs.Bank.Blocks.Count)Block(_tabs,14+k,TabX(k),0,s);
+        _list.DrawFocus(s);
+        _list.DrawButtons(s);
         bool modal=Mode is 2 or 3;
         DsWindow? pane=null,tab=null;
         IScreen output=s;
@@ -383,7 +389,7 @@ public sealed class KomaListPanels
             DsDisplay.DimGroup(output,DimAmount,pane,tab);                                        // everything but the 3D layer
             _paneSurface.Clear(0);s=_paneSurface;
         }
-        if(Mode==1)VsSceneArt.Draw(_art,0x80002F,TabX(_tabFocus)+(_tabFocus==0?8:4),8,s);
+        if(Mode==1&&_list.TabMark is {} mark){(mark.X,mark.Y)=(TabX(_tabFocus)+(_tabFocus==0?8:4),8);mark.Draw(s);}
         else if(Mode==2)
         {
             Block(_panels,_listMode==1?1:0,192+SlideOffset,16,s);

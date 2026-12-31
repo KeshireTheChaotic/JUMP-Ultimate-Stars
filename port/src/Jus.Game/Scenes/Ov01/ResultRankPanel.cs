@@ -152,7 +152,9 @@ public sealed class ResultRankPanel
             marker.Visible = false;
             _voice[p] = marker;
             var name = new TextCanvas(font, 0x80, 0x10);                       // FUN_021691C0
-            name.PrintWide((battle[0x32] >> p & 1) != 0 ? game.Tables?.ResultCpuName(p) ?? [] : game.Globals.PlayerRecords.Of(p)[..0x14]);
+            if (!game.Comm.Wrappers.IsActive && game.Globals.Director.BattleKind == 3 && p > 0 && (game.LocalPlay.LastVsMask & (1 << p)) != 0)
+                name.PrintWide(System.Text.Encoding.Unicode.GetBytes($"Player {p + 1}"));
+            else name.PrintWide((battle[0x32] >> p & 1) != 0 ? game.Tables?.ResultCpuName(p) ?? [] : game.Globals.PlayerRecords.Of(p)[..0x14]);
             row.Add(new TextWidget(name) { DrawPrio = 0xA7000, Layer = LayerObj }).SetPixelPosition(Positions[9].X, Positions[9].Y);
             short v = BitConverter.ToInt16(stage, 0x16 + 2 * p);                // 0x020AFEF2
             var digits = new List<SpriteWidget>();
@@ -227,8 +229,7 @@ public sealed class ResultRankPanel
                 Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
             return;
         }
-        _bg2.ScrollX = -(_bg2Node.X >> 12);
-        _bg2.ScrollY = -(_bg2Node.Y >> 12);
+        _bg2.ScrollFor(_bg2Node.X, _bg2Node.Y);
         _compositor.Compose(screen, 0, [new(2, 2, s => _bg2.Draw(s))], Stage, LayerObj, -1, new(0, 0, 0, 0, 0));
     }
 }

@@ -1,4 +1,5 @@
 using Jus.Game.Assets;
+using Jus.Game.Engine;
 
 namespace Jus.Game.Scenes.Ov06;
 
@@ -20,7 +21,7 @@ public sealed class BattleStageLayerView
 
     /// <summary>The scanline origins built by FUN_0204760C, and the animated SPDB blocks of FUN_020854C4.</summary>
     public void Draw(IScreen screen, TileBackground bg, int index, int x, int y,
-        IReadOnlyList<BattleMapLayerAnims.Anim>? animations)
+        IReadOnlyList<BattleMapLayerAnims.Anim>? animations, bool sharedView = false, int clipLeft = 0, int clipRight = IScreen.Width)
     {
         var replaced = new Dictionary<int, ushort>();
         if (animations is not null && Banks[index] is { } bank)
@@ -57,7 +58,7 @@ public sealed class BattleStageLayerView
                 {
                     int line = y + split.Line;
                     if (line >= IScreen.Height) break;
-                    if (line >= 2)
+                    if (line >= (sharedView ? 1 : 2))
                     {
                         DrawBand(line);
                         start = line;
@@ -78,6 +79,22 @@ public sealed class BattleStageLayerView
         // splits from line 2 on only reprogram the scroll by HBlank (FUN_020424EC / FUN_020425EC)
         void DrawBand(int end)
         {
+            // FUN_0203C5AC streams one DS viewport at a time. With a wider camera, using
+            // that same 64x64 ring for successive tiles replays stale columns at map edges.
+            // Read the source map while the animated replacements are still installed.
+            if (sharedView)
+            {
+                if (index == 0)
+                {
+                    if (clipRight > clipLeft) bg.DrawAt(screen, sx, sy, start, end, clipLeft, clipRight);
+                }
+                else if (bg.Visible)
+                    Gfx.Tiles(screen, bg.Layer(bg.Map.Entries, bg.Map.Width, bg.Map.Height) with
+                    {
+                        RefX = -sx << 8, RefY = -sy << 8, Wrap = true, Top = start, Bottom = end
+                    });
+                return;
+            }
             if (!streamed) { ring.Update(-sx, -sy); streamed = true; }
             ring.Draw(screen, bg, -sx, -sy, start, end);
         }

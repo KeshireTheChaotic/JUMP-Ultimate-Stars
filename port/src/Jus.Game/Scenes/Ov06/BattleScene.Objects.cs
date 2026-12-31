@@ -70,6 +70,9 @@ public sealed partial class BattleScene
     private void SubscribeShotNotes(Fighter f)
     {
         var notes = f.Notes;
+        // FUN_021554E0 issues command 3 through track +0x70 before clearing the
+        // old motion. FUN_02157BE4 ends the shots this frame, before attack exit.
+        notes.Reset += _ => ClearTrackShots(Array.IndexOf(_fighters, f));
         notes.Note += n =>
         {
             if (!BattleNoteCommands.TryRead(n, out int cmd, out int arg)) return;
@@ -173,8 +176,7 @@ public sealed partial class BattleScene
             var col = o.Col!;
             col.BeginFrame();
             col.Flags78 = col.Flags78 & 0xECBFC800 | (col.Flags78 & 0x30F) << 4;
-            col.PixelX = col.Move.X >> 8;
-            col.PixelY = col.Move.Y >> 8;
+            if (o.ColObj is { } at) (col.PixelX, col.PixelY) = (at.LatchedX, at.LatchedY);   // the node, not the move position
             col.FacingLeft = o.FacingLeft;
             foreach (var r in o.Records)
             {
@@ -182,6 +184,7 @@ public sealed partial class BattleScene
                 r.Mask22 = 0;
                 r.Mask20 = 0;
             }
+            if ((col.Flags34 & 0x3000) == 0x2000 && o.ColObj is { } own) own.UpdateFieldBody(o.Records.Count > 0 ? o.Records[0].Node : null);
         }
     }
 
@@ -198,7 +201,9 @@ public sealed partial class BattleScene
     private void ObjectsSum()
     {
         if (_hits is null) return;
-        foreach (var o in OtherObjects) _hits.Sum(o.Col!);
+        // list +0x88 of FUN_0207F480: +0x34 & 0x6FF or +0x38 & 0x800. Switches and the other gimmicks (0x2000) are not in it.
+        foreach (var o in OtherObjects)
+            if ((o.Col!.Flags34 & 0x6FF) != 0 || (o.Col.Flags38 & 0x800) != 0) _hits.Sum(o.Col);
     }
 
     private void ObjectsEndHitPass()
@@ -225,7 +230,7 @@ public sealed partial class BattleScene
         {
             var col = o.Col!;
             if ((col.Flags78 & 0x10000) != 0 || (col.Flags34 & 0x800) != 0) continue;
-            var body = o.ColObj?.BodyNode;
+            var body = o.ColObj?.Body;
             uint landed = _floorCol?.LandedBits(col) ?? 0;                          // FUN_020802D0: +0x78 |= 0x202 on any object
             col.Flags78 = _stage.Contact(col.Move, body?.Cur, body?.Prev ?? body?.Cur, col.Flags78 | landed, out _, col, o.Records);
         }
@@ -242,16 +247,13 @@ public sealed partial class BattleScene
             var o = live[i];
             if (o.Chara is not null || o.Node is not { } node) continue;
             if (node.TaskGroup is { } g && !_hitStop.Runs(g)) continue;              // off the run list (BattleHitStop)
-            if (node.CollisionMotion is { } cm) o.Props?.Apply(cm.Set, cm.MotionId, cm.Starts, cm.Frame);
-            if (node is BattleItemNode item) item.StepGenerators(_effects, o);
-            else if (node is BattleSupportNode support) support.StepGenerators(_effects, o);
+            if (node.Asleep) continue;
+            o.Evaluate();
             node.StepMotion();
-            if (node is BattleItemNode { LoopJumped: true } or BattleSupportNode { Sprite.LoopJumped: true, Paused: false }
-                or BattleShotNode { Sprite.LoopJumped: true, Paused: false } or BattleStageObjNode { Sprite.LoopJumped: true })
+            if (node is BattleItemNode { LoopJumped: true } or BattleSupportNode { Sprite.LoopJumped: true }
+                or BattleShotNode { Sprite.LoopJumped: true } or BattleStageObjNode { Sprite.LoopJumped: true })
             {
-                if (node.CollisionMotion is { } jump) o.Props?.Apply(jump.Set, jump.MotionId, jump.Starts, jump.Frame);
-                if (node is BattleItemNode loop) loop.StepGenerators(_effects, o);
-                else if (node is BattleSupportNode again) again.StepGenerators(_effects, o);
+                o.Evaluate();
             }
         }
     }
@@ -299,20 +301,20 @@ public sealed partial class BattleScene
     private readonly Dictionary<BattleObj, Ov11.AiFieldObject> _aiObjs = [];
 
     /// <summary>FUN_0208369C returns live object pointers. Action 5 retains one across root updates.
-    /// Keep one adapter per object lifetime and refresh every field, not just contact flags.</summary>
+    /// Keep one adapter per object lifetime and refresh every field, not just contact flags. An object that is out (+0x2C bit 3)
+    /// stays in the list until task 0xA3000 frees it: the readers test +0x2C themselves (FUN_0217EE38 only bit 0).</summary>
     internal IReadOnlyList<Ov11.AiFieldObject> AiFieldObjects(int category)
     {
         if (_objMan is null) return [];
-        foreach(var old in _aiObjs.Keys.Where(o=>o.Gone||!_objMan.Live.Contains(o)).ToArray())
+        foreach(var old in _aiObjs.Keys.Where(o=>!_objMan.Live.Contains(o)).ToArray())
         {
             var gone=_aiObjs[old];gone.Flags2C|=1;gone.Col78|=0x400000;_aiObjs.Remove(old);
         }
         var list=new List<Ov11.AiFieldObject>();
         foreach(var o in _objMan.Category(category))
         {
-            if(o.Gone)continue;
             if(!_aiObjs.TryGetValue(o,out var e))_aiObjs[o]=e=new();
-            var col=o.Col;var box=o.BodyBox;
+            var col=o.Col;var box=o.ColObj?.Body?.Cur;                                // collision +0x70
             e.Flags2C=o.Flags2C;e.Box=box is {} b?[b.X,b.Y,b.HalfWidth,b.HalfHeight]:null;
             e.Col34=col?.Flags34??0;e.Col3C=o.Col3C;e.X=col?.Move.X??0;e.Y=col?.Move.Y??0;
             e.Kind39=o.Byte39;e.Col=col;e.Col78=col?.Flags78??0;
@@ -348,6 +350,7 @@ public sealed partial class BattleScene
         public void Effect(int id, int x, int y) => s.ShotEffect(null, id, x, y);
         public BattleEffect? EffectWidget(BattleObj? shooter, int id) => s.ShotEffect(shooter, id, 0, 0);
         public bool TaskRuns(uint group) => s._hitStop.Runs(group);
+        public byte[]? NoteBranchTable { get; } = BranchTable(s);
         public IBattleRandom Random => _rng;
         public void Log(string message) => s._game.Platform.Log(message);
         public void Abort(string reason) => s._game.Halt(reason);

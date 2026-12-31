@@ -215,6 +215,9 @@ public sealed class TileBackground(DsigImage image, AltmMap map)
     public AltmMap Map => map;
     public int ScrollX { get; set; }
     public int ScrollY { get; set; }
+    /// <summary>The scroll of a layer whose node is at (x, y), 20.12. FUN_0203D658 divides toward zero, so the info/bg picture that goes
+    /// a quarter of a pixel right and up in every frame moves both ways in the same frame.</summary>
+    public void ScrollFor(int x, int y) => (ScrollX, ScrollY) = (-(x / 0x1000), -(y / 0x1000));
     public bool Visible { get; set; } = true;
     public const uint Black = 0xFF000000;
     /// <summary>What colour 0 shows when this is the back layer. BG palette entry 0 never comes from a layer's palette: the

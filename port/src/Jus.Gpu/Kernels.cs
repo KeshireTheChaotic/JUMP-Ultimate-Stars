@@ -151,6 +151,31 @@ public static class Kernels
         return new("merge", on & (Drawn(s) | Is(mode, 1)), If(Is(mode, 2), polygon, If(Is(mode, 3), blend, plain)));
     }
 
+    public static readonly Kernel Scale2X = MakeScale(true), Linear = MakeScale(false), LinearOver = MakeScale(false, true);
+    private static Kernel MakeScale(bool pixelArt, bool transparent = false)
+    {
+        var p = new Next();
+        Node source = p.P(), u = Half(Inside, p.P(), X), v = Half(Inside, p.P(), Y);
+        var on = Inside & u >= 0 & v >= 0;
+        Node x = u >> 6, y = v >> 6;
+        Node At(Node a, Node b) => Pixel(on, source + Min(191, Max(b, 0)) * 256 + Min(255, Max(a, 0)));
+        var c = At(x, y);
+        if (pixelArt)
+        {
+            Node dx = If(Is(u & 32, 0), -1, 1), dy = If(Is(v & 32, 0), -1, 1);
+            var h = At(x + dx, y);
+            var edge = Is(h, At(x, y + dy)) & Not(h, At(x - dx, y)) & Not(h, At(x, y - dy));
+            return new("scale2x", on, If(edge, h, c));
+        }
+        Node right = At(x + 1, y), down = At(x, y + 1), diagonal = At(x + 1, y + 1);
+        Node fx = u & 63, fy = v & 63;
+        Node Sample(int shift) =>
+            ((Channel(c, shift) * (64 - fx) + Channel(right, shift) * fx) * (64 - fy)
+             + (Channel(down, shift) * (64 - fx) + Channel(diagonal, shift) * fx) * fy + 2048) >> 12;
+        return transparent ? new("linearOver", on & Sample(24) >= 128, Channels(Sample))
+            : new("linear", on, Channels(Sample));
+    }
+
     /// <summary>+ table, everything, spans (word or −1).</summary>
     public static readonly Kernel Shade = MakeShade();
     private static Kernel MakeShade()
@@ -200,5 +225,5 @@ public static class Kernels
         return new("compose", Inside, r | 0xFF000000u);
     }
 
-    public static readonly Kernel[] All = [Fill, Blit, BlitAffine, Tiles, Triangle, Merge, Shade, Compose];
+    public static readonly Kernel[] All = [Fill, Blit, BlitAffine, Tiles, Triangle, Merge, Shade, Compose, Scale2X, Linear, LinearOver];
 }

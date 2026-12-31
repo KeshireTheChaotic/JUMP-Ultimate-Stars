@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Jus.Game;
+using Jus.Game.Scenes.Ov05;
 
 namespace Jus.Host;
 
@@ -49,6 +51,35 @@ internal sealed class FileSave : ISaveStorage
         _dirty = true;
     }
 
+    private KomaSealBook? _seals;
+    private string SealPath => _path + ".shortcuts.json";
+
+    public void AttachSeals(KomaSealBook book)
+    {
+        if (_unreadable) return;
+        _seals = book;
+        try
+        {
+            if (File.Exists(_path) && File.Exists(SealPath))
+                book.Load(JsonSerializer.Deserialize<KomaSealBook.Entry?[]>(File.ReadAllText(SealPath)) ?? []);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        { _log?.Invoke($"Could not load koma shortcuts ({e.Message})"); }
+    }
+
+    private void SaveSeals()
+    {
+        if (_seals is not { Dirty: true }) return;
+        try
+        {
+            File.WriteAllText(SealPath + ".tmp", JsonSerializer.Serialize(_seals.Saved));
+            File.Move(SealPath + ".tmp", SealPath, overwrite: true);
+            _seals.MarkSaved();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { _log?.Invoke($"Could not save koma shortcuts ({e.Message})"); }
+    }
+
     public void Flush()
     {
         if (_unreadable || !_dirty && File.Exists(_path)) return;
@@ -64,5 +95,6 @@ internal sealed class FileSave : ISaveStorage
         File.WriteAllBytes(tmp, _data);
         File.Move(tmp, _path, overwrite: true);
         _dirty = false;
+        SaveSeals();
     }
 }

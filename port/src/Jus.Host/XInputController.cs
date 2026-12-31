@@ -16,22 +16,11 @@ internal sealed class XInputController
     [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
     private static extern uint GetState(uint index, out State state);
 
-    private int _slot = -1;
-    private bool _unavailable;
-    public bool Connected => _slot >= 0;
-    public HashSet<ControllerButton> Poll()
+    public static Gamepad? Read(int slot)
     {
-        if (_unavailable) return [];
-        try
-        {
-            if (_slot >= 0 && GetState((uint)_slot, out var current) == 0) return Decode(current.Pad);
-            _slot = -1;
-            for (uint i = 0; i < 4; i++)
-                if (GetState(i, out var state) == 0) { _slot = (int)i; return Decode(state.Pad); }
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-        { _unavailable = true; _slot = -1; }
-        return [];
+        try { if (GetState((uint)slot, out var state) == 0) return state.Pad; }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        return null;
     }
     internal static HashSet<ControllerButton> Decode(Gamepad pad)
     {

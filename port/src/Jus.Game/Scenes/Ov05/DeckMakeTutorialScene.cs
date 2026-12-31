@@ -225,7 +225,7 @@ public sealed class DeckMakeTutorialScene : ISceneTask
                 _list = null;                                                // FUN_0214FA38
                 _panels = null;
             }
-            _editor = new KomaEdit(_game, Deck, _game.Globals.Session.EditorStock, _cell);   // KomaEdit_Create
+            _editor = new KomaEdit(_game, Deck, _game.Globals.Session.EditorStock, _cell, tutorial: true);   // KomaEdit_Create
             _editor.SetCallback(EditEvent);                                  // FUN_02159088(edit, FUN_021618B4, work)
             _editor.Hold(_entry);                                            // FUN_0215A6A8(edit, +0x14, −0x10, 0)
             _entry = null;

@@ -28,12 +28,15 @@ public sealed class BattleDeckKoma(DeckNode node, int index)
     public int FirstRow => node.Y + node.FirstPart.Y;
     /// <summary>FUN_02078CB8: koma +0xB high nibble ≠ 3 (picks the "_b" window icon, 0x5F2000).</summary>
     public bool AltIcon => node.Koma.HighNibble != 3;
+    /// <summary>+0x13, the koma's type (power, knowledge, laughter: the window's sprite 0x5F001A + type, the affinities, what a KO drops,
+    /// a mission's condition): the koma's own when it has one (<see cref="AltIcon"/>, FUN_02076E38), else the character's.</summary>
+    public int Class => AltIcon ? node.Koma.HighNibble : CharacterClass;
+    /// <summary>chr_b +0 (FUN_02077C0C) or the support data's +0 (FUN_02077CB8).</summary>
+    public int CharacterClass { get; set; }
 
     /// <summary>+0x16 / +0x18 (s16).</summary>
     public int MaxHp { get; set; }
     public int Hp { get; set; }
-    /// <summary>+0x13: the koma rank (the window's 0x5F001A + rank sprite).</summary>
-    public int Rank { get; set; }
     public int Flags { get; set; }
     /// <summary>+0x49: HP regained per frame while benched (FUN_02077D40); +0x4A per frame while in play
     /// after request 0xC; +0x4B/+0x4C (s8) gauge added then.</summary>
@@ -82,6 +85,16 @@ public sealed class BattleDeck
     private readonly (int X, int Y)[] _shortcut = new (int, int)[3];
 
     public IBattleDeckHook? Hook { get; set; }
+    public KomaSeals Seals { get; }
+
+    public BattleDeckKoma? SealTarget(int face)
+    {
+        int id = Seals[face];
+        if (id >= 0)
+            foreach (var k in _nodes)
+                if (k.Kind is 0 or 1 && k.Node.Koma.Id == id) return k;
+        return null;
+    }
     /// <summary>The deck's koma in list order (+0x558).</summary>
     public IReadOnlyList<BattleDeckKoma> Nodes => _nodes;
     public IEnumerable<BattleDeckKoma> BattleKoma => _nodes.Where(n => n.Kind == 0);
@@ -123,6 +136,7 @@ public sealed class BattleDeck
     /// FUN_02076984, which accepts everything: +0x56C = node, +0x3C |= 0x101).</summary>
     public BattleDeck(ComicDeck page)
     {
+        Seals = page.Seals;
         int battle = 0, support = 0;
         foreach (var n in page.Placed)
         {
@@ -424,14 +438,16 @@ public sealed class BattleDeck
     }
 
     /// <summary>FUN_02078038: true when the support koma may not be called now.</summary>
-    public bool SupportRefused(BattleDeckKoma koma)
+    public bool SupportRefused(BattleDeckKoma koma) => CheckSupport(koma) != SupportState.Ready;
+
+    // Keep the original check order and single request 8 (FUN_021574CC). The HUD
+    // can now distinguish a missing gauge level from a refused input.
+    internal SupportState CheckSupport(BattleDeckKoma koma)
     {
-        if (!BattleRunning) return true;
-        if ((koma.Flags & BattleDeckKoma.FlagDown) != 0) return true;
-        if (Support == koma) return true;
-        if (Request(8, koma) != 0) return true;
-        if (Support is not null) return true;
-        return !(GaugeInfinite || GaugeFree || GaugeLevel - 1 >= 0);   // FUN_020782F4(deck, 1)
+        if (!BattleRunning || (koma.Flags & BattleDeckKoma.FlagDown) != 0) return SupportState.Blocked;
+        if (Support == koma) return SupportState.Active;
+        if (Request(8, koma) != 0 || Support is not null) return SupportState.Blocked;
+        return GaugeInfinite || GaugeFree || GaugeLevel >= 1 ? SupportState.Ready : SupportState.Charging; // FUN_020782F4
     }
 
     /// <summary>FUN_0207834C(deck, 1): pay one gauge level (free with +0x5CE/+0x5CF); request 0xB when short.</summary>
@@ -486,6 +502,7 @@ public sealed class BattleDeck
             if (prm(k) is { } p)
                 foreach (int add in p.HpAbilityAdds) hp = Math.Min((int)(short)(hp + add * 0x40), 0x4000);
             k.MaxHp = k.Hp = (short)hp;
+            k.CharacterClass = r[0];                                             // FUN_02077C0C
         }
     }
 

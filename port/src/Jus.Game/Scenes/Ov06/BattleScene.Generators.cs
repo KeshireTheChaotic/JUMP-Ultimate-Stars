@@ -20,7 +20,10 @@ public sealed partial class BattleScene
         try { tree = new AlodFile(_res.Read(f.Base, (byte)'C')); }
         catch (Exception e) when (e is FileNotFoundException or KeyNotFoundException or InvalidDataException) { }
         _generators[f] = new BattleGenerators(f.Motions, tree);
+        f.Generators = StepGenerators;
+        f.ClockSleeps = tree?.Nodes.Count == 1;
         RegisterCharaEffects(f);
+        (_shotNodes ??= new BattleShotNodeLookup(_res, _game.Platform.Log)).BindTexture(f.Sprite, f.Motions, f.Base);
         AttachPursuer(f);
         var notes = f.Notes;
         notes.Note += n =>
@@ -49,7 +52,8 @@ public sealed partial class BattleScene
     {
         if (!_generators.TryGetValue(f, out var g)) return;
         g.Evaluate(f.Sprite.MotionId, f.MotionStarts, f.Sprite.Frame,
-            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.Move.ShownX >> 8, f.Move.ShownY >> 8), () => f.FacingLeft));
+            (node, id) => BattleGenerators.Spawn(_effects, node, id, () => (f.Move.ShownX >> 8, f.Move.ShownY >> 8), () => f.FacingLeft,
+                f.Link is { } link ? 1u << link.Player : null));
     }
 
     private void RegisterCharaEffects(Fighter f)
@@ -59,7 +63,16 @@ public sealed partial class BattleScene
         int type = f.Koma.CharaType;
         int id = b + type * 0x20;
         if ((b == 0x7C100 || b == 0xA4500) && type == 3) id += 7;
-        RegisterEffectTemplate(id, f.Archive[..^4] + "_" + (type + 1) + ".aar");
+        string variant = f.Archive[..^4] + "_" + (type + 1);
+        RegisterEffectTemplate(id, variant + ".aar");
+        // FUN_02074728 mounts the optional type-specific 'c' archive for the
+        // main display too. Special moves select its bank with SP01.TextureID.
+        string cells = variant + "c.aar";
+        if (_variantsMounted.Add(cells))
+        {
+            try { _res.Mount(cells); }
+            catch (FileNotFoundException) { }
+        }
     }
 
     /// <summary><see cref="BattleEffects.RegisterTemplate"/>, once per id (FUN_0201088C); the variant archive is mounted first.</summary>

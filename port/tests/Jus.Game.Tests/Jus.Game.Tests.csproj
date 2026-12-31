@@ -19,10 +19,18 @@
     <Compile Include="..\..\src\Jus.Host\AssetSelection.cs" Link="Host\AssetSelection.cs" />
     <Compile Include="..\..\src\Jus.Host\InputBindings.cs" Link="Host\InputBindings.cs" />
     <Compile Include="..\..\src\Jus.Host\XInputController.cs" Link="Host\XInputController.cs" />
+    <EmbeddedResource Include="..\..\src\Jus.Host\controller-layouts.pack" LogicalName="controller-layouts.pack" />
+    <Compile Include="..\..\src\Jus.Host\ControllerLayouts.cs" Link="Host\ControllerLayouts.cs" />
+    <Compile Include="..\..\src\Jus.Host\Gamepads.cs" Link="Host\Gamepads.cs" />
+    <Compile Include="..\..\src\Jus.Host\DeckLink.cs" Link="Host\DeckLink.cs" />
+    <Compile Include="..\..\src\Jus.Host\HostPlatform.cs" Link="Host\HostPlatform.cs" />
+    <Compile Include="..\..\src\Jus.Host\DisplayLayout.cs" Link="Host\DisplayLayout.cs" />
+    <Compile Include="..\..\src\Jus.Host\DisplayPanel.cs" Link="Host\DisplayPanel.cs" />
     <Compile Include="..\..\src\Jus.Host\ControlsPanel.cs" Link="Host\ControlsPanel.cs" />
     <Compile Include="..\..\src\Jus.Host\FileSave.cs" Link="Host\FileSave.cs" />
     <Compile Include="..\..\src\Jus.Host\RomAssets.cs" Link="Host\RomAssets.cs" />
     <Compile Include="..\Jus.Net.Tests\TestWfcServer.cs" Link="Net\TestWfcServer.cs" />
+    <None Update="OriginalBattles.txt" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="TmpSnapTests.cs" Condition="'$(IncludeLocalSnapshotTests)' != 'true'" />
   </ItemGroup>
 

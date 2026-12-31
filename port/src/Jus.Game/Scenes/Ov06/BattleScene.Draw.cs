@@ -42,14 +42,35 @@ public sealed partial class BattleScene
 
     private void DrawTop(IScreen top)
     {
+        PrepareHud();
         _wallSprites?.Sync();                                                       // FUN_02167E10's blocks into BG1 (BattleMapWallSprites.cs)
+        if (_party is not null)
+        {
+            DrawShared(top, _party);
+            return;
+        }
+        SideTiles = null;
+        DrawWorld(top);
+    }
+
+    private void DrawWorld(IScreen top)
+    {
         var layers = new List<BattleTopCompositor.BgLayer>();
         foreach (var (bg, x, y, prio, index) in _layers)
         {
             var (sx, sy) = ToScreen(x, y);
             var anims = _layerAnims?.Layer(index - 1);
             var band = anims?.LastOrDefault(a => a.Record.Kind == 4);
-            layers.Add(new(index, band?.Priority ?? prio, s => _layerView.Draw(s, bg, index - 1, sx, sy, anims),
+            // Continue the parallax scenery into the side views, but stop the
+            // foreground at the outer walls so adjacent comic panels stay hidden.
+            int first = 0, last = IScreen.Width;
+            if (index == 1 && SideTiles is not null && _arena is { } arena && _tileOrigin is { } tile)
+            {
+                first = Math.Clamp(arena.Left - tile.X, 0, IScreen.Width);
+                last = Math.Clamp(arena.Left + arena.Width - tile.X, 0, IScreen.Width);
+            }
+            layers.Add(new(index, band?.Priority ?? prio, s => _layerView.Draw(s, bg, index - 1, sx, sy, anims,
+                sharedView: _party is not null, first, last),
                 band?.PriorityLines));
         }
         _compositor.Compose(top, TileBackground.Black, layers, ObjDrawables(), GfxDrawables(), _display);
@@ -74,7 +95,13 @@ public sealed partial class BattleScene
             if (!shown) continue;
             var (sx, sy) = ToScreen(f.Move.ShownX >> 8, f.Move.ShownY >> 8);
             var sprite = f.Sprite;
-            list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s => sprite.Draw(s, sx, sy), 1u << Array.IndexOf(_fighters, f))));   // FUN_0215F578 (recursive FUN_020249D0)
+            int player = Array.IndexOf(_fighters, f);
+            bool outline = _game.LocalPlay.Hud.Outlines && _tutorial is null;
+            list.Add((o.Order, new(o.Order.DrawPrio, 0xFF, s =>
+            {
+                if (outline) sprite.DrawOutlined(s, sx, sy, OutlineInk[player]);
+                else sprite.Draw(s, sx, sy);
+            }, 1u << player)));   // FUN_0215F578 (recursive FUN_020249D0)
         }
         if (_objMan is not null)
             foreach (var o in _objMan.Live)
@@ -122,11 +149,25 @@ public sealed partial class BattleScene
             }
             foreach (var k in _objectOrder.Keys.Where(k => !live.Contains(k)).ToList()) _objectOrder.Remove(k);
         }
-        foreach (var (order, d) in _effects.Drawables(ToScreen)) list.Add((order, d));
-        AddStage(_window?.Stage);
-        AddStage(_marker?.Stage);
-        AddStage(_tutorial?.TopStage);
-        AddStage(_battleOverlays?.Top);
+        // FUN_0206CA8C flag 8 is relative to the middle of the whole view.
+        // Give all tiles the same centre, retaining the effect's priority and alpha.
+        var fixedOffset = _party is { } view && _tileOrigin is { } tile
+            ? (view.Left + (view.Width - IScreen.Width) / 2 - tile.X,
+               view.Top + (view.Height - IScreen.Height) / 2 - tile.Y)
+            : (0, 0);
+        foreach (var (order, d) in _effects.Drawables(ToScreen, fixedOffset)) list.Add((order, d));
+        if (_party is null)
+        {
+            if (CustomHud && _window is { } window)
+            {
+                var order = window.FixedSprites[0];
+                list.Add((order, new(order.DrawPrio, 0xFF, s => window.DrawPlate(s, _game.LocalPlay.Hud, -1, true, 0, 0), 0x1000)));
+            }
+            AddStage(_window?.Stage, _ => 0x1000);
+            AddStage(_marker?.Stage, w => _marker!.Group(w));
+            AddStage(_tutorial?.TopStage, _ => 0x800);
+            AddStage(_battleOverlays?.Top, _ => 0x800);
+        }
         PlaceStatusIcons();
         AddStage(_statusIconStage, StatusIconGroup);                                // FUN_021586D0: vfunc 0x94(1 << player)
         foreach (var (pf, pursuer) in _pursuers)
@@ -142,6 +183,7 @@ public sealed partial class BattleScene
             if (stage is null) return;
             foreach (var w in stage.DrawOrder(0))
             {
+                if (CustomHud && stage == _window?.Stage && _window.InPlate(w)) continue;
                 var widget = w;
                 list.Add((widget, new(widget.DrawPrio, BattleDrawable.Alpha8(widget.Alpha), s =>
                 {

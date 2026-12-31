@@ -277,7 +277,7 @@ public sealed class JArenaRankMenuJob : IJArenaJob
     {
         var input = _game.Platform.Input;
         uint trg = (uint)input.Trigger, trgOrRepeat = trg | _pad.Update((uint)input.Held);
-        if (((trgOrRepeat & 0x20) != 0 || JArenaScene.TouchesButton(input)) && Allowed(_back) && (_back.State.Flags & 4) == 0)
+        if (((trg & 0x20) != 0 || JArenaScene.TouchesButton(input)) && Allowed(_back) && (_back.State.Flags & 4) == 0)
         {
             _back.State.SetState(_back, 4);
             return;

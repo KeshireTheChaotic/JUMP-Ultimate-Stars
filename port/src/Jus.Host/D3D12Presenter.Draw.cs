@@ -48,7 +48,7 @@ internal sealed unsafe partial class D3D12Presenter
         return _canvas = new GpuCanvas { Flush = Flush, Text = text };
     }
 
-    public void PresentFinished() => Show(drawn: true);
+    public void PresentFinished(int[]? quadrants = null) => Show(drawn: true, quadrants is null or { Length: 3 } ? 1 : 2, quadrants, quadrants?.Length is 3 or 12);
 
     /// <summary>Adds what the canvas collected to the open command list. The buffers start and end in their common state.</summary>
     private void Record()

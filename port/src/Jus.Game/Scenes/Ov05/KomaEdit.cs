@@ -87,12 +87,12 @@ public sealed class KomaEdit
         _dir = new() { X = 20, Visible = false }, _partner = new() { X = 256, Visible = false, Locked = true },
         _confirm = new() { X = 256, Visible = false, Locked = true };
     private readonly Group[] _groups;
-    private readonly W[] _tool = new W[5], _cell = new W[20], _reserve = new W[7], _sealW = new W[3], _dirW = new W[4], _confirmW = new W[3];
+    private readonly W[] _tool = new W[5], _cell = new W[20], _reserve = new W[7], _sealW = new W[3 + KomaSeals.Count], _dirW = new W[4], _confirmW = new W[3];
     private readonly W _sealClose, _partnerOk;
     private readonly List<W> _all = [];
     private readonly SpriteActor _skin, _heldStock, _selectSprite, _sealPanel, _sealCursor, _flash, _balloon;
     private readonly SpriteActor?[] _stockSprites = new SpriteActor?[6];
-    private readonly SpriteActor[] _sealSprites = new SpriteActor[3], _dirSprites = new SpriteActor[4];
+    private readonly SpriteActor[] _sealSprites = new SpriteActor[3 + KomaSeals.Count], _dirSprites = new SpriteActor[4];
     private bool _selectVisible, _heldStockVisible, _sealCursorVisible, _flashVisible, _balloonVisible, _heldDispVisible;
     private W? _skinOn, _sealCursorOn, _heldStockOn;
     private readonly FocusFollow<W> _follow = new();
@@ -109,7 +109,7 @@ public sealed class KomaEdit
     private readonly int _initX, _initY;                                      // +0x4E2, +0x4E3
     private int _confirmKind;                                                 // +0x4E4
     private bool _closed;                                                     // +0x4E6
-    private readonly bool[] _sealEnabled = new bool[3], _dirEnabled = new bool[4];   // +0x4E7.., +0x4EA..
+    private readonly bool[] _sealEnabled = new bool[3 + KomaSeals.Count], _dirEnabled = new bool[4];   // +0x4E7.., +0x4EA..
     private bool _partnerOkSet, _flashPlaying, _answer;                       // +0x4EE, +0x4EF, +0x4F0
     private int _reserve0Press = 0x82001A;                                    // +0x4CC
     private KomaRecord? _helpRecord;                                          // +0x184
@@ -153,6 +153,9 @@ public sealed class KomaEdit
     public bool PartnerNoticeReady => _partner.Visible && !_partner.Locked;
     /// <summary>+0x4DB.</summary>
     public int SelectedSeal => _sealSel;
+    public bool SealPanelOpen => _seal.Visible;
+    private readonly bool _extraSeals;
+    private readonly SpriteActor? _comboCursor;
     /// <summary>FUN_02159180: the close slide has finished.</summary>
     public bool Closed => _closed;
     /// <summary>Input would be taken (no lock, open slide done).</summary>
@@ -162,8 +165,9 @@ public sealed class KomaEdit
     public KomaRecord? Focused => _held ?? _deck.At(_curX, _curY)?.Koma;
 
     /// <summary>KomaEdit_Create(deck, stock, x, y). <paramref name="stock"/> = the session stock (FUN_02070690).</summary>
-    public KomaEdit(JusGame game, ComicDeck deck, int[] stock, (int X, int Y) cursor)
+    public KomaEdit(JusGame game, ComicDeck deck, int[] stock, (int X, int Y) cursor, bool tutorial = false)
     {
+        _extraSeals = game.LocalPlay.DeckShortcuts && !tutorial;
         _game = game;
         _deck = deck;
         _shapes = deck.Shapes;
@@ -240,6 +244,31 @@ public sealed class KomaEdit
         }
         Link(_sealW[0], 4, _sealW[1]); Link(_sealW[1], 2, _sealW[2]); Link(_sealW[2], 1, _sealW[1]);
         Link(_sealW[1], 8, _sealW[0]); Link(_sealW[2], 8, _sealW[0]);
+        if (_extraSeals)
+        {
+            _comboCursor = new SpriteActor(KomaSealArt.Bank, KomaSealArt.Motions, KomaSealArt.Badge);
+            // Extend the original two rows to the right. Keep the extra widgets out of the
+            // cartridge motion/record tables, whose last entry is R (0x0216FD5C + 2*0x24).
+            for (int f = 0; f < KomaSeals.Count; f++)
+            {
+                var w = new W
+                {
+                    Kind = Kind.Seal, G = _seal, Id = 3 + f, LockAll = true, Aa = true,
+                    X = 15 + (f % KomaSeals.Columns) * 31, Y = _sealW[1 + f / KomaSeals.Columns].Y,
+                    X0 = -15, Y0 = -13, X1 = 16, Y1 = 13
+                };
+                _sealW[w.Id] = w;
+                _sealSprites[w.Id] = new SpriteActor(KomaSealArt.Bank, KomaSealArt.Motions, KomaSealArt.First + f);
+                _all.Add(w);
+                var left = f % KomaSeals.Columns == 0 ? _sealW[1 + f / KomaSeals.Columns] : _sealW[w.Id - 1];
+                Link(left, 4, w); Link(w, 8, left);
+                if (f >= KomaSeals.Columns)
+                {
+                    var above = _sealW[w.Id - KomaSeals.Columns];
+                    Link(w, 1, above); Link(above, 2, w);
+                }
+            }
+        }
         _sealClose = Make(Kind.SealClose, _seal, 0x0216FCF0u, 0, false);
         _sealClose.LockAll = true; _sealClose.Ab = false; _sealClose.Aa = true;
         _sealClose.X = 0; _sealClose.Y = -144;
@@ -407,14 +436,45 @@ public sealed class KomaEdit
     private static uint Uid(W w) => w.Kind == Kind.Tool ? (uint)w.Id | 0x10000000 : (uint)w.Id;
     private static (int X, int Y) Abs(W w) => (w.X + w.G.X, w.Y + w.G.Y);
 
+    // Use the same focus and side-tool paths as 0x02159C30 / 0x021598B0 and the
+    // 0x0214EA0C callback. Never skip a confirmation, held-piece check or widget lock.
+    internal void Shortcut(PadButtons chord)
+    {
+        if (chord == 0 || !Ready || _sealSel != -1) return;
+        if (_extraSeals && _seal.Visible)
+        {
+            int face = KomaSeals.Slot(chord);
+            if (face >= 0 && !Locked(_sealW[3 + face])) Touch(_sealW[3 + face]);
+            return;
+        }
+        if (_grid.Locked || _focusGroup != _grid || Leaf?.Kind != Kind.Cell) return;
+        int tool = chord switch
+        {
+            PadButtons.L or PadButtons.A => 0, PadButtons.B => 1, PadButtons.Y => 2, PadButtons.X => 3, _ => -1
+        };
+        if (tool >= 0)
+        {
+            var w = _tool[tool];
+            if (!Locked(w) && !w.Disabled && (_held is null || tool == 2)) Press(w);
+            return;
+        }
+        if (_held is not null) return;
+        int cell = chord switch
+        {
+            PadButtons.Left => _curY * 5, PadButtons.Right => _curY * 5 + 4,
+            PadButtons.Up => _curX, PadButtons.Down => 15 + _curX, _ => -1
+        };
+        if (cell >= 0 && !Locked(_cell[cell]) && !_cell[cell].Disabled) SetFocus(_cell[cell]);
+    }
+
     private void Dispatch(InputState input)
     {
         uint trg = (uint)input.Trigger;
         uint rep = trg | _pad.Update((uint)input.Held);                      // 0x80000002: trigger | repeat
         if (input.TouchEdge() && Hit(input.TouchX, input.TouchY) is { } hit && !Locked(hit))
         {
-            bool done = hit.Kind == Kind.Cell && TouchCell(hit);
-            if (!done) Touch(hit);
+            if (hit.Kind == Kind.Cell && _sealSel >= 3) { SetFocus(hit); Press(hit); }
+            else if (hit.Kind != Kind.Cell || !TouchCell(hit)) Touch(hit);
         }
         if (Leaf is { } leaf && !Locked(leaf) && !leaf.Disabled && !leaf.G.Locked)
         {
@@ -436,7 +496,7 @@ public sealed class KomaEdit
     {
         foreach (var w in _all)
         {
-            if (!w.G.Visible) continue;
+            if (!w.G.Visible || _seal.Visible && w.G != _seal) continue;
             var (ax, ay) = Abs(w);
             int dx = x - ax, dy = y - ay;
             if (dx >= w.X0 && dx < w.X1 && dy >= w.Y0 && dy < w.Y1) return w;
@@ -657,6 +717,12 @@ public sealed class KomaEdit
                 LockTools(true, true);
                 if (_deck.BattleCount != 0) { for (int i = 0; i < 3; i++) _sealEnabled[i] = true; }
                 else { _sealEnabled[0] = false; _sealEnabled[1] = _sealEnabled[2] = _deck.SupportCount != 0; }
+                if (_extraSeals)
+                    for (int i = 3; i < _sealW.Length; i++)
+                    {
+                        _sealEnabled[i] = _sealEnabled[1];
+                        _sealSprites[i].SetMotion(KomaSealArt.First + i - 3 + (_sealEnabled[i] ? 0 : KomaSeals.Count));
+                    }
                 for (int i = 0; i < 3; i++) _sealSprites[i].SetMotion(0x820000 + Tbl(0x0216D67Cu + (uint)i * 3 + (_sealEnabled[i] ? 0u : 1u)));
                 SealPanel(true);                                               // FUN_0215B228(1)
                 LockTools(true, true);
@@ -734,6 +800,8 @@ public sealed class KomaEdit
         if (_sealSel != -1)
         {
             if ((keys & 0x20) == 0) return target;
+            // B is already handled here. Don't send it again to the newly unlocked Back tool.
+            _lockUntil = _frame + 2;
             SealCancel(w);                                                     // FUN_0215B5D8
             Sound(1);
             return target;
@@ -839,14 +907,16 @@ public sealed class KomaEdit
                 SkinMotion(0x28, true);
                 return;
             }
-            if (!_deck.Seal(_sealSel, col, row, out var sealedNode))
+            var sealedNode = _deck.At(col, row);
+            bool sealPlaced = _sealSel >= 3 ? _deck.Seals.Place(_sealSel - 3, sealedNode) : _deck.Seal(_sealSel, col, row);
+            if (!sealPlaced)
             {
                 SealCancel(w);
                 Sound(1);
                 return;
             }
             _rebuild = true;                                                   // FUN_020797E4
-            SetDim(null, null, _ov05[(int)(0x0216FC38u - Ov05Base) + _sealSel], fadeOut: true, effect: true);
+            SetDim(null, null, SealDimMask, fadeOut: true, effect: true);
             _sealCursorVisible = false;
             _sealSel = -1;
             SkinMotion(0x2A, true);
@@ -1052,17 +1122,20 @@ public sealed class KomaEdit
 
     // ------------------------------------------------------------------ seals
 
+    // Shoulder combinations use the L eligibility mask (battle and support). B cancels without losing the binding.
+    private byte SealDimMask => _ov05[(int)(0x0216FC38u - Ov05Base) + (_sealSel >= 3 ? 1 : _sealSel)];
+
     /// <summary>FUN_0215B228(work, show).</summary>
     private void SealPanel(bool show)
     {
         _seal.Visible = show;
         if (show)
         {
-            _seal.X = 256;
+            _seal.X = _extraSeals ? 126 : 256;
             _seal.Locked = false;
             FocusGroup(_seal);
             SetFocus(_sealW[0]);
-            _sealClose.X = -256;
+            _sealClose.X = -_seal.X;
         }
         else
         {
@@ -1124,10 +1197,11 @@ public sealed class KomaEdit
         _sealTask = () =>
         {
             if (++_sealCounter < 13) return;
-            _deck.RemoveSeal(_sealSel);                                        // FUN_02077494
+            if (_sealSel < 3) _deck.RemoveSeal(_sealSel);                      // FUN_02077494
             _rebuild = true;
-            SetDim(null, null, _ov05[(int)(0x0216FC38u - Ov05Base) + _sealSel], fadeOut: false, effect: true);
-            _sealCursor.SetMotion(0x820000 + Tbl(0x0216D67Eu + (uint)_sealSel * 3));
+            SetDim(null, null, SealDimMask, fadeOut: false, effect: true);
+            if (_sealSel < 3) _sealCursor.SetMotion(0x820000 + Tbl(0x0216D67Eu + (uint)_sealSel * 3));
+            else _comboCursor!.SetMotion(KomaSealArt.Badge + _sealSel - 3);
             _sealCursorVisible = true;
             SealPanel(false);
             FocusGrid(false);
@@ -1140,7 +1214,7 @@ public sealed class KomaEdit
     /// <summary>FUN_0215B5D8: leave seal mode.</summary>
     private void SealCancel(W w)
     {
-        SetDim(null, null, _ov05[(int)(0x0216FC38u - Ov05Base) + _sealSel], fadeOut: true, effect: true);
+        SetDim(null, null, SealDimMask, fadeOut: true, effect: true);
         _sealCursorVisible = false;
         _sealSel = -1;
         SkinMotion(0x27, true);
@@ -1684,14 +1758,31 @@ public sealed class KomaEdit
         if (_seal.Visible)
         {
             _sealPanel.X = _seal.X; _sealPanel.Y = _seal.Y; _sealPanel.Draw(screen);
-            for (int i = 0; i < 3; i++) { var (x, y) = Abs(_sealW[i]); _sealSprites[i].X = x; _sealSprites[i].Y = y; _sealSprites[i].Draw(screen); }
+            if (_extraSeals) KomaSealArt.ExtendPanel(screen, _seal.X, _seal.Y);
+            for (int i = 0; i < (_extraSeals ? _sealW.Length : 3); i++)
+            {
+                var (x, y) = Abs(_sealW[i]);
+                _sealSprites[i].X = x;
+                _sealSprites[i].Y = y;
+                _sealSprites[i].Draw(screen);
+            }
         }
         if (_dir.Visible)
             for (int i = 0; i < 4; i++)
                 if (_dirEnabled[i]) { var (x, y) = Abs(_dirW[i]); _dirSprites[i].X = x; _dirSprites[i].Y = y; _dirSprites[i].Draw(screen); }
-        if (_skinOn is not null && Leaf is { } sl && Skinned(sl.G)) { _skin.X = _skinX - 4; _skin.Y = _skinY + (sl.G == _grid ? _bgY : 0); _skin.Draw(screen); }
+        if (_skinOn is not null && Leaf is { } sl && Skinned(sl.G))
+        {
+            _skin.X = _skinX - 4;
+            _skin.Y = _skinY + (sl.G == _grid ? _bgY : 0);
+            _skin.Draw(screen);
+        }
         if (_heldStockVisible) { _heldStock.X = _skinX; _heldStock.Y = _skinY + _bgY; _heldStock.Draw(screen); }
-        if (_sealCursorVisible) { _sealCursor.X = _skinX - 4; _sealCursor.Y = _skinY - 4; _sealCursor.Draw(screen); }
+        if (_sealCursorVisible)
+        {
+            var stamp = _sealSel >= 3 ? _comboCursor! : _sealCursor;
+            stamp.X = _skinX - 4; stamp.Y = _skinY - 4;
+            stamp.Draw(screen);
+        }
         if (_flashVisible) _flash.Draw(screen);
         if (_wordsVisible)
         {

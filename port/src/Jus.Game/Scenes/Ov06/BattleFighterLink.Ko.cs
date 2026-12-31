@@ -55,7 +55,7 @@ public interface IBattleKoWorld
 /// then respawn at the start position → 0x18 "wait".</item>
 /// <item>0x1B "out" 0x0215CD2C → 0x0215CD84: every koma down, the camera button cycles the followed player.</item>
 /// </list>
-/// The counter +0x1E8 and the flag +0x1E7 are kept here (the movement states use their own copy of +0x1E8; the
+/// The counter +0x1E8 is kept here (the movement states use their own copy of +0x1E8; the
 /// KO states always set it on entry). Effects (BattleFighterLink.Effects.cs): 0x21000F (FUN_02159B8C), 0x210010 (pit), 0x230017 + SE 0x7A/0x55 for
 /// the ability bits. The KO pop-ups FUN_0215F744 go through <see cref="IBattleKoWorld.KoPopup"/> (BattleKoPopup.cs). The drops FUN_0215D258 (<see cref="IBattleKoWorld.WaitDrops"/>), the
 /// camera hold bit DAT_02172968 +0x2E (<see cref="IBattleKoWorld.HoldCamera"/>) and FUN_02161888
@@ -71,7 +71,6 @@ public sealed partial class BattleFighterLink
 
     public IBattleKoWorld? World { get; set; }
     private sbyte _ko1E8;
-    private bool _ko1E7;
     private Action<BattleCharacter>? _koDown, _koWait, _switchIn, _switchInExit, _pit, _pitNoRules, _pitExit, _out;
 
     private void InitKoStates()
@@ -228,7 +227,7 @@ public sealed partial class BattleFighterLink
             Chara.Info?.Count(7);                                                 // FUN_0215AED0(+0x1A4, 7)
             SetDownTimer(0);
             _ko1E8 = 0x55;
-            _ko1E7 = true;
+            Chara.Work1E7 = 1;
         }
         if (!DownCounter()) return;
         if (_deck is null || _deck.NextBattleKoma(true, false))
@@ -236,9 +235,9 @@ public sealed partial class BattleFighterLink
             Chara.Request(0x19, _switchIn!, _switchInExit, 0x10);
             return;
         }
-        if (!_ko1E7) return;
+        if (Chara.Work1E7 == 0) return;
         bool none = !_deck.NextBattleKoma(false, true);
-        _ko1E7 = false;
+        Chara.Work1E7 = 0;
         World?.KoPopup(Player, none ? 6 : 2);                                     // FUN_0215F744(chara, 2 / 6)
         World?.WaitDrops(Player);                                                // FUN_0215D258(chara, 0x1C, i) × (rand % 3 + 4)
         SetDownTimer(0x3C);
@@ -308,15 +307,15 @@ public sealed partial class BattleFighterLink
         if (Chara.Slot.FirstFrame())
         {
             _ko1E8 = 0;
-            _ko1E7 = true;
+            Chara.Work1E7 = 1;
             // chara +0x76 (the controller's touch byte) = 0: the controller refreshes it every frame (not modelled)
             if (_deck is { } d) { d.TouchDown = false; d.TouchX = d.TouchY = 0; }  // deck +0x5F3 / +0x5F5 / +0x5F6
         }
         if (!DownCounter()) return;
         if (World?.Local(Player) != true) return;
-        if ((Chara.Input.Bits & 0xF) == 0) { _ko1E7 = true; return; }
-        if (!_ko1E7) return;
-        _ko1E7 = false;
+        if ((Chara.Input.Bits & 0xF) == 0) { Chara.Work1E7 = 1; return; }
+        if (Chara.Work1E7 == 0) return;
+        Chara.Work1E7 = 0;
         World.CameraNext();
     }
 }

@@ -125,8 +125,8 @@ public sealed partial class BattleScene
         if (_items is null || fell || _fighters.ElementAtOrDefault(player) is not { } f) return;
         if (_setup.Kind == 0 && _tables is not null)
         {
-            int rank = _decks.ElementAtOrDefault(player)?.Current?.Rank ?? 0;
-            var t = _tables.ReadRange(0x02172188u + (uint)rank * 2, 2);
+            int type = _decks.ElementAtOrDefault(player)?.Current?.Class ?? 0;
+            var t = _tables.ReadRange(0x02172188u + (uint)type * 2, 2);
             uint r154 = f.Col?.Received154 ?? 0;
             if ((r154 & 0x40) == 0 && (r154 & 0x80) == 0)
                 for (int i = 4; i > 0; i--) DropFromChara(player, t[1], i);

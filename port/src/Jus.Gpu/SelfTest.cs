@@ -59,5 +59,9 @@ public static class SelfTest
         stack.Bg[2] = s[3];
         for (int i = 0; i < stack.Priority.Length; i++) stack.Priority[i] = (byte)(i % 4);
         Gfx.Compose(s[0], stack);
+        short[] cols = [0, 70, 96, 205, 975, 16383], rows = [0, 39, 885, 9960, 12287];
+        Gfx.Merge(s[1], s[0], 8, cols, 8, rows, MergeMode.Scale2X);
+        Gfx.Merge(s[1], s[0], 8, cols, 16, rows, MergeMode.Linear);
+        Gfx.Merge(s[1], s[2], 8, cols, 24, rows, MergeMode.LinearOver);
     }
 }

@@ -78,7 +78,11 @@ public sealed class DeckMakeScene : ISceneTask
         _font = AlftFont.Load(assets, "font/jskfont.aft");
         _window = new Ov05MessageWindow(game, CommWinMessages.Load(assets), _font);
         AlWidgetState.InputLockAll = true;                     // func_0x021b65bc
-        _deck.Load(SourceRecord());
+        var source = SourceRecord();
+        _deck.Load(source);
+        if (_test == 1 || _mode != 0)
+            game.LocalPlay.SealBook.Restore(_test == 1 ? KomaSealBook.Temporary : game.Globals.Battle.Raw[0x24],
+                source, _deck.Seals, _deck.Placed);
         _res = new ResourceManager(assets);
         try
         {
@@ -114,6 +118,8 @@ public sealed class DeckMakeScene : ISceneTask
     public (int X, int Y) EditCell => _editor?.Cell??_cell;
     /// <summary>KomaEdit has been opened (FUN_0214f020).</summary>
     public bool Editing => _editing;
+    public bool SealPanelOpen => _editor?.SealPanelOpen == true;
+    public bool PlacingSeal => _editor is { SelectedSeal: >= 0 };
     /// <summary>The scene idles (FUN_0214eb48), i.e. the list would take input.</summary>
     public bool Idle => _step is null && !Finished && !_editing && _help is null;
 
@@ -125,15 +131,34 @@ public sealed class DeckMakeScene : ISceneTask
         return DeckSaveData.Deck(g.Save.Image.Data, g.Battle.Raw[0x24]).ToArray();
     }
 
+    private readonly DeckChords _chords = new();
+
     public void Update()
     {
         if (Finished) return;
+        var input = _game.Platform.Input;
+        PadButtons chord = 0;
+        if (_game.LocalPlay.DeckShortcuts)
+        {
+            bool ready = !_window.TakesFocus && _help is null && _step is null &&
+                (_editor?.Ready == true || _list is { InputBlocked: false } && _panels?.Mode == 0);
+            (input, chord) = _chords.Read(input, ready, SealPanelOpen);
+            if (_list is { Entries.Count: > 0 } list && chord is PadButtons.A or PadButtons.Y)
+                list.SetCursor(chord == PadButtons.A ? list.Entries.Count - 1 : 0);
+            var key = DeckChords.ListKey(chord);
+            if (_editor is null && key != 0) input = input with { Held = key, Trigger = key };
+        }
         _window.Update();
         if (_window.TakesFocus && _list is not null) _list.FocusLost = true;
-        _help?.Update(_game.Platform.Input);
-        if(_editor is {} edit){edit.Update(_game.Platform.Input);_state.RefreshDeck();}   // locked while KomaHelp runs (FUN_021590b0)
-        else if(_help is not null)_list?.AdvanceFocusArt();    // the input is locked, the sprites go on
-        else if(_step is not null||_panels?.Update(_game.Platform.Input)!=true)_list?.Update();
+        _help?.Update(input);
+        if (_editor is { } edit)
+        {
+            edit.Shortcut(chord);
+            edit.Update(input);                                // locked while KomaHelp runs (FUN_021590b0)
+            _state.RefreshDeck();
+        }
+        else if (_help is not null) _list?.AdvanceFocusArt();  // the input is locked, the sprites go on
+        else if (_step is not null || _panels?.Update(input) != true) _list?.Update(input);
         _state.Update();                                       // all tasks have priority 0x80000: the newest runs first, the scene last
         _step?.Invoke();
         Draw();
@@ -378,13 +403,19 @@ public sealed class DeckMakeScene : ISceneTask
         if (!_game.Fade.Step()) return;
         var g = _game.Globals;
         byte[]? image = g.Save.Image.Data;
-        if (_test == 1) _deck.Store(DeckSaveData.TempDeck(g));
+        if (_test == 1)
+        {
+            var temp = DeckSaveData.TempDeck(g);
+            _deck.Store(temp);
+            _game.LocalPlay.SealBook.Store(KomaSealBook.Temporary, temp, _deck);
+        }
         else if (_save)
         {
             int index = _mode == 0 ? DeckSaveData.AppendDeck(image, _deck.Name, g.Save.Dirty) : g.Battle.Raw[0x24];
             if (index != -1)
             {
                 DeckSaveData.StoreDeck(image, index, _deck);
+                _game.LocalPlay.SealBook.Store(index, DeckSaveData.Deck(image, index), _deck);
                 g.Save.Dirty.Add((DeckSaveData.DeckOffset(index),ComicDeck.RecordSize));
             }
             g.Save.AutoSaveRequested = true;                   // FUN_02070f38

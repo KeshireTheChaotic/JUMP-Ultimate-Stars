@@ -76,6 +76,10 @@ public enum MergeMode
     Polygon,
     /// <summary>The 2D blend min(31, (s·A + d·B) &gt;&gt; 4) on 5-bit channels, plain where nothing is below.</summary>
     Blend,
+    // World resampling. The two coordinate tables use 6 fractional bits.
+    Scale2X, Linear,
+    // Reducing transparent HUD layers. Keep pixels with at least half coverage.
+    LinearOver,
 }
 
 /// <summary>The last step of a screen made of layers. The front-most drawn pixel by (priority, OBJ before BG0 before BG1…3) wins;
@@ -302,7 +306,16 @@ public static class Gfx
         Merge(s, source, x0 + dx, cols, y0 + dy, rows, mode);
     }
 
-    /// <summary>Pixel (x0 + i, y0 + j) takes the layer's pixel (columns[i], rows[j]); negative ones are skipped.</summary>
+    private static short[][] DoubleAxis(int size) => [.. Enumerable.Range(0, 2).Select(q =>
+        Enumerable.Range(0, size).Select(i => (short)((q * size + i) / 2)).ToArray())];
+    private static readonly short[][] DoubleX = DoubleAxis(IScreen.Width), DoubleY = DoubleAxis(IScreen.Height);
+
+    /// <summary>One quadrant of a 2× nearest-neighbour overlay or lower display.</summary>
+    public static void DoubleQuadrant(IScreen to, IScreen source, int quadrant, MergeMode mode = MergeMode.Over) =>
+        Merge(to, source, 0, DoubleX[quadrant & 1], 0, DoubleY[quadrant >> 1], mode);
+
+    /// <summary>Pixel (x0 + i, y0 + j) takes the layer's pixel (columns[i], rows[j]); negative ones are skipped.
+    /// Scale2X and Linear use coordinates in sixty-fourths of a pixel.</summary>
     public static void Merge(IScreen s, IScreen source, int x0, ReadOnlySpan<short> columns, int y0, ReadOnlySpan<short> rows,
         MergeMode mode = MergeMode.Over, int a = 0, int b = 0, uint tag = 0)
     {
@@ -313,6 +326,17 @@ public static class Gfx
         for (int j = 0; j < rows.Length; j++)
         {
             if (rows[j] < 0) continue;
+            if (mode is MergeMode.Scale2X or MergeMode.Linear or MergeMode.LinearOver)
+            {
+                var line = px.Slice((y0 + j) * W + x0, columns.Length);
+                for (int i = 0; i < columns.Length; i++)
+                {
+                    if (columns[i] < 0) continue;
+                    uint sample = PixelFilter.Sample(src, columns[i], rows[j], mode);
+                    if (sample != 0 || mode != MergeMode.LinearOver) line[i] = sample;
+                }
+                continue;
+            }
             var from = src.Slice(rows[j] * W, W);
             var to = px.Slice((y0 + j) * W + x0, columns.Length);
             for (int i = 0; i < to.Length; i++)

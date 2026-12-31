@@ -68,7 +68,7 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
         _texture = Texture();
         ((delegate* unmanaged<nint, nint, void*, ulong, void>)V(_device, 18))(_device, _texture, null, HeapStart(_srvHeap, false));
         _srvGpu = HeapStart(_srvHeap, true);
-        _upload = Buffer(2 /* upload */, (ulong)(SrcPitch * SrcH), 0xAC3 /* generic read */);
+        _upload = Buffer(2 /* upload */, (ulong)(PresenterFactory.AtlasPixels * 4), 0xAC3 /* generic read */);
         void* p;
         var range = new Range();
         Check(((delegate* unmanaged<nint, uint, Range*, void**, int>)V(_upload, 8))(_upload, 0, &range, &p), "Map");
@@ -79,15 +79,15 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
 
     public void CaptureNext(string path) => _capture = path;
 
-    public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom)
+    public void Present(ReadOnlySpan<uint> top, ReadOnlySpan<uint> bottom, ReadOnlySpan<uint> right = default)
     {
         WaitIdle();
-        PresenterFactory.Stack(top, bottom, new Span<uint>(_uploadPtr, SrcW * SrcH));
-        Show(drawn: false);
+        PresenterFactory.Stack(top, bottom, right, new Span<uint>(_uploadPtr, PresenterFactory.AtlasPixels));
+        Show(drawn: false, top.Length == SrcW * SrcH / 2 ? 1 : 2, panorama: !right.IsEmpty);
     }
 
     /// <summary>Shows the uploaded screens, or those drawn on the card.</summary>
-    private void Show(bool drawn)
+    private void Show(bool drawn, int scale, int[]? quadrants = null, bool panorama = false)
     {
         Win32.GetClientRect(_hwnd, out var rc);
         if (rc.right <= 0 || rc.bottom <= 0) { if (drawn) Flush(); return; }
@@ -109,8 +109,19 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
         // upload or layers → texture
         Transition(_texture, 0x80 /* pixel shader resource */, 0x400 /* copy dest */);
         var dst = new CopyLocation { Resource = _texture, Type = 0 };
-        var src = new CopyLocation { Resource = drawn ? _layers : _upload, Type = 1, Footprint = new Footprint { Format = 87, Width = SrcW, Height = SrcH, Depth = 1, RowPitch = SrcPitch } };
-        ((delegate* unmanaged<nint, CopyLocation*, uint, uint, uint, CopyLocation*, void*, void>)V(_list, 16))(_list, &dst, 0, 0, 0, &src, null);
+        for (int i = 0; i < (quadrants?.Length ?? 1); i++)
+        {
+            uint width = quadrants is null ? (uint)(scale * SrcW) : SrcW;
+            var src = new CopyLocation
+            {
+                Resource = drawn ? _layers : _upload, Type = 1,
+                Offset = (ulong)(quadrants?[i] ?? 0) * SrcPitch * IScreen.Height,
+                Footprint = new Footprint { Format = 87, Width = width, Height = quadrants is null ? (uint)(scale * IScreen.Height * (panorama ? 3 : 2)) : IScreen.Height,
+                    Depth = 1, RowPitch = width * 4 }
+            };
+            ((delegate* unmanaged<nint, CopyLocation*, uint, uint, uint, CopyLocation*, void*, void>)V(_list, 16))(
+                _list, &dst, (uint)(i % scale * SrcW), (uint)(i / scale * IScreen.Height), 0, &src, null);
+        }
         Transition(_texture, 0x400, 0x80);
 
         // draw into the layout rectangle
@@ -122,16 +133,26 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
         nint heap = _srvHeap;
         ((delegate* unmanaged<nint, uint, nint*, void>)V(_list, 28))(_list, 1, &heap);
         ((delegate* unmanaged<nint, uint, ulong, void>)V(_list, 32))(_list, 0, _srvGpu);
-        var (x, y, w, h) = PresenterFactory.Layout(_w, _h);
-        var vp = new Viewport { X = x, Y = y, Width = w, Height = 2 * h, MaxDepth = 1 };
-        ((delegate* unmanaged<nint, uint, Viewport*, void>)V(_list, 21))(_list, 1, &vp);
-        var scissor = new Win32.RECT { left = x, top = y, right = x + w, bottom = y + 2 * h };
-        ((delegate* unmanaged<nint, uint, Win32.RECT*, void>)V(_list, 22))(_list, 1, &scissor);
+        var layout = PresenterFactory.Layout(_w, _h, scale, panorama);
         ((delegate* unmanaged<nint, int, void>)V(_list, 20))(_list, 4 /* triangle list */);
-        ((delegate* unmanaged<nint, uint, uint, uint, uint, void>)V(_list, 12))(_list, 3, 1, 0, 0);
+        for (int i = 0; i < layout.Count; i++)
+        {
+            var rect = layout[i];
+            float sx = (float)rect.W / rect.SourceW, sy = (float)rect.H / rect.SourceH;
+            var vp = new Viewport
+            {
+                X = rect.X - sx * rect.SourceX, Y = rect.Y - sy * rect.SourceY,
+                Width = PresenterFactory.AtlasWidth * sx, Height = PresenterFactory.AtlasHeight * sy, MaxDepth = 1
+            };
+            ((delegate* unmanaged<nint, uint, Viewport*, void>)V(_list, 21))(_list, 1, &vp);
+            var scissor = new Win32.RECT { left = rect.X, top = rect.Y, right = rect.Right, bottom = rect.Bottom };
+            ((delegate* unmanaged<nint, uint, Win32.RECT*, void>)V(_list, 22))(_list, 1, &scissor);
+            ((delegate* unmanaged<nint, uint, uint, uint, uint, void>)V(_list, 12))(_list, 3, 1, 0, 0);
+        }
 
         if (capture is not null)
         {
+            if (_readback == 0) _readback = Buffer(3 /* readback */, (ulong)(_readPitch * _h), 0x400 /* copy dest */);
             Transition(back, 4, 0x800 /* copy source */);
             var rb = new CopyLocation { Resource = _readback, Type = 1, Footprint = new Footprint { Format = 87, Width = (uint)_w, Height = (uint)_h, Depth = 1, RowPitch = (uint)_readPitch } };
             var bb = new CopyLocation { Resource = back, Type = 0 };
@@ -184,8 +205,7 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
         }
         _index = 0;
         _readPitch = (_w * 4 + 255) & ~255;
-        if (_readback != 0) Release(_readback);
-        _readback = Buffer(3 /* readback */, (ulong)(_readPitch * _h), 0x400 /* copy dest */);
+        if (_readback != 0) { Release(_readback); _readback = 0; }
     }
 
     private nint CreateRootSignature()
@@ -263,7 +283,7 @@ internal sealed unsafe partial class D3D12Presenter : IDrawingPresenter
     private nint Texture()
     {
         var heap = new HeapProperties { Type = 1 /* default */, CreationNodeMask = 1, VisibleNodeMask = 1 };
-        var desc = new ResourceDesc { Dimension = 3, Width = SrcW, Height = SrcH, DepthOrArraySize = 1, MipLevels = 1, Format = 87, SampleCount = 1, Layout = 0 };
+        var desc = new ResourceDesc { Dimension = 3, Width = PresenterFactory.AtlasWidth, Height = PresenterFactory.AtlasHeight, DepthOrArraySize = 1, MipLevels = 1, Format = 87, SampleCount = 1, Layout = 0 };
         nint r;
         Check(((delegate* unmanaged<nint, HeapProperties*, int, ResourceDesc*, int, void*, Guid*, nint*, int>)V(_device, 27))(_device, &heap, 0, &desc, 0x80, null, Ptr(IID_ID3D12Resource), &r), "CreateCommittedResource (texture)");
         return r;

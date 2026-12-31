@@ -54,6 +54,8 @@ public sealed class BattleHitTests
         public List<string> Deck { get; } = [];
         public void DeckMark(BattleFighterCombat c, int flag) => Deck.Add($"mark {flag:X}");
         public void DeckCancelPending(BattleFighterCombat c) => Deck.Add("cancel");
+        public void DeckNextKoma(BattleFighterCombat c) => Deck.Add($"next after {DamageTaken}");
+        public void SetLandStep(BattleFighterCombat c, sbyte step) => Log.Add($"land {step}");
         public void OthersGauge(BattleFighterCombat c, int delta) => Deck.Add($"others {delta}");
         public void ArmedEffect(BattleFighterCombat c, sbyte index) => Log.Add($"armed {index}");
         public bool DeckDamage(BattleFighterCombat c, int damage) { DamageTaken += damage; return Alive; }
@@ -369,6 +371,36 @@ public sealed class BattleHitTests
         Reaction(h2).Update(c2, false);
         Assert.Equal(0x140, h2.DamageTaken);
         Assert.Equal(BattleFighterState.Ko, h2.Requests[0].State);
+    }
+
+    /// <summary>+0x40 bit 0x40 (attack record +0x18 bit 0x400): the victim's next koma comes in first and takes the damage (0x0215A978).</summary>
+    [Fact]
+    public void AHitCanSendTheNextKomaIn()
+    {
+        var h = new Hooks();
+        var c = Fighter();
+        c.Col.Flags40 |= 0x10;
+        c.Col.Damage = 0x100;
+        Reaction(h).Update(c, false);
+        Assert.Empty(h.Deck);
+        c.Col.Flags40 |= 0x10 | 0x40;
+        Reaction(h).Update(c, false);
+        Assert.Equal(["next after 256"], h.Deck);
+        Assert.Equal(0x200, h.DamageTaken);
+    }
+
+    /// <summary>0x02159F84: attacks 9 and 10 set +0x1E6 to 1, so that the character lands with motion 7.</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(9, true)]
+    [InlineData(10, true)]
+    public void AnAirAttackSetsTheLandingMotion(int attack, bool lands)
+    {
+        var h = new Hooks { First = true };
+        var c = Fighter();
+        c.Attack = (sbyte)attack;
+        new BattleAttack(AttackTable, h).Run(c);
+        Assert.Equal(lands, h.Log.Contains("land 1"));
     }
 
     [Fact]

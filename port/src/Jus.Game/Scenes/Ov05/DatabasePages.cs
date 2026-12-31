@@ -589,7 +589,7 @@ public sealed class MenuPage : DbPage
 /// <summary>
 /// The lists (DatabaseList.cpp, Database_ListCreate 0x021685F4(kind, arg), destroy FUN_021691D8): kind 0 manga
 /// (PieceData), 1 BGM, 2 demo. database/list_bg&lt;kind&gt; on BG1 (prio 1, a child of the root), database/list on BG2
-/// (prio 3, y −4, a child of list_bg), database/playing on BG3 (prio 0, hidden) with its text (0x021719D0 "", at
+/// (prio 3, y −0x40, a child of list_bg), database/playing on BG3 (prio 0, hidden) with its text (0x021719D0 "", at
 /// (16, 0x58), palette 0), the 3D layer on BG0 (prio 2); archives 0x021717A4 (common/button.aar,
 /// common/title_icon_2d.aar, database/scroll_obj.aar) and database/list_obj&lt;kind&gt;.aar. OBJs 0x810000 (0x80, 0)
 /// and, kinds 1 / 2, 0x810001 at (0x10 / 0x12, 0x20) (DrawPrio 0x5F, a child of list_bg). Skin 1 = 0x800007 at
@@ -613,6 +613,8 @@ public sealed class ListPage : DbPage
     private readonly DbWidget _listW, _back, _close;
     private readonly TileBackground _listBg, _listMap, _playing;
     private readonly SpriteActor _title, _skin;
+    /// <summary>The "new" mark (32 frames, two pictures): a copy per row, all made in FUN_02169ECC / 0216A008 / 0216A138.</summary>
+    private readonly SpriteActor _newMark;
     private readonly SpriteActor? _kindSprite;
     private readonly AlftFont _font;
     private readonly int[] _iconTiles = new int[2];
@@ -663,7 +665,8 @@ public sealed class ListPage : DbPage
         Show(0, -0xC0, () => { RootLocked = false; Unlock(); });             // FUN_02169A58
         _font = AlftFont.Load(G.Platform.Assets, "font/jskfont.aft");        // func_0x021CAA0C
         for (int i = 0; i < 0x2A; i++) _font.RegisterInlineGlyph(0x875F + i, Sprite(0xA01000, 0xA01000 + i), -12, -8, 8, 8);
-        _font.RegisterInlineGlyph(0x8740, Sprite(0x800000, 0x800006), 0, -8, 0, 8);
+        _newMark = Sprite(0x800000, 0x800006);
+        _font.RegisterInlineGlyph(0x8740, _newMark, 0, -8, 0, 8);
         _list = new DbList(_font, 0, 0x30, 0xEE, 0x70);
         _listW = new DbWidget { Id = -1, List = _list, LockAll = true, Handler = ListPress, DrawPrio = 0x60 };
         Widgets.Add(_listW);
@@ -829,6 +832,7 @@ public sealed class ListPage : DbPage
 
     protected override void Task()
     {
+        _newMark.Update();
         switch (_task)
         {
             case 1:                                                           // FUN_021693A0
@@ -891,7 +895,7 @@ public sealed class ListPage : DbPage
     public override void Draw(DbScreen top, DbScreen bottom)
     {
         int rx = RootX, ry = RootY, px = _playingX >> 12;
-        bottom.Bg(2, 3, s => _listMap.DrawWrappedAt(s, rx, ry - 4, 0, IScreen.Height));
+        bottom.Bg(2, 3, s => _listMap.DrawWrappedAt(s, rx, ry - 0x40, 0, IScreen.Height));
         bottom.Bg(1, 1, s => _listBg.DrawWrappedAt(s, rx, ry, 0, IScreen.Height));
         if (_playingVisible)
         {

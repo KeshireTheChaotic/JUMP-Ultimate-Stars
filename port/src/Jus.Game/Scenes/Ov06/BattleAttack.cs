@@ -46,21 +46,27 @@ public sealed class BattleFighterCombat
     public byte Combo;                          // +0xC9: chained attacks
     public sbyte Attack;                        // +0xCA: the attack being started
     public byte Row;                            // +0xCB: its row in the attack table
-    public short Walk;                          // +0xCC: walking during the attack (frames; set by the note track)
+    public short Walk;                          // +0xCC: the walking speed during the attack, 0 = none (command note 0x16)
     public short Invincible;                    // +0xCE: invincibility frames (blinking)
     public byte Blink;                          // +0xD0
     public bool SpecialReady;                   // +0xD1: a battle koma was touched (deck callback code 4), for one frame
     public bool SpecialFlag;                    // +0xD2
     public byte SpecialCount;                   // +0xD3
     public byte Hits0D7;                        // +0xD7: hits taken in a row while in damage
-    public byte AirActions, AirCount;           // +0xD9 / +0xDA (BattleCharacter.AirActions / AirCount)
+    /// <summary>The movement character of the same chara work; null in tests that run the attack system alone.</summary>
+    public BattleCharacter? Chara;
+    private byte _airActions, _airCount;
+    /// <summary>+0xD9 / +0xDA: the character's own counters (<see cref="BattleCharacter.AirActions"/>). An air attack raises both
+    /// (0x02159EF8), so it also uses up the air jump (0x0215E1D0).</summary>
+    public byte AirActions { get => Chara?.AirActions ?? _airActions; set { if (Chara is { } o) o.AirActions = value; else _airActions = value; } }
+    public byte AirCount { get => Chara?.AirCount ?? _airCount; set { if (Chara is { } o) o.AirCount = value; else _airCount = value; } }
     /// <summary>+0xF3 / +0xF4: the cancel-window bytes (note commands 1 / 0x15 write 1, 0x02159EF8 reads ≠ 0). They are also
     /// the shot counters of attacks 15 / 16 (chara +0xE4 + attack, FUN_02158470), so they can count above 1.</summary>
     public sbyte F3, F4;
     public bool GroundCancel { get => F3 != 0; set => F3 = (sbyte)(value ? 1 : 0); }
     public bool AirCancel { get => F4 != 0; set => F4 = (sbyte)(value ? 1 : 0); }
     public bool Enabled = true;                 // +0xF5: the player can act (FUN_0214DA44)
-    public bool WalkAllowed, WalkNeedsInput;    // +0xF6 / +0xF7
+    public bool WalkTurns, WalkNeedsInput;      // +0xF6: may turn round / +0xF7: only while left or right is held
     public ushort Reaction;                     // +0x100: reaction kind (from collision +0x16C)
     public ushort Received106;                  // +0x106
     public short GuardGauge;                    // +0x102: the guard gauge (BattleCharacter.Counter102; FUN_0215EF48 zeroes it on a guard break)
@@ -127,6 +133,10 @@ public interface IBattleFighterHooks
     void SetShown(BattleFighterCombat c, bool shown) { }
     /// <summary>FUN_0207CE7C / FUN_0207CEC8(collision object, bits): set / clear collision object +0x3C bits.</summary>
     void SetObjectFlags(BattleFighterCombat c, uint bits, bool on) { }
+    /// <summary>FUN_0215B204(obj, on): the node's vertical flip (vfunc 0x60) and the boxes mirrored with it (FUN_0207AA20).</summary>
+    void SetUpsideDown(BattleFighterCombat c, bool on) { }
+    /// <summary>chara +0x1E6, the landing motion FUN_0215D2E4 plays (<see cref="BattleCharacter.LandStep"/>).</summary>
+    void SetLandStep(BattleFighterCombat c, sbyte step) { }
     /// <summary>FUN_0215F334(charaData, visible).</summary>
     void SetVisible(BattleFighterCombat c, bool visible);
     /// <summary>The help type: CharaData +0x174 → +0x8C (attacks ≥ 13 use row attack + (type − 3)·2).</summary>
@@ -145,6 +155,8 @@ public interface IBattleFighterHooks
     void DeckMark(BattleFighterCombat c, int flag) { }
     /// <summary>FUN_02078A70(deck): both flags off, nothing lined up.</summary>
     void DeckCancelPending(BattleFighterCombat c) { }
+    /// <summary>FUN_02078660(chara +0x1B4, 1, 1): the next battle koma that is not down comes in at once.</summary>
+    void DeckNextKoma(BattleFighterCombat c) { }
     /// <summary>FUN_02158668: FUN_020781E4 on the deck of every other player.</summary>
     void OthersGauge(BattleFighterCombat c, int delta) { }
     /// <summary>FUN_0215DA64: the dash detector starts over.</summary>
@@ -428,6 +440,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
             {
                 c.AirActions++;
                 c.AirCount++;
+                hooks.SetLandStep(c, 1);                                // 0x02159F84: an air attack that ends on the ground lands with motion 7
             }
             c.Info?.AttackStarted(i);                                   // 0x02159F88: +0x1A4 +2·row += 1 (row < 0xF, not at −1)
         }
@@ -460,7 +473,7 @@ public sealed class BattleAttack(BattleAttackTable table, IBattleFighterHooks ho
         if (i == 7) hooks.Effect(c, 0x22000B, true);
         else if (i == 8) hooks.Effect(c, 0x22000F, true);
         c.Walk = 0;
-        c.WalkAllowed = true;
+        c.WalkTurns = true;
         c.WalkNeedsInput = false;
     }
 
