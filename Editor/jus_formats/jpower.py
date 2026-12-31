@@ -7,8 +7,10 @@ five groups of three 0x14-byte cells), 02164234 (action status),
 Only kind=1 names a Koma. Other kinds use unrelated save-bit tables.
 
 A row root is a 1-panel Koma; its kind-1 cells name its same-series
-larger battle/support Koma. Group/slot are original UI coordinates,
-NOT a proven linear prerequisite chain. Unknown bytes remain raw.
+larger battle/support Koma. Group = column, slot = row on the screen.
+0216458C: group 0 is open; any other cell needs the cell of the column
+before it at slot + LINK_ROWS[+0]. A cell with +1 != 0 also needs the
+kind-2 cell with that number at +4 (02164434).
 """
 from __future__ import annotations
 
@@ -21,6 +23,9 @@ CELL_SIZE = 0x14
 GROUPS = 5
 SLOTS = 3
 COSTS = 6
+#: ov05 0x0216D738, by the first byte of a cell
+LINK_ROWS = (0, 1, 0, -1)
+BRANCH = 2
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,23 @@ class JPowerCatalog:
         if not 0 <= row < len(self.rows) or not 0 <= group < GROUPS or not 0 <= slot < SLOTS:
             raise IndexError('J-Power row/group/slot out of range')
         return self.rows[row].cells[group * SLOTS + slot]
+
+    def before(self, cell: PurchaseCell) -> PurchaseCell | None:
+        """The cell that has to be bought before this one, None in the first column."""
+        slot = cell.slot + (LINK_ROWS[cell.placement_raw] if cell.placement_raw < len(LINK_ROWS) else 0)
+        if not cell.group or not 0 <= slot < SLOTS:
+            return None
+        found = self.cell(cell.row, cell.group - 1, slot)
+        return found if found.kind else None
+
+    def branch_target(self, number: int) -> int | None:
+        """Root Koma of the first row with a cell that waits for this branch (021649CC)."""
+        return next((r.root_card for r in self.rows for c in r.cells if c.kind and c.gate_raw == number), None)
+
+    def branch_source(self, number: int) -> int | None:
+        """Root Koma of the row whose kind-2 cell opens this branch."""
+        return next((r.root_card for r in self.rows for c in r.cells
+                     if c.kind == BRANCH and c.target_id == number), None)
 
     def replace_costs(self, row: int, group: int, slot: int, costs) -> 'JPowerCatalog':
         cell = self.cell(row, group, slot)

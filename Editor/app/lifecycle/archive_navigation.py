@@ -3,10 +3,12 @@ Actual ALMT/BIN authority and Tk selection behavior are unchanged.
 """
 from __future__ import annotations
 
+import struct
 from tkinter import messagebox
 from jus_formats import alar
 from app import names, table_copy
 from app.inspectors.archive_member import kind, size_text
+from app.widgets.number_form import ask_numbers
 from jus_package.project import split
 
 
@@ -30,13 +32,39 @@ def _selected_member(editor):
 
 
 def _table_details(editor, ins, path, tv):
-    ins.section(table_copy.title(path, tv), note=f'{len(tv.records)} entries. This list can only be viewed.')
+    changeable = path in ('bin/secret.bin', 'bin/commwin.bin')
+    note = table_copy.NOTES.get(path, 'Choose an entry to change it.' if changeable else 'This list can only be viewed.')
+    ins.section(table_copy.title(path, tv), note=f'{len(tv.records)} entries. {note}')
     sel = editor.member_tree.focus()
     if sel.startswith('t') and sel[1:].isdigit():
         r = tv.records[int(sel[1:])]
         ins.section('Entry', note=table_copy.label(r))
         for k, v in table_copy.fields(r):
             ins.value(k, v)
+        if changeable and table_copy.settings(editor.root_data, path, int(sel[1:])):
+            ins.buttons(('Change…', lambda: _change_entry(editor, path, int(sel[1:]))))
+
+
+def _change_entry(editor, path, index):
+    """Change the numbers of one entry; the file is saved with the project."""
+    blob = editor.root_data.read(path)
+    settings = table_copy.settings(editor.root_data, path, index)
+    form = [(caption, struct.unpack_from(layout, blob, offset)[0], low, high, *([choices] if choices else []))
+            for caption, offset, layout, low, high, choices in settings]
+    values = ask_numbers(editor, table_copy.title(path), form)
+    if values is None:
+        return
+    changed = table_copy.change(blob, settings, values)
+    if changed == blob:
+        return
+    editor.root_data.write_file(path, changed)
+    editor.update_dirty()
+    editor.open_table(path)
+    editor.member_tree.selection_set(f't{index}')
+    editor.member_tree.focus(f't{index}')
+    editor.member_tree.see(f't{index}')
+    editor._member_details()
+    editor.status.set(f'{table_copy.title(path)}: entry {index} changed. Save the project to keep it.')
 
 
 def rebuild_check(editor):

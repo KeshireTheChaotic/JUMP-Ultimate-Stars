@@ -28,7 +28,7 @@ from jus_formats import bintables, dsig as dsigmod, jpower, koma, kshape
 from jus_package import images, komacards, passivekoma
 from jus_package.project import join
 
-from .. import ability_copy, move_copy, names, theme as T
+from .. import ability_copy, move_copy, names, theme as T, upgrade_copy
 from ..widgets.number_form import ask_numbers
 from .base import SuiteWorkspace
 from app.problems import reason
@@ -715,25 +715,26 @@ class KomaWorkspace(SuiteWorkspace):
 
     def _inspect_jpower(self, ins, card):
         """Upgrades of the Koma family. ov05 021653AC (0x130 rows, 0x14 cells), 02164234 (kind),
-        021646F4 (kind 1 grants the Koma at +4), 02164458 (six costs at +8)."""
+        021646F4 (what is unlocked), 0216458C (what is needed before), 02164458 (six costs at +8)."""
         if self._jpower is None:
             return
         family = self._jpower.family(card.index)
         if family is None:
             return
         root_id = family.root_card
-        unlocks = family.koma_targets
+        unlocks = [c for c in family.cells if c.kind]
         ins.section('Upgrades')
         if card.index != root_id:
             ins.value('Starts from', self.koma_name(root_id) or f'Koma #{root_id}')
             ins.buttons(('Open the first Koma', lambda idx=root_id: self.app.open_koma_card(idx)))
         if not unlocks:
-            ins.text('This Koma has no upgrades to other Koma.')
+            ins.text('This Koma has no upgrades.')
             return
-        choices = [f'{self.koma_name(c.target_id) or "Koma"} (#{c.target_id})' for c in unlocks]
+        root = self.app.root_data
+        choices = [upgrade_copy.target(root, self._jpower, c) for c in unlocks]
         lookup = dict(zip(choices, unlocks))
         prior = getattr(self, '_jpower_selected', '')
-        initial = next((k for k, c in lookup.items() if c.target_id == card.index), None)
+        initial = next((k for k, c in lookup.items() if c.kind == 1 and c.target_id == card.index), None)
         chosen = prior if prior in lookup and card.index == root_id else (initial or choices[0])
         self._jpower_selected = chosen
         self._jpower_choice_var = tk.StringVar(value=chosen)
@@ -743,9 +744,12 @@ class KomaWorkspace(SuiteWorkspace):
             self.refresh_inspector()
         ins.combo('Upgrade', self._jpower_choice_var, choices, on_change=select, width=30)
         cell = lookup[chosen]
-        ins.value('Costs', ', '.join(map(str, cell.prices)), tip='The game has six kinds of points.')
+        ins.value('Costs', upgrade_copy.costs(cell), tip='The game has six kinds of points.')
+        needs = upgrade_copy.conditions(root, self._jpower, cell)
+        ins.value('Before that', '\n'.join(needs) or 'Nothing')
         ins.buttons(('Change costs…', lambda c=cell: self._edit_jpower_costs(c)),
-                    ('Open this Koma', lambda idx=cell.target_id: self.app.open_koma_card(idx)))
+                    *([('Open this Koma', lambda idx=cell.target_id: self.app.open_koma_card(idx))]
+                      if cell.kind == 1 else []))
 
     def _edit_jpower_costs(self, cell):
         if self._jpower is None:

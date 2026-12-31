@@ -333,7 +333,8 @@ DAMAGE_CLASS_CATEGORIES = (1, 1) + (2,) * 10 + (0,) * 4
 #: +0x00 main 0207D440 (zero vs nonzero branch; 0207FBD0 precedence compare),
 #: +0x01 ov06 0215AF34 (16-entry reaction table), +0x02/+0x03/+0x04/+0x05/+0x07/+0x0C/+0x0D
 #: main 02080F14 / 020823E4 (flash priority, signed status lane, base HP damage, SP pressure,
-#: reaction-duration contribution, knockback x/y).
+#: reaction-duration contribution, knockback x/y), +0x06 main 02081B20 (guard time of a blocked hit),
+#: +0x0E..+0x11 ov06 02153CE8 (hit picture, sound word, its size and its colour).
 COL_EDIT_FIELDS = {
     'class': (0x00, False, 0, 255),
     'reaction': (0x01, False, 0, 15),
@@ -344,6 +345,11 @@ COL_EDIT_FIELDS = {
     'accumulator': (0x07, True, -128, 127),
     'knockback_x': (0x0C, True, -128, 127),
     'knockback_y': (0x0D, True, -128, 127),
+    'guard_time': (0x06, False, 0, 255),
+    'picture': (0x0E, True, -128, 127),
+    'word': (0x0F, True, -128, 127),
+    'word_size': (0x10, False, 0, 255),
+    'word_colour': (0x11, False, 0, 255),
 }
 COL_FIELD_LABELS = {
     'class': 'Class code (+0x00)', 'reaction': 'Reaction (+0x01)',
@@ -351,6 +357,8 @@ COL_FIELD_LABELS = {
     'base_damage': 'Base HP damage (+0x04)',
     'contact': 'SP pressure (+0x05)', 'accumulator': 'Hit-stun contribution (+0x07)',
     'knockback_x': 'Knockback X (+0x0C)', 'knockback_y': 'Knockback Y (+0x0D)',
+    'guard_time': 'Guard time (+0x06)', 'picture': 'Hit picture (+0x0E)', 'word': 'Sound word (+0x0F)',
+    'word_size': 'Sound word size (+0x10)', 'word_colour': 'Sound word colour (+0x11)',
 }
 
 
@@ -451,6 +459,12 @@ class ColRecord:
                 raise ValueError(f'{COL_FIELD_LABELS[name]} must be {lo}..{hi}')
             updated[offset] = value & 0xFF
         return type(self)(bytes(updated))
+
+    def replace_options(self, value: int) -> 'ColRecord':
+        """Patch the +0x08 u32 option bits (main 0207D440, 02080F14); other bytes are kept."""
+        if not isinstance(value, int) or not 0 <= value <= 0xFFFFFFFF:
+            raise ValueError('Options must be an unsigned 32-bit number')
+        return type(self)(self.raw[:8] + struct.pack('<I', value) + self.raw[12:])
 
     @property
     def contact_accumulator_delta(self) -> int:

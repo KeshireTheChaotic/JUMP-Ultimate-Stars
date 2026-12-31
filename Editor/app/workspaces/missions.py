@@ -20,7 +20,7 @@ from jus_formats import roster
 from jus_formats.progression import DefinitionTable, GalaxyGraph
 from jus_package import progression as prog
 
-from .. import mission_copy as copy, names, theme as T
+from .. import hit_copy, mission_copy as copy, names, theme as T
 from app.problems import reason
 
 DOC = 'missions:galaxy'
@@ -58,6 +58,8 @@ class MissionPanel:
         self.load_error = ''
         self.node_id: int | None = None
         self.slot: int | None = None
+        self._decks_of = None                    # game data the lists below were read from
+        self._decks = {'player': {}, 'computer': {}, 'personality': {}}
         self._original: tuple[bytes, bytes, bytes] | None = None
         self._koma_values: list[str] = []
         self.kind_var = tk.StringVar(value='Koma')
@@ -73,6 +75,16 @@ class MissionPanel:
         self.opponents_var = tk.StringVar()
         self.time_var = tk.StringVar()
         self.environment_var = tk.BooleanVar(value=False)
+        self.items_var = tk.BooleanVar(value=False)
+        self.teams_var = tk.BooleanVar(value=False)
+        self.player_deck_var = tk.StringVar()
+        self.rule_number_var = tk.StringVar()
+        self.rule_item_var = tk.StringVar()
+        self.computer_var = tk.StringVar()
+        self.computer_deck_var = tk.StringVar()
+        self.personality_var = tk.StringVar()
+        self.team_var = tk.StringVar()
+        self.switched_off = [(bit, tk.BooleanVar(value=False)) for bit, _text in copy.SWITCHED_OFF]
         self.goal_code_var = tk.StringVar()
         self.prune_definition_var = tk.StringVar()
         self.frame = self._build(parent)
@@ -156,9 +168,21 @@ class MissionPanel:
         self.time_var.trace_add('write', lambda *_: self._time_changed())
         self.tutorial_slot_entry = choice(battle, 7, 'Tutorial', self.tutorial_slot_var)
         self.tutorial_slot_entry.configure(values=[f'Tutorial {i + 1}' for i in range(6)])
-        ttk.Checkbutton(battle, text='Stage hazards and switches on', variable=self.environment_var).grid(
-            row=8, column=0, columnspan=2, sticky='w', padx=6, pady=3)
-        button(battle, 9, 'Change battle', self.update_battle)
+        self.rule_number_label = ttk.Label(battle, text='')
+        self.rule_number_label.grid(row=8, column=0, sticky='w', padx=6, pady=2)
+        self.rule_number_entry = ttk.Spinbox(battle, textvariable=self.rule_number_var, from_=0, to=99999, width=8)
+        self.rule_number_entry.grid(row=8, column=1, sticky='w', padx=(4, 6), pady=2)
+        self.rule_number_note = note(battle, 9)
+        self.rule_item_label = ttk.Label(battle, text='')
+        self.rule_item_label.grid(row=10, column=0, sticky='w', padx=6, pady=2)
+        self.rule_item_box = ttk.Combobox(battle, textvariable=self.rule_item_var, state='readonly', width=16)
+        self.rule_item_box.grid(row=10, column=1, sticky='ew', padx=(4, 6), pady=2)
+        self.player_deck_box = choice(battle, 11, 'Deck of the player', self.player_deck_var)
+        for row, (text, var) in enumerate((('Items appear', self.items_var), ('Team battle', self.teams_var),
+                                           ('Stage hazards and switches on', self.environment_var)), 12):
+            ttk.Checkbutton(battle, text=text, variable=var, command=self._teams_changed).grid(
+                row=row, column=0, columnspan=2, sticky='w', padx=6, pady=1)
+        button(battle, 15, 'Change battle', self.update_battle)
 
         goals = section('Goals and rewards')
         table = ttk.Frame(goals)
@@ -196,6 +220,21 @@ class MissionPanel:
             self.resource_entries.append(entry)
         button(goals, 8, 'Change reward', self.update_reward)
 
+        computer = section('Computer players')
+        self.computer_box = choice(computer, 0, 'Fighter', self.computer_var, self._show_computer)
+        self.computer_deck_box = choice(computer, 1, 'Deck', self.computer_deck_var)
+        self.personality_box = choice(computer, 2, 'Personality', self.personality_var)
+        T.Tooltip(self.personality_box, 'Decides how the fighter plays. The strength goes from 0 to 7.')
+        self.team_box = choice(computer, 3, 'Team', self.team_var)
+        self.team_box.configure(values=list(copy.TEAMS))
+        ttk.Label(computer, text='This fighter does not use:').grid(
+            row=4, column=0, columnspan=2, sticky='w', padx=6, pady=(4, 0))
+        boxes = ttk.Frame(computer)
+        boxes.grid(row=5, column=0, columnspan=2, sticky='ew', padx=6)
+        for row, ((_bit, text), (_same, var)) in enumerate(zip(copy.SWITCHED_OFF, self.switched_off)):
+            ttk.Checkbutton(boxes, text=text, variable=var).grid(row=row, column=0, sticky='w')
+        button(computer, 6, 'Change fighter', self.update_computer)
+
         structural = section('Add or remove missions')
         ttk.Label(structural, text='These changes need a new save file.', style='Muted.TLabel').grid(
             row=0, column=0, columnspan=2, sticky='w', padx=6)
@@ -211,6 +250,7 @@ class MissionPanel:
     def on_root(self):
         self.catalog = None
         self._original = None
+        self._decks_of = None
         self.load_error = ''
         self.node_id = None
         self.slot = None
@@ -269,8 +309,11 @@ class MissionPanel:
             for label in (self.shared_label, self.rule_label, self.time_label, self.goal_rule):
                 _note(label, '')
             for var in (self.title_var, self.planet_var, self.definition_var, self.stage_var, self.rule_var,
-                        self.tutorial_slot_var, self.opponents_var, self.time_var, self.goal_code_var):
+                        self.tutorial_slot_var, self.opponents_var, self.time_var, self.goal_code_var,
+                        self.player_deck_var, self.computer_var, self.computer_deck_var, self.personality_var,
+                        self.team_var):
                 var.set('')
+            self._show_rule_numbers(None)
             return
         n = c.graph.get(self.node_id)
         d = c.definition(n)
@@ -292,6 +335,11 @@ class MissionPanel:
         self.time_var.set(str(d.time_value))
         self._rule_changed()
         self.environment_var.set(bool(d.data[0x7C] & 0x02))
+        self.items_var.set(d.items_on)
+        self.teams_var.set(d.teams_on)
+        self._pick(self.player_deck_box, self.player_deck_var, self._decks['player'], d.player_deck)
+        self._show_rule_numbers(d)
+        self._show_computers(d)
         old_slot = self.slot
         for reward in n.rewards:
             detail = (names.koma(self.app.root_data, reward.koma_id) if reward.is_koma else
@@ -316,6 +364,10 @@ class MissionPanel:
         if len(self._koma_values) != c.card_count:
             self._koma_values = [f'{i}: {names.koma(root, i)}' for i in range(c.card_count)]
         self.koma_entry.configure(values=self._koma_values)
+        if self._decks_of is not root:
+            self._decks_of = root
+            self._decks = {'player': {'Own deck': copy.OWN_DECK, **copy.decks(root, 'priv')},
+                           'computer': copy.decks(root, 'jadv'), 'personality': copy.personalities(root)}
         used = {(n.mission, n.definition_id) for n in map(c.graph.get, range(c.graph.node_count))}
         mission = self.node_kind_var.get() == 'Mission'
         table = c.missions if mission else c.battles
@@ -357,6 +409,103 @@ class MissionPanel:
         elif not tutorial:
             self.tutorial_slot_var.set('')
         self._time_changed()
+        if hasattr(self, 'rule_item_box') and self.node_id is not None:
+            self._show_rule_numbers(self.definition(self.node_id))
+
+    # ------------------------------------------------------------ numbers of the rule, computer players
+    @staticmethod
+    def _pick(box, var, choices, value):
+        """Show a stored number in its list; one that is not in the list stays as it is."""
+        choices, current = hit_copy.with_current(choices, value, f'{value}: Not in the game data')
+        box.choices = choices
+        box.configure(values=list(choices))
+        var.set(current)
+
+    @staticmethod
+    def _picked(box, var, otherwise):
+        return getattr(box, 'choices', {}).get(var.get(), otherwise)
+
+    def _show_rule_numbers(self, d):
+        """Only the numbers the chosen rule reads."""
+        try:
+            rule = _number(self.rule_var.get()) if d is not None else -1
+        except ValueError:
+            rule = -1
+        number, item = copy.rule_number(rule), copy.rule_item(rule)
+        for widget in (self.rule_number_label, self.rule_number_entry):
+            (widget.grid if number else widget.grid_remove)()
+        _note(self.rule_number_note, number[1] if number else '')
+        if number:
+            self.rule_number_label.configure(text=number[0])
+            self.rule_number_var.set(str(d.rule_number if rule == d.rule else 0))
+        for widget in (self.rule_item_label, self.rule_item_box):
+            (widget.grid if item else widget.grid_remove)()
+        if item:
+            self.rule_item_label.configure(text=item[0])
+            self._pick(self.rule_item_box, self.rule_item_var, item[1],
+                       d.rule_item if rule == d.rule else next(iter(item[1].values())))
+
+    def _show_computers(self, d):
+        fighters = [f'Fighter {i + 2}' for i in range(min(d.opponents - 1, 3))]
+        self.computer_box.configure(values=fighters)
+        if self.computer_var.get() not in fighters:
+            self.computer_var.set(fighters[0] if fighters else '')
+        self._show_computer()
+
+    def _computer_slot(self) -> int | None:
+        text = self.computer_var.get()
+        return int(text.removeprefix('Fighter ')) - 2 if text else None
+
+    def _show_computer(self):
+        slot = self._computer_slot()
+        if self.catalog is None or self.node_id is None or slot is None:
+            for var in (self.computer_deck_var, self.personality_var, self.team_var):
+                var.set('')
+            for _bit, var in self.switched_off:
+                var.set(False)
+            return
+        entry = self.definition(self.node_id).computer(slot)
+        self._pick(self.computer_deck_box, self.computer_deck_var, self._decks['computer'], entry.deck)
+        self._pick(self.personality_box, self.personality_var, self._decks['personality'], entry.personality)
+        self._pick(self.team_box, self.team_var, copy.TEAMS, entry.team)
+        for bit, var in self.switched_off:
+            var.set(bool(entry.switched_off & (1 << bit)))
+        self._teams_changed()
+
+    def _teams_changed(self):
+        """The team of a fighter only counts in a team battle."""
+        self.team_box.configure(state='readonly' if self.teams_var.get() else 'disabled')
+
+    def _set_computer(self, trial, node):
+        slot = self._computer_slot()
+        if slot is None:
+            raise copy.Problem('This battle has no computer players.')
+        old = trial.get(node.definition_id).computer(slot)
+        off = old.switched_off
+        for bit, var in self.switched_off:
+            off = off | (1 << bit) if var.get() else off & ~(1 << bit)
+        trial.set_computer(node.definition_id, slot, deck=self._picked(self.computer_deck_box, self.computer_deck_var, old.deck),
+                           personality=self._picked(self.personality_box, self.personality_var, old.personality),
+                           switched_off=off, team=self._picked(self.team_box, self.team_var, old.team))
+
+    def update_computer(self):
+        self._edit_shared_definition(self._set_computer, error_title='Computer player',
+                                     checkpoint_label='change computer player',
+                                     status='Computer player changed. Apply to keep it.')
+
+    def _set_extras(self, trial, node):
+        """Items, teams, the deck of the player and the numbers of the rule."""
+        d = trial.get(node.definition_id)
+        trial.set_switches(node.definition_id, items=self.items_var.get(), teams=self.teams_var.get())
+        trial.set_player_deck(node.definition_id, self._picked(self.player_deck_box, self.player_deck_var, d.player_deck))
+        number, item = copy.rule_number(d.rule), copy.rule_item(d.rule)
+        trial.set_rule_numbers(
+            node.definition_id, number=_number(self.rule_number_var.get(), number[0]) if number else None,
+            item=self._picked(self.rule_item_box, self.rule_item_var, d.rule_item) if item else None)
+        for slot in range(min(d.opponents - 1, 3)):
+            entry = d.computer(slot)
+            if not entry.present:                # a fighter that was added needs an entry of its own
+                trial.set_computer(node.definition_id, slot, deck=0, personality=0, switched_off=0, team=slot + 1)
 
     def _time_changed(self):
         if not hasattr(self, 'time_label'):
@@ -562,6 +711,7 @@ class MissionPanel:
         def mutate(trial, node):
             self._set_stage(trial, node)
             self._set_battle(trial, node)
+            self._set_extras(trial, node)
 
         self._edit_shared_definition(mutate, error_title='Battle', checkpoint_label='change battle settings',
                                      status='Battle settings changed. Apply to keep them.')

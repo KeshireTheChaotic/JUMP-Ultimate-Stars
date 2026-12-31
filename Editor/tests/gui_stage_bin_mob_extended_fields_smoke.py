@@ -34,7 +34,7 @@ try:
     registered={k for _,_,items in GROUPS for k in items}
     expect={
         # only values with a known meaning are shown; the others are kept unchanged
-        'itemweights':6,'itemjpower':7,'itemcategory':3,
+        'itemweights':6,'itemjpower':7,'itemcategory':6,
         'floor-shape':5,'gimmick-visual':1
     }
     for kind,fields in expect.items():

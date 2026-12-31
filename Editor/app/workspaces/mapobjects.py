@@ -47,10 +47,10 @@ class MapObjectsPanel(ttk.Frame):
         side.pack(side='right', fill='y', padx=6, pady=5)
         self.header = ttk.Label(side, text=self.EMPTY, font=T.UI_BOLD, wraplength=int(240 * workspace.k))
         self.header.pack(fill='x', pady=3)
+        actions = ttk.Frame(side)
+        actions.pack(side='bottom', fill='x', pady=4)      # stays visible when the form is long
         self.detail = ttk.Frame(side)
         self.detail.pack(fill='x', expand=False)
-        actions = ttk.Frame(side)
-        actions.pack(fill='x', pady=4)
         ttk.Button(actions, text='Change', command=self.commit).pack(side='left', padx=(0, 6))
         copy = ttk.Button(actions, text='Duplicate', command=self.clone)
         copy.pack(side='left')
@@ -106,12 +106,13 @@ class MapObjectsPanel(ttk.Frame):
         kind, i = self.selected
         self.header.configure(text=stage_copy.title(self.model, kind, i))
         gimmick = self.model.m.gimmicks[i].type_id if kind in ('trigger', 'gimmick', 'gimmick-visual') else None
-        row = 0
-        for name, value in self.model.fields(kind, i).items():
-            caption = stage_copy.field(name, gimmick)
-            if caption is None:
-                continue
-            ttk.Label(self.detail, text=caption).grid(row=row, column=0, sticky='w', pady=2, padx=(0, 6))
+        shown = [(name, value, caption) for name, value in self.model.fields(kind, i).items()
+                 if (caption := stage_copy.field(name, gimmick)) is not None]
+        pairs = 1 if len(shown) < 6 else 2                  # a long form gets two columns
+        for n, (name, value, caption) in enumerate(shown):
+            row, column = n // pairs, n % pairs * 2
+            ttk.Label(self.detail, text=caption).grid(row=row, column=column, sticky='w', pady=2,
+                                                      padx=(12 if column else 0, 6))
             choices = stage_copy.choices(name)
             text = choices.get(value, str(value)) if choices else stage_copy.number(value)
             var = tk.StringVar(value=text)
@@ -119,20 +120,20 @@ class MapObjectsPanel(ttk.Frame):
                 entry = ttk.Combobox(self.detail, textvariable=var, values=list(choices.values()), state='readonly', width=26)
                 entry.bind('<<ComboboxSelected>>', lambda _e: self.commit())
             else:
-                entry = ttk.Entry(self.detail, textvariable=var, width=13)
+                entry = ttk.Entry(self.detail, textvariable=var, width=13 if pairs == 1 else 5)
                 entry.bind('<Return>', lambda _e: self.commit())
-            entry.grid(row=row, column=1, sticky='ew', pady=2)
+            entry.grid(row=row, column=column + 1, sticky='ew', pady=2)
             self.fields[name] = var
             self._shown[name] = text
-            row += 1
+        row = len(shown)
         text = self._note(kind, i, gimmick)
         if text:
-            ttk.Label(self.detail, text=text, wraplength=int(240 * self.ws.k), justify='left',
-                      style='Muted.TLabel').grid(row=row, column=0, columnspan=2, sticky='w', pady=(4, 0))
+            ttk.Label(self.detail, text=text, wraplength=int((240 if pairs == 1 else 330) * self.ws.k),
+                      justify='left', style='Muted.TLabel').grid(row=row, column=0, columnspan=4, sticky='w', pady=(4, 0))
         what = {'floor': 'Stand on it now', 'trigger': 'Hit it now', 'gimmick': 'Hit it now', 'wallhp': 'Hit it now'}.get(kind)
         if what:
             tests = ttk.Frame(self.detail)
-            tests.grid(row=row + 1, column=0, columnspan=2, sticky='w', pady=(6, 0))
+            tests.grid(row=row + 1, column=0, columnspan=4, sticky='w', pady=(6, 0))
             ttk.Button(tests, text=what, command=lambda: self.ws.preview_hit(kind, i)).pack(side='left')
             ttk.Button(tests, text='Clear', command=self.ws.clear_preview_hits).pack(side='left', padx=4)
             T.Tooltip(tests.winfo_children()[0], 'Show in the preview what happens from this frame on. The stage does not change.')
@@ -148,7 +149,7 @@ class MapObjectsPanel(ttk.Frame):
             return text
         if kind in ('trigger', 'gimmick'):
             return stage_copy.GIMMICKS.get(gimmick, ('', ''))[1]
-        return stage_copy.UNSURE if kind in ('itemcategory', 'itemweights', 'itemjpower', 'gimmick-visual') else ''
+        return stage_copy.NOTES.get(kind, '')
 
     def _values(self, kind, i):
         """All stored values, with the changed ones read from the form."""

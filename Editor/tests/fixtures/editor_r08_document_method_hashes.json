@@ -176,7 +176,7 @@
       "callable": "open_table",
       "original_lines": 16,
       "pre_extraction_sha256": "e43ceb302a60d80ac930d25ae65c402867d6f4d26ff45e31bd0282f4a06631ce",
-      "transformed_body_sha256": "e6734da09b9a1f29370362243bfc2e4a9866fa4bc895fb35bfd8df35a0ca7c69"
+      "transformed_body_sha256": "6592225ac8189b421977e3ba9d0f72b457ad7ba5028257e1d5bdf09ad207d7c6"
     },
     "select_container": {
       "module": "app/lifecycle/resource_ops.py",

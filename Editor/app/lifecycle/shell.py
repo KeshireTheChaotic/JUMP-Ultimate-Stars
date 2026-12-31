@@ -209,6 +209,7 @@ def init_sashes(editor):
 
 def init_sprite_sashes(editor):
     k = T.ui_scale(editor)
+    editor.update_idletasks()                    # the panes need their real width first
     try:
         w = editor._smid.winfo_width()
         editor._smid.sashpos(0, max(int(400 * k), w - int(330 * k)))

@@ -46,7 +46,7 @@ NAMES = {
     0x0017: 'Jump by direction held',
     0x0018: 'Jump by the current status',
     0x0019: 'Jump when the support attack hits (two labels)',
-    0x001A: 'Jump after certain hits',
+    0x001A: 'Jump after a hit by a projectile or item',
     0x001B: 'Jump while the projectile holds someone',
     0x001C: 'Jump when touching the ceiling',
     0x001D: 'Jump by one kind of Koma in the deck',
@@ -73,14 +73,15 @@ HELP = {
     0x0001: 'The label depends on how long the button is held.',
     0x0002: 'Jumps back this many times, then playback carries on once. Useful for repeats.',
     0x0007: 'Jumps when the character moves towards an edge that is closer than this distance.',
-    0x0008: 'What the hit must look like for the first label is not known.',
+    0x0008: 'The first label is for targets with a special mark. Only some support characters are known to have it.',
     0x000B: 'Only support characters can meet this condition.',
     0x000E: 'Checks the second pair first. Counts every Koma in the deck except two kinds.',
     0x0011: 'It only applies during some events; which ones is not known.',
     0x0015: 'Only support characters can meet this condition.',
     0x0017: 'Up to eight labels, one for each direction. Forward is where the character faces.',
     0x0019: 'The first label is used when the attack hit the player who called the support.',
-    0x001A: 'Which hits count is not known.',
+    0x001A: 'Counts hits on opponents by projectiles, items, item boxes and bombs. '
+            'Hits with the type of a special attack do not count.',
     0x001D: 'Checks the second pair first. Counts one kind of Koma in the deck.',
     0x0100: 'Stops the character at this frame.',
     0x0101: 'Gravity comes back by itself when the animation changes.',
@@ -193,9 +194,13 @@ STATUSES = {
 
 #: Item kind -> what picking it up does (chr/col/item.bin through item01.amt).
 ITEMS = {
-    0x08: '+5 HP, look 1', 0x0A: '+5 HP, look 2', 0x0E: '+5 HP, look 3', 0x10: '+5 HP, look 4',
-    0x12: '+5 HP, look 5', 0x14: '+30 HP', 0x18: 'Special gauge +5', 0x1A: 'Special gauge +10',
-    0x1C: 'Special gauge +20', 0x20: 'Attack +25%', 0x26: 'Invincible', 0x3D: 'Bomb',
+    0x08: '+5 HP, look 1', 0x0A: '+5 HP, look 2', 0x0C: '+5 HP, look 3', 0x0E: '+5 HP, look 4',
+    0x10: '+5 HP, look 5', 0x12: '+5 HP, look 6', 0x14: '+30 HP', 0x16: '+30 HP, bench +10 HP',
+    0x18: 'Special gauge +5', 0x1A: 'Special gauge +10', 0x1C: 'Special gauge +20', 0x1E: 'Special gauge +100',
+    0x20: 'Attack +25%', 0x22: 'Critical hits', 0x24: 'Walking speed +25%', 0x26: 'Invincible',
+    0x28: 'Invisible', 0x2A: 'Endless special gauge', 0x2C: 'Slow walking', 0x2E: 'Poison',
+    0x30: 'Left and right swapped', 0x32: 'Walks without stopping', 0x34: 'Paralyses the opponents',
+    0x36: 'Slows the opponents', 0x38: 'Black screen for the opponents', 0x3D: 'Bomb',
 }
 
 

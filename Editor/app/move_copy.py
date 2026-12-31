@@ -1,8 +1,9 @@
 """Plain names for the animations of a battle character, by their number.
 
 Sources: jus_formats.battleinput (ov06 0215A720 / 0215A8C0 / 0215A8F8),
-jus_formats.animroles (0215D2E4 …, 0215AF34 with the table 021713E8) and
-jus_formats.padtrace.
+jus_formats.animroles (0215D2E4 …, 0215AF34 with the table 021713E8),
+jus_formats.padtrace and, for ledges and getting up, 0215E5C0 / 0215E724 /
+0215E854 / 0215BD18 / 0215BC44 / 0215CC54.
 """
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ assert set(BUTTONS) == set(battleinput.MOVE_CONTROLS)
 ROLES = {
     0x00: 'Standing', 0x01: 'Walking', 0x02: 'Dashing', 0x03: 'Crouching and guarding', 0x04: 'Jumping',
     0x05: 'In the air 1', 0x06: 'In the air 2', 0x07: 'Hit recovery', 0x08: 'Jump start, landing or hit recovery',
+    0x14: 'Hanging on a ledge', 0x15: 'Climbing up a ledge', 0x16: 'Rolling, or leaving a ledge',
+    0x17: 'Getting up, or coming in after a change',
     0x33: 'Grabbed 1', 0x34: 'Grabbed 2', 0x35: 'Grabbed 3', 0x36: 'Grabbed 4',
 }
 

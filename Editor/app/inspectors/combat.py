@@ -11,9 +11,18 @@ from tkinter import messagebox
 
 from app import hit_copy, theme as T
 from app.ui_copy import field_label, part_name
+from app.widgets.resource_picker import preview_widget
 from app.problems import reason
 from jus_formats import chrbin
 from jus_package import movecombat
+
+
+#: The two numbers push the character that is hit, or place it when the hit grabs (main 02080F14, 0207BF50).
+GRABS_ONE = 0x1000
+PUSH = (('knockback_x', 'Push away', -128, 127, 'Away from the attacker. A grab holds the character at this distance.'),
+        ('knockback_y', 'Push up', -128, 127, 'Upwards. A grab holds the character at this height.'))
+PLACE = (('knockback_x', 'Held at, sideways', -128, 127, 'Where the grabbed character is held.'),
+         ('knockback_y', 'Held at, height', -128, 127, 'Where the grabbed character is held.'))
 
 
 def render_move_contacts(editor, inspector, form, move):
@@ -47,17 +56,52 @@ def render_move_contacts(editor, inspector, form, move):
                        '+0x05 gauge, +0x07 stun, +0x0C/+0x0D knockback; ov06 0215AF34 +0x01 reaction')
 
 
-def _combo(ins, caption, choices, value, tip=None):
+def _combo(ins, caption, choices, value, tip=None, on_change=None):
     choices, current = hit_copy.with_current(choices, value)
     var = tk.StringVar(master=ins, value=current)
-    ins.combo(caption, var, list(choices), tip, width=30)
+    ins.combo(caption, var, list(choices), tip, width=30, on_change=on_change)
     return lambda: choices[var.get()]
+
+
+def _picture(editor, ins, caption, choices, value, animation, tip):
+    """A list of pictures with the chosen one drawn below it."""
+    holder = []
+
+    def draw():
+        for child in holder[0].winfo_children():
+            child.destroy()
+        rid = animation(read())
+        if rid:
+            preview_widget(holder[0], editor, 'GenerateID', rid).pack(anchor='w')
+        else:
+            tk.Frame(holder[0], height=1, bg=T.PANEL).pack()
+    read = _combo(ins, caption, choices, value, tip, on_change=draw)
+    holder.append(ins.widget(lambda parent: tk.Frame(parent, bg=T.PANEL)))
+    draw()
+    return read
+
+
+def _option_boxes(ins, attack, flags):
+    boxes = []
+    for bit, text, tip in hit_copy.options(attack):
+        var = tk.BooleanVar(master=ins, value=bool(flags & bit))
+        boxes.append((bit, var))
+        ins.check(text, var, tip or None)
+
+    def read():
+        value = flags
+        for bit, var in boxes:
+            value = value | bit if var.get() else value & ~bit
+        return value
+    return read
 
 
 def _render_record_editor(editor, ins, link, uses):
     rec = link.record
     v = rec.field_values()
-    ins.section(hit_copy.hit_name(link.work_id), note='Used by ' + '; '.join(uses) + '.')
+    attack, flags = bool(v['class']), rec.raw_word08
+    name = hit_copy.hit_name(link.work_id)
+    ins.section(name, note='Used by ' + '; '.join(uses) + '.')
     read = {
         'class': _combo(ins, 'Kind', hit_copy.priorities(), v['class'],
                         'When two attacks meet, the one with the higher strength wins.'),
@@ -65,18 +109,32 @@ def _render_record_editor(editor, ins, link, uses):
                            'What the character that is hit does.'),
         'status': _combo(ins, 'Status', hit_copy.statuses(), v['status'],
                          'A status the character that is hit gets.'),
+        'flash_priority': _combo(ins, 'Hit flash', hit_copy.FLASHES, v['flash_priority'],
+                                 'When several attacks hit at once, the lowest number is shown.'),
     }
     nums = {}
-    for name, label, lo, hi, tip in (
+    for key, label, lo, hi, tip in (
             ('base_damage', 'Damage', -128, 127, 'Before the game adds its own bonuses. A negative number heals.'),
             ('contact', 'Gauge lost', -128, 127, 'Special gauge the character that is hit loses. A negative number fills it.'),
             ('accumulator', 'Extra stun', -128, 127, 'Added to the time the character stays stunned.'),
-            ('knockback_x', 'Push away', -128, 127, 'Away from the attacker.'),
-            ('knockback_y', 'Push up', -128, 127, 'Upwards.'),
-            ('flash_priority', 'Hit flash', 0, 255, 'Colour flash of the character that is hit. 0 is none; '
-                                                    'the lowest number wins.')):
-        nums[name] = tk.StringVar(master=ins, value=str(v[name]))
-        ins.spin(label, nums[name], lo, hi, tip)
+            ('guard_time', 'Extra guard time', 0, 255, 'Added to the time a blocked hit keeps the other character '
+                                                       'in the guard.'),
+            *(PLACE if flags & GRABS_ONE else PUSH)):
+        nums[key] = tk.StringVar(master=ins, value=str(v[key]))
+        ins.spin(label, nums[key], lo, hi, tip)
+    ins.section(f'{name}: picture and sound')
+    own = hit_copy.own_pictures(editor.root_data, link.source_path.rsplit('/', 1)[-1].rsplit('.', 1)[0])
+    read['picture'] = _picture(
+        editor, ins, 'Hit picture', hit_copy.pictures(own), v['picture'],
+        lambda value: hit_copy.picture_animation(value, own),
+        'Shown where the hit lands, with its own sound. Some abilities change the damage of strikes or blades.')
+    read['word'] = _picture(
+        editor, ins, 'Sound word', hit_copy.words(own), v['word'],
+        lambda value: hit_copy.picture_animation(value, own, word=True), 'Written above the hit.')
+    read['word_size'] = _combo(ins, 'Word size', hit_copy.WORD_SIZES, v['word_size'])
+    read['word_colour'] = _combo(ins, 'Word colour', hit_copy.WORD_COLOURS, v['word_colour'])
+    ins.section(f'{name}: options')
+    options = _option_boxes(ins, attack, flags)
 
     def apply():
         try:
@@ -86,15 +144,15 @@ def _render_record_editor(editor, ins, link, uses):
             messagebox.showerror('Hit', 'Enter whole numbers.', parent=editor)
             return
         try:
-            apply_col_fields(editor, link, values)
+            apply_col_fields(editor, link, values, options())
         except ValueError as exc:
             messagebox.showerror('Hit', reason(exc, 'These values cannot be stored.'), parent=editor)
 
     ins.buttons(('Apply', apply, 'Accent.TButton'))
 
 
-def apply_col_fields(editor, link, values: dict[str, int]) -> bool:
-    """Stage new values for one hit. Returns True if anything changed."""
+def apply_col_fields(editor, link, values: dict[str, int], options: int | None = None) -> bool:
+    """Stage new values and options for one hit. Returns True if anything changed."""
     if link.record is None or editor.root_data is None or link.record_index is None:
         raise ValueError('This hit cannot be edited.')
     member = link.source_path.rsplit('|', 1)[-1]
@@ -105,6 +163,8 @@ def apply_col_fields(editor, link, values: dict[str, int]) -> bool:
     if old.raw != link.record.raw:
         raise ValueError('This hit was changed elsewhere. Select the animation again.')
     patched = old.replace_fields(**values)
+    if options is not None:
+        patched = patched.replace_options(options)
     if patched.raw == old.raw:
         return False
     updated = table.replace_record(link.record_index, patched.raw)

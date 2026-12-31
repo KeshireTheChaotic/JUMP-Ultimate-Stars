@@ -22,11 +22,12 @@ def render_shot_source_inspector(editor, ins, hex_id):
         ins.value('Behaviour', shot_copy.behaviour(ev.handler))
         ins.value('Appears at frame', str(ev.tick))
         ins.value('Starts at', f'{ev.launch_x}, {ev.launch_y}')
-        if not (ev.handler01_timer_exemption_is_code_proven or ev.handler05_timer_exemption_is_code_proven):
-            ins.value('Lasts', f'{rec.effective_lifetime} frames or less')
+        lasts = shot_copy.time_caption(ev.handler)
+        ins.value('Lasts', f'{rec.effective_lifetime} frames or less' if lasts and ev.handler != 5
+                  else 'Until the attack removes it')
         if shot_copy.has_speed(ev.handler) and rec.work_param:
             ins.value('Speed', str(rec.work_param))
-        for offset, caption in shot_copy.animations(ev.handler):
+        for offset, caption in shot_copy.animations(ev.handler, rec.flags):
             rid = int.from_bytes(rec.raw[offset:offset + 4], 'little')
             if rid:
                 found = (editor._effect_moves or {}).get(rid)

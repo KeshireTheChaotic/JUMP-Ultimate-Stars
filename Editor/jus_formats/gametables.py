@@ -16,7 +16,7 @@ bin/location.bin       u32 91, 91 × 8: 1 text slot, +4/+6 u16                  
 bin/pname.bin          u32 89, 89 × 4: 1 text slot                             main 02075788
 bin/commwin.bin        129 × 0x24: u8 ×4, 8 text slots (no count word)         CommonWindow_Create ov12 021BA49C
 bin/jpower.bin         311 × 0x130: u32 + 5 groups × 3 cells × 0x14            ov05 021653AC
-bin/secret.bin         11 × 8: u16 ×4 (+4 = unlock bit id)                      main 020759A4 / 02075A0C
+bin/secret.bin         11 × 8: s16 kind, u16 battles, u16 id, u16 not read     main 020759A4 / 02075A0C
 jquiz/jquiz.bin        u32 3006, 3006 × 0x28: u8 series, u8 tier, s16 number,  ov04 0214EFB0, 02153B58
                        9 text slots (image, 4 question lines, answer, 3 wrong)
 ending/StaffRoll.bin   185 × 0x34: u32 kind + 48-byte CP932 line               ov00 0215E2BC
@@ -103,11 +103,13 @@ def _commwin(blob):
         at = i * stride
         texts = [_text(blob, at + 4 + 4 * j) for j in range(8)]
         r = Record(f'{i}: {next((t for t in texts if t), "—")}',
-                   [('header bytes', ' '.join(f'{b:02X}' for b in blob[at:at + 4]))])
+                   [('lines', str(blob[at])), ('width', str(blob[at + 1])),
+                    ('window', str(struct.unpack_from('<H', blob, at + 2)[0]))])
         r.fields += [(f'line {j}', t) for j, t in enumerate(texts) if t]
         recs.append(r)
     return TableView('Common window messages', 'ov12 CommonWindow_Create 021BA49C', recs,
-                     'Header bytes 0–2 are not traced (byte 3 is always 0).')
+                     'Window (021BB6DC, 021BB7F4): 1 = two buttons, 2 = three buttons, 5 and 6 = no input, '
+                     'others = closed with A or a touch. Width in characters of 12 pixels.')
 
 
 def _jpower(blob):
@@ -164,7 +166,7 @@ def _staffroll(blob):
     recs = [Record(f'{i}: {_fixed(blob[i * 0x34 + 4:(i + 1) * 0x34]) or "—"}',
                    [('kind', str(struct.unpack_from('<I', blob, i * 0x34)[0]))])
             for i in range(len(blob) // 0x34)]
-    return TableView('Staff roll', 'ov00 0215E2BC', recs, 'Row kinds are not traced.')
+    return TableView('Staff roll', 'ov00 0215E2BC', recs, 'Kind (0215F4E4): 2 = the page ends, 3 = the roll ends.')
 
 
 def _titleorder(blob):

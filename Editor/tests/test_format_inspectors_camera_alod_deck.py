@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from jus_formats import stagecamera
+from jus_formats import deckcompanion,stagecamera
 from jus_package.project import DataRoot
 from app.ui_copy import is_technical
 from app.workspaces.level import LevelWorkspace
@@ -19,19 +19,30 @@ class Recorder:
     def section(self,*args,**kwargs):self.rows.append(("section",args,kwargs))
     def value(self,*args,**kwargs):self.rows.append(("value",args,kwargs))
     def evidence(self,*args,**kwargs):self.rows.append(("evidence",args,kwargs))
-    def buttons(self,*args,**kwargs):pass
+    def buttons(self,*args,**kwargs):self.rows.append(("buttons",args,kwargs))
+    def entry(self,label,var,*args,**kwargs):self.rows.append(("entry",(label,var),kwargs))
+    def combo(self,label,var,values,*args,**kwargs):self.rows.append(("combo",(label,var,values),kwargs))
     def text(self,*args,**kwargs):self.rows.append(("text",args,kwargs))
 
-def render(container,member):
-    root=DataRoot(DATA)
+class Var:
+    """tk.StringVar without a window."""
+    def __init__(self,value=""):self.value=value
+    def get(self):return self.value
+    def set(self,value):self.value=value
+
+def render(container,member,root=None):
+    root=root or DataRoot(DATA)
     inspector=Recorder()
     editor=SimpleNamespace(
         root_data=root,container=container,member_details=inspector,_table=None,
         _selected_member=lambda:root.archive(container).get(member),
         add_member=lambda:None,rebuild_check=lambda:None,
         extract_member=lambda:None,replace_member=lambda:None,remove_member=lambda:None,
+        after_archive_edit=lambda:None,status=Mock(),
+        member_tree=SimpleNamespace(focus=lambda *a:"",exists=lambda row:False),
     )
-    render_archive_member_details(editor,lambda v,w=8:f"0x{v:0{w}X}")
+    with patch("app.inspectors.archive_member.tk.StringVar",Var):
+        render_archive_member_details(editor,lambda v,w=8:f"0x{v:0{w}X}")
     return inspector.rows
 
 
@@ -58,7 +69,7 @@ class OriginalFormatInspectorTests(unittest.TestCase):
         for i,(x,y) in enumerate(cam.vertices):
             self.assertIn((f"Point {i+1}",f"{-x}, {-y}"),values)
         self.assertTrue(any(kind=="text" and "Battles do not use them" in args[0] for kind,args,kw in inspector.rows))
-        self.assertFalse(any(is_technical(str(args)) for kind,args,kw in inspector.rows if kind!="evidence"))
+        self.assertFalse(any(is_technical(str(args)) for kind,args,kw in inspector.rows if kind not in ("evidence","buttons")))
 
     def test_changing_a_camera_point_keeps_every_other_value(self):
         space,_=self.camera_workspace()
@@ -84,14 +95,32 @@ class OriginalFormatInspectorTests(unittest.TestCase):
         self.assertTrue(any(kind=="value" and args==("Effect 1","Follows sprite 1") for kind,args,kw in rows))
         self.assertTrue(any(kind=="evidence" and "1,247" in args[2] for kind,args,kw in rows))
 
-    def test_deck_text_names_the_profile_and_the_place(self):
-        rows=render("deck/Deck.aar","deck/jard/p000.bin")
-        self.assertTrue(any(kind=="section" and "Deck text" in args for kind,args,kw in rows))
-        values=[args for kind,args,kw in rows if kind=="value"]
-        for caption in ("Name","Comment","Profile name","Place"):
-            self.assertTrue(any(k==caption and v and v!="Not found in the game data." for k,v in values),caption)
-        self.assertFalse(any("0x" in str(v) for v in values))
-        self.assertFalse(any("reward" in str(v).lower() or "cost" in str(v).lower() for v in values))
+    def test_rival_shows_and_changes_the_profile(self):
+        path="deck/Deck.aar|deck/jard/p000.bin"
+        root=DataRoot(DATA)
+        old=deckcompanion.parse(root.read(path))
+        rows=render("deck/Deck.aar","deck/jard/p000.bin",root)
+        self.assertTrue(any(kind=="section" and "Rival" in args for kind,args,kw in rows))
+        fields={args[0]:args for kind,args,kw in rows if kind in ("entry","combo")}
+        self.assertEqual(set(fields),{"Name","Comment","Profile title","Place","Battles","Wins"})
+        for caption in ("Profile title","Place"):
+            self.assertIn(fields[caption][1].get(),fields[caption][2])
+            self.assertNotIn("Not in the game data",fields[caption][1].get())
+        self.assertFalse(any(is_technical(v[1].get()) for v in fields.values()))
+        change=next(call for kind,args,kw in rows if kind=="buttons" for text,call in args if text=="Change rival")
+        change()
+        self.assertEqual(root.read(path),old.raw)      # nothing changed, nothing written
+        self.assertEqual(root.dirty_files(),[])
+        fields["Battles"][1].set("12");fields["Wins"][1].set("13")
+        with patch("app.inspectors.archive_member.messagebox.showerror") as error:
+            change()
+        error.assert_called_once()
+        fields["Wins"][1].set("7");fields["Place"][1].set(fields["Place"][2][3])
+        change()
+        new=deckcompanion.parse(root.read(path))
+        self.assertEqual((new.battles,new.wins,new.location_index),(12,7,3))
+        self.assertEqual((new.name,new.comment,new.profile_name_index,new.raw[0x36:0x38],new.raw[0x3C:]),
+                         (old.name,old.comment,old.profile_name_index,old.raw[0x36:0x38],old.raw[0x3C:]))
 
 
 if __name__=="__main__":unittest.main()

@@ -13,8 +13,10 @@ from tkinter import ttk
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import ui_copy
 from app.editor import EditorApp
+from jus_package import movecombat
 
 SIZE = re.compile(r'\b[\d.,]+ bytes\b')                       # a file size is plain
+STORED_NAME = re.compile(r'\b[A-Za-z]{4,}(?:_[A-Za-z]+)+\b(?!\.\w{3}\b)')          # knockback_y; file names are shorter or numbered
 HEX_DUMP = re.compile(r'\b[0-9A-F]{2}(?: [0-9A-F]{2}){2,}\b')
 
 
@@ -64,7 +66,8 @@ def main(root):
         for text in visible_texts(app):
             seen += 1
             text = SIZE.sub('', text)
-            if ui_copy.is_technical(text) or HEX_DUMP.search(text):
+            if ui_copy.is_technical(text) or HEX_DUMP.search(text) or (
+                    not place.startswith(('screen', 'archive')) and STORED_NAME.search(text)):   # those list files
                 found.append(f'{place}: {text[:120]}')
 
     try:
@@ -72,6 +75,11 @@ def main(root):
         app.select_container('chr/ChrArc.aar|chr/bb_b_01.aar', 'bb_b_01')
         app.populate_moves(select=24)
         check('animation')
+        hit = next(i for i, m in enumerate(app.almt.moves) if any(
+            link.record is not None for link in movecombat.collisions_for_move(app.root_data, 'bb_b_01', m)))
+        app.populate_moves(select=hit)
+        check('animation with a hit')
+        app.populate_moves(select=24)
         for ni, node in enumerate(app.move.nodes):
             for ti, track in enumerate(node.tracks if node else ()):
                 app.sel_track, app.sel_key = (ni, ti), None

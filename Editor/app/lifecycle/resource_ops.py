@@ -133,7 +133,7 @@ def _project_context(editor, e):
 def open_table(editor, path):
     """Show a loose game table (bin/*.bin) record by record in the Archive workspace."""
     try:
-        tv = gametables.view(path, editor.root_data.read(path))
+        tv = table_copy.readable(editor.root_data, path, gametables.view(path, editor.root_data.read(path)))
     except (ValueError, OSError, struct.error):
         messagebox.showerror('Game list', f'“{table_copy.title(path)}” could not be read.')
         return
@@ -143,7 +143,7 @@ def open_table(editor, path):
     for i, r in enumerate(tv.records):
         t.insert('', 'end', f't{i}', values=(table_copy.label(r), 'Entry', ''))
     editor.archive_info.configure(text=f'{table_copy.title(path, tv)}: {len(tv.records)} entries')
-    editor.status.set(f'{table_copy.title(path, tv)}: {len(tv.records)} entries, view only.')
+    editor.status.set(f'{table_copy.title(path, tv)}: {len(tv.records)} entries.')
     editor.show_workspace('archive')
     editor._member_details()
 

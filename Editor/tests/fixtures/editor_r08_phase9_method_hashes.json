@@ -135,7 +135,7 @@
       "callable": "_table_details",
       "original_lines": 12,
       "original_source_sha256": "a6d6aba7ebcca40d10425b9f1054ed69423af3a530f57230f4da0ccfaa5c728d",
-      "transformed_body_sha256": "77e81822d2c686a9ab501eaeae70051c73a1a5a5bef03e5fc76ecbe671a18742",
+      "transformed_body_sha256": "d42a061935fc01ce2e9b5520c092c1ace0e29eb25b016557e8e561f40433718b",
       "injected_formatter": false
     },
     "rebuild_check": {

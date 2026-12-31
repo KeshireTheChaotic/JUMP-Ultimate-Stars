@@ -152,7 +152,7 @@
       "module": "app/lifecycle/shell.py",
       "callable": "init_sprite_sashes",
       "original_lines": 8,
-      "transformed_body_sha256": "6d3dd4aafb5922ad115592dcc4a17b15c023f58d330d468217b7794757ffd32f",
+      "transformed_body_sha256": "40af6fb9a5bc24e1bc2b2b46ae5a0fa1032e6d9ed5803f0560ee5f322b84848a",
       "pre_extraction_sha256": "98e8c83f37b43c50b92410ebffedf9778dbe37880b52093d6b9880080198cc1e"
     },
     "show_workspace": {

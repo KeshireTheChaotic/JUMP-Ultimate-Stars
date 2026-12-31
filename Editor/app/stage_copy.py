@@ -37,20 +37,30 @@ GIMMICKS = {
 }
 assert set(GIMMICKS) == set(stagephysics.GIMMICK_TYPES)
 
-#: Shown for a value whose exact effect the research has not settled.
-UNSURE = 'Test this in the game: its exact effect is not known.'
+#: Item boxes: 0x0216646C draws the kind of box (first number), 0x02165944 drops as many items as its second
+#: number and draws each one from the chances (kinds 0x02171624 / 0x02171630, J-Power 0x02171608).
+NOTES = {
+    'itemcategory': 'Each new box is one of three kinds. The chances should add up to 100.',
+    'itemweights': 'What an item box drops. The game mixes these chances with its general ones; '
+                   'the item timing sets how much this stage counts.',
+    'itemjpower': 'Only in missions. The share replaces other items.',
+}
+#: One of the kinds 0x18..0x1E, 0x08..0x16, 0x20..0x2A, 0x2C..0x32, 0x34..0x38 and 0x3D; their effects are the hits of
+#: chr/col/item.bin that item/item01.aar uses, and 0x02166AC8 for the ones that strike the opponents.
+_DROPS = ('Special gauge', 'HP', 'Helpful effects', 'Harmful effects', 'Strikes at all opponents', 'Bomb')
 #: Records and values that are only stored numbers without a known meaning. They stay as they are.
 HIDDEN_KINDS = {'stage-tail'}
-_HIDDEN = {'reserved_u16_0E', 'category_0_aux_raw', 'category_1_aux_raw', 'category_2_aux_raw'}
+_HIDDEN = {'reserved_u16_0E'}
 
 _FIELDS = {
     'x': 'X', 'y': 'Y', 'width': 'Width', 'height': 'Height', 'type_id': 'Kind', 'speed': 'Speed',
     'interval': 'Frames between items', 'item_set': 'Item set', 'stage_weight': 'Influence of this stage in %',
-    'jpower_factor': 'J-Power factor', 'speed_index': 'Speed', 'motion_kind': 'Movement',
+    'jpower_factor': 'Share of J-Power in %', 'speed_index': 'Speed', 'motion_kind': 'Movement',
     'source_offset_x_s8': 'Left edge', 'source_offset_y_s8': 'Top edge', 'source_u16_08': 'Half width',
     'source_u16_0A': 'Thickness', 'sprite_variant': 'Look', 'variant': 'Look', 'health': 'Health',
     'wait_count': 'Wait in frames',
-    'category_0_weight': 'Group 1 in %', 'category_1_weight': 'Group 2 in %', 'category_2_weight': 'Group 3 in %',
+    **{f'category_{i}_weight': f'Box {i + 1}: chance in %' for i in range(3)},
+    **{f'category_{i}_aux_raw': f'Box {i + 1}: items inside' for i in range(3)},
 }
 
 
@@ -69,9 +79,10 @@ def field(name: str, gimmick_type: int | None = None) -> str | None:
     if name in ('timer_0', 'timer_1'):
         first, second = (('Frames between events', 'Frames it lasts') if gimmick_type == 10 else ('Frames off', 'Frames on'))
         return first if name == 'timer_0' else second
-    for prefix in ('weight_', 'jpower_'):
-        if name.startswith(prefix) and name[len(prefix):].isdigit():
-            return f'Chance {int(name[len(prefix):]) + 1}'
+    if name.startswith('weight_') and name[7:].isdigit():
+        return _DROPS[int(name[7:])]
+    if name.startswith('jpower_') and name[7:].isdigit():
+        return f'Points of kind {int(name[7:]) + 1}'
     return _FIELDS.get(name, name.replace('_', ' ').capitalize())
 
 
@@ -80,7 +91,7 @@ def title(model, kind: str, i: int) -> str:
     if kind in ('path',):
         return f'Platform {(i >> 8) + 1}, step {(i & 0xFF) + 1}'
     fixed = {'spawner': 'Item timing', 'itemweights': 'Item chances', 'itemjpower': 'Item chances with J-Power',
-             'itemcategory': 'Item groups'}
+             'itemcategory': 'Item boxes'}
     if kind in fixed:
         return fixed[kind]
     if kind in ('trigger', 'gimmick'):

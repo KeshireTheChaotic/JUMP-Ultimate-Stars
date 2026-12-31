@@ -103,8 +103,10 @@ retirement and is deliberately not rendered as a guaranteed launch effect.
 * **Level workspace (Ctrl+5)** — left J-Galaxy hierarchy follows the in-game menu:
   **space node → galaxy cluster → world/planet → mission**, using verified child
   ID lists rather than name matching. The **right inspector** edits mission and
-  battle names, world, stage, battle rule, fighters, time, goals and rewards, and
-  duplicates or deletes missions (experimental).
+  battle names, world, stage, battle rule, fighters, time, items, teams, the deck of
+  the player, goals and rewards, and duplicates or deletes missions (experimental).
+  Each computer player has a deck, a personality with its strength, a team and a list
+  of things it does not use.
   The **bottom tabs** are Layers, Objects (spawners, triggers, gimmick
   positions/timers, collision geometry, moving platforms/paths, conveyors),
   Tiles, Tutorials and Problems. The viewport
@@ -121,6 +123,8 @@ retirement and is deliberately not rendered as a guaranteed launch effect.
   placed by guess. See `docs/STUDIO_WORKSPACES.md`.
 * **Archive workspace** — list of the files with kind and size, a readable summary of the
   selected file, extract/replace/add/remove and a check that the archive can be saved.
+  Rivals (the profiles beside the decks), secrets and the width of message windows can be
+  changed here; the other game lists can be viewed.
 * Edits stay in memory with **undo/redo** (Ctrl+Z / Ctrl+Y) until **Apply** (Ctrl+Enter)
   writes the move table or sprite into its archive; the toolbar shows what is unapplied or
   unsaved.

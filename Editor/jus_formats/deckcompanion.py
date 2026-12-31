@@ -2,13 +2,18 @@
 
 This is NOT the separate 92-byte Koma-slot deck asset. Original ROM ARM9
 FUN_02070B5C copies these 0x40 bytes; active runtime records are 0x4C
-bytes and gain 12 non-file bytes. Meaning of authored +0x34..+0x3F
-metadata is not assumed from variable raw numbers.
+bytes and gain 12 non-file bytes.
+
++0x34 is the profile title and also the computer player's row of
+chr/ai/ai_param.bin. +0x38 and +0x3A are the battles and wins with other
+players: 0x020726D8 and 0x02072750 write the own player's counters there
+(0x020B0DA8, 0x020B0DAA), and a deck password is only valid when both are
+below 9999 and +0x38 >= +0x3A (ov05 0x02161D6C).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from struct import unpack_from
+from struct import pack,unpack_from
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,14 @@ class DeckCompanion:
         return self.raw[0x36]
 
     @property
+    def battles(self) -> int:
+        return unpack_from("<H",self.raw,0x38)[0]
+
+    @property
+    def wins(self) -> int:
+        return unpack_from("<H",self.raw,0x3A)[0]
+
+    @property
     def metadata_words(self) -> tuple[int,int,int]:
         return tuple(unpack_from("<3I",self.raw,52))
 
@@ -84,6 +97,17 @@ class DeckCompanion:
             raise ValueError("Comment must fit into 32-byte CP932 field with terminator")
         blob=bytearray(self.raw)
         blob[20:52]=(encoded+b"\0").ljust(32,b"\0")
+        return type(self).parse(bytes(blob))
+
+    def replace_profile(self, *, title: int, place: int, battles: int, wins: int) -> "DeckCompanion":
+        """Profile title, place and the two counters; the other bytes stay as they are."""
+        if not (0<=title<=255 and 0<=place<=255):
+            raise ValueError("Profile title and place must be bytes")
+        if not 0<=wins<=battles<9999:
+            raise ValueError("Wins must not be more than battles, and battles must be below 9999")
+        blob=bytearray(self.raw)
+        blob[0x34:0x36]=bytes((title,place))
+        blob[0x38:0x3C]=pack("<2H",battles,wins)
         return type(self).parse(bytes(blob))
 
     def replace_metadata_byte(self, offset: int, value: int) -> "DeckCompanion":

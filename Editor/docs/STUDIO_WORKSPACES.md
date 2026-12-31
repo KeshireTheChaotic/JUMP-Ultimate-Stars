@@ -27,7 +27,7 @@ rebuilds archives as before.
 file formats or stored fields, no hexadecimal numbers and no hex dumps.
 
 * The words live in `app/ui_copy.py` and the `app/*_copy.py` modules (events, hits,
-  projectiles, moves, lists, abilities, missions, stages, tutorials, screens), names of
+  projectiles, moves, lists, upgrades, abilities, missions, stages, tutorials, screens), names of
   animations, images, stages and Koma in `app/names.py`.
 * Reasons in error boxes come from `app/problems.py`. A message of `jus_formats` or
   `jus_package` is never shown as it is.
@@ -38,6 +38,25 @@ file formats or stored fields, no hexadecimal numbers and no hex dumps.
 * A value that is not understood is not offered for editing. It is kept unchanged.
 * `tests/test_plain_wording.py` scans the source; `tests/gui_plain_wording_smoke.py`
   opens the workspaces and reads every visible text.
+
+**Values taken over from the port (2026-12-30).** The port knows more fields than the
+Editor used to name. These are named settings now; the address of the reading function
+is in the module that words them. `tests/test_port_values.py` and
+`tests/gui_port_values_smoke.py` cover them.
+
+| Where | Settings | Source |
+|---|---|---|
+| Projectiles | options per behaviour (gravity, start on the floor, shadow…), animation after a hit, the projectile that follows after the end, a hit, a guard or a landing | `app/shot_copy.py` |
+| Hits | picture and sound word with size and colour, extra guard time, options | `app/hit_copy.py`, `jus_formats/chrbin.py` |
+| Missions | items, teams, deck of the player, the number and item of the rule; per computer player deck, personality, team and what it does not use | `app/mission_copy.py`, `BattleDefinition` in `jus_formats/progression.py` (0x0207538C, ov11 0x0217329C) |
+| Stage items | what each chance drops, items inside each of the three boxes | `app/stage_copy.py` (0x0216646C, 0x02165944) |
+| Koma upgrades | all kinds, not only Koma, and what is needed before | `app/upgrade_copy.py`, `jus_formats/jpower.py` (0x0216458C, 0x021646F4) |
+| Archive lists | upgrades, secrets (battles and Koma can be changed), message windows (width can be changed), ends of pages in the staff roll | `app/table_copy.py` |
+| Archive, deck profiles | name, comment, profile title, place, battles, wins of a rival | `jus_formats/deckcompanion.py` |
+
+Still unknown, in the port too: the condition of “Jump when hit”, animation numbers 9, 17,
+25, 26 and most from 56 up, hit option bits 0x10, 0x100, 0x20000 and 0x800000, computer
+player switches 9, 15 and 16, and the last 8 bytes of a stage file.
 
 ## Move Lab — Animation, Sprite (Ctrl+1 / Ctrl+2)
 
@@ -58,13 +77,13 @@ projection.
 |---|---|
 | Browser | `koma/koma.aar`, grouped by series prefix, panel counts |
 | Viewport | Card mode: panels on the card's 5×4 shape grid (5 columns × 4 rows, the deck board width) (repeated/missing labels in red); Strip mode: art order; Select/Pencil/Picker, pixel grid ≥6× |
-| Inspector | name, number and kind of the Koma; same-size shape picker; moves or ability; upgrades and their costs; colours (colour picker) |
+| Inspector | name, number and kind of the Koma; same-size shape picker; moves or ability; upgrades with what they unlock, their costs and what is needed before; colours (colour picker) |
 | Tools menu | edit/create/remove shapes of the same size; panel and Koma PNG export, panel PNG import. Problems are listed in the Inspector |
 
 Codecs: `jus_formats/koma.py` (art, 898/898 byte-exact), `jus_formats/kshape.py` (shapes +
 cards, byte-exact), `jus_package/komacards.py` (card ↔ art, Inferred). Apply writes art into `koma.aar` and stages `bin/kshape.bin` and/or `bin/koma.bin`; Save writes
 all changed files. New dictionary counts have valid offsets but unverified runtime limits.
-Next: Koma evolution/purchase graphs and new-card runtime constraints. Mission rewards are editable in the Level workspace; deck placement is explicitly out of scope.
+Next: a graph of the upgrades and new-card runtime constraints. Mission rewards are editable in the Level workspace; deck placement is explicitly out of scope.
 
 ## Level (Ctrl+5) — `app/workspaces/level.py` + `missions.py` + `mapobjects.py`
 
@@ -80,7 +99,7 @@ rather than being silently hidden. A filter searches the whole hierarchy.
 |---|---|
 | Left browser | Space nodes (J-Space etc.) > galaxy clusters (Demoniac etc.) > planets > missions. Shows the original titles. |
 | Viewport | Mission's assigned stage, background layers, tile Select/Paint/Picker tools, collision and spawn projections. |
-| Right inspector | **Mission**: name, world, type, stage, rule, fighters, time, goals and rewards, all as named lists or numbers; duplicate/delete. **Stage**: stage, layer and tile, and the camera of the stage selection. |
+| Right inspector | **Mission**: name, world, type, stage, rule and its number, fighters, time, items, teams, deck of the player, the computer players, goals and rewards, all as named lists or numbers; duplicate/delete. **Stage**: stage, layer and tile, and the camera of the stage selection. |
 | Bottom dock | **Layers**, **Objects** (item spawners, items, switches and hazards with timers, collision shapes, moving platforms with paths, conveyors), **Tiles**, **Tutorials**, **Problems**. |
 | Persistence | In-memory edit → Undo/Redo → Apply (reparse, validate name/reference integrity, stage codecs) → Save archive. Structural cloning modifies known binary counts and offsets but remains emulator-unverified. |
 
@@ -342,24 +361,25 @@ and require Save to persist.
 Original `bin/jpower.bin` is 311 records of size 0x130; each root record
 contains five groups of three 0x14-byte purchase cells (ov05
 `02165398` and `021653AC`). Native `021646F4` proves cell kind=1
-unlocks Koma id u16 at +0x04. Kind 2..10 cells affect distinct saved
-data sources, **not Koma evolution**. Source kind-1 links form
+unlocks Koma id u16 at +0x04. The other kinds unlock something else: 2 a
+branch in the upgrades of another Koma, 3 a planet, 4 a stage, 5 a helper, 6 a deck,
+7 harder J-Quiz questions, 8 a demo scene, 9 music, 10 a page of the series
+encyclopedia, 11 the hidden goals of a galaxy (messages 0 and 2..11 of commwin.bin). Source kind-1 links form
 **311 unique roots and 565 distinct Koma targets** (876 referenced
 cards of the 890 original Koma entries). All 565 source-target pairs
 remain within their source series; roots and targets do not overlap.
 Each cell includes **six u16 J-Power resource costs at +0x08**,
 tested by ov05 `02164458`.
 
-The Koma inspector now shows a source family root, exact group/slot
-and target Koma, the six costs and navigation to root/target cards. Edit six costs stages only their
+The Koma inspector shows every upgrade of the family, the costs, what is needed
+before and navigation to root/target cards. Edit six costs stages only their
 12 source bytes through the Koma history; Apply stages
 `bin/jpower.bin`. Original IDs and family link structure are
-validated prior to writing. Excluded from inferred semantics:
-a linear upgrade ordering and all eligibility prerequisites. Native
-`0216458C` checks a previous group and placement modifier table
-`DAT_0216D738`; this is not proof that every neighboring Koma is a
-direct prerequisite. Further tracing of its source consumer is required
-before drawing a dependency DAG.
+validated prior to writing. Prerequisites (`0216458C`): the first column is
+open; a cell of another column needs the cell of the column before it, in the row
+moved by `0x0216D738[+0]` (0, +1, 0, −1). A cell with +1 ≠ 0 also needs the kind-2
+cell with that number at +4. Kind 2 needs the Koma whose branch it opens, kind 7 one
+finished J-Quiz, kind 8 the demo scene seen, kind 9 the music heard.
 
 **Validation:** 36/36 CAM source files, 50/50 DSTX tile-panel layouts,
 311/311 J-Power root records and 565/565 Koma target references
@@ -374,6 +394,6 @@ Koma edit/undo/redo/Apply smokes pass. See:
 
 **Open:** final HP damage formula and status durations, full button
 labels for movement/automatic states, ROM builtin collision record
-editing, native eligibility/gating graph for J-Power, hardware scene
+editing, hardware scene
 placements and original camera transform callback tracing. These are
 explicitly not labelled complete.

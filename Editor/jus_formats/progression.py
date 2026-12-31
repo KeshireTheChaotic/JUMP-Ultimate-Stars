@@ -73,6 +73,26 @@ def _name(raw):
 
 
 @dataclass(frozen=True)
+class ComputerPlayer:
+    """12-byte entry at +0x80 + 12·n of a mission/battle record (``FUN_0207538C``).
+
+    ``deck`` = Deck.aar folder jadv (0x0209E590[4]); ``personality`` = row of
+    chr/ai/ai_param.bin (goes to player record +0x34); ``switched_off`` = the
+    behaviours the CPU does not use (ov11 0x0217329C, bits 0..0x15); the game
+    skips an entry whose byte +8 is -1.
+    """
+    deck: int
+    personality: int
+    switched_off: int
+    present: bool
+    team: int
+
+
+COMPUTER_SIZE = 12
+COMPUTER_PLAYERS = 3
+
+
+@dataclass(frozen=True)
 class BattleDefinition:
     """One 0xA4-byte mission/battle record.
 
@@ -80,7 +100,9 @@ class BattleDefinition:
     ``+0x75`` stage index → global 0x020AFE9C → battle object +0x160, which
     indexes the stage table ``roster.STAGES`` (0x02092D08); ``+0x76`` battle
     rule → 0x020AFEA0 (ov06 picks the rule pair from it); ``+0x79`` opponent
-    count − 1; ``+0x7A`` time value; ``+0x7C`` three flag bits.
+    count − 1; ``+0x7A`` time value; ``+0x7C`` flag bits (1 items, 2 stage
+    gimmicks, 4 teams); ``+0x70`` u32 and ``+0x78`` s8 = the two numbers of the
+    rule; ``+0x77`` s8 = the player's deck (Deck.aar folder priv), −1 = own.
     """
     index: int
     name: str
@@ -101,6 +123,32 @@ class BattleDefinition:
     @property
     def time_value(self) -> int:
         return _u16(self.data, 0x7A)
+
+    @property
+    def rule_number(self) -> int:
+        return _u32(self.data, 0x70)
+
+    @property
+    def rule_item(self) -> int:
+        return struct.unpack_from('<b', self.data, 0x78)[0]
+
+    @property
+    def player_deck(self) -> int:
+        return struct.unpack_from('<b', self.data, 0x77)[0]
+
+    @property
+    def items_on(self) -> bool:
+        return bool(self.data[0x7C] & 0x01)
+
+    @property
+    def teams_on(self) -> bool:
+        return bool(self.data[0x7C] & 0x04)
+
+    def computer(self, slot: int) -> ComputerPlayer:
+        if not 0 <= slot < COMPUTER_PLAYERS:
+            raise IndexError('computer player out of range')
+        deck, personality, off, present, team = struct.unpack_from('<HHIbB', self.data, 0x80 + COMPUTER_SIZE * slot)
+        return ComputerPlayer(deck, personality, off, present != -1, team)
 
 
 class DefinitionTable:
@@ -242,6 +290,41 @@ class DefinitionTable:
         """Toggle only the confirmed stage floor/gimmick initialization gate."""
         pos = self._start(index) + 0x7C
         self._data[pos] = (self._data[pos] | 0x02) if enabled else (self._data[pos] & ~0x02)
+
+    def set_switches(self, index: int, *, items: bool, teams: bool):
+        """+0x7C bit 0 → 0x020AFEBB (items appear), bit 2 → 0x020AFEBD (team battle)."""
+        pos = self._start(index) + 0x7C
+        self._data[pos] = (self._data[pos] & ~0x05) | (0x01 if items else 0) | (0x04 if teams else 0)
+
+    def set_rule_numbers(self, index: int, *, number: int | None = None, item: int | None = None):
+        """+0x70 (→ 0x020AFEA8) and +0x78 (→ 0x020AFEA4); what they mean depends on the rule."""
+        start = self._start(index)
+        if number is not None:
+            if not 0 <= number <= 0x7FFFFFFF:
+                raise ValueError('Rule number must be a non-negative s32')
+            struct.pack_into('<I', self._data, start + 0x70, number)
+        if item is not None:
+            if not -128 <= item <= 127:
+                raise ValueError('Rule item must fit in an s8')
+            struct.pack_into('<b', self._data, start + 0x78, item)
+
+    def set_player_deck(self, index: int, deck: int):
+        """+0x77: built-in deck the player has to use, −1 = the player's own."""
+        if not -1 <= deck <= 127:
+            raise ValueError('Player deck must be -1..127')
+        struct.pack_into('<b', self._data, self._start(index) + 0x77, deck)
+
+    def set_computer(self, index: int, slot: int, *, deck: int, personality: int, switched_off: int, team: int):
+        """Replace one CPU entry. The game uses the low bytes of deck and personality."""
+        if not 0 <= slot < COMPUTER_PLAYERS:
+            raise IndexError('computer player out of range')
+        if not (0 <= deck <= 255 and 0 <= personality <= 255 and 0 <= team <= 3 and 0 <= switched_off <= 0xFFFFFFFF):
+            raise ValueError('Computer player value out of range')
+        pos = self._start(index) + 0x80 + COMPUTER_SIZE * slot
+        struct.pack_into('<HHI', self._data, pos, deck, personality, switched_off)
+        if self._data[pos + 8] == 0xFF:         # an empty entry: the game would leave the player out
+            self._data[pos + 8] = 0
+        self._data[pos + 9] = team
 
     def build(self):
         return bytes(self._data)
